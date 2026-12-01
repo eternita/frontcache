@@ -25,7 +25,8 @@ import java.io.IOException;
  *
  * The node routes {@code /fc-x/} in its engine, after the guard rules (so a {@code rate:} rule protects a plugin's
  * path like any other) and before the cache: a request under the prefix is never cached, never forwarded to the
- * origin and never a cache key. Every response carries {@code Cache-Control: no-store}. A path no started plugin owns
+ * origin and never a cache key. Every response carries {@code Cache-Control: no-store}, except a static file the plugin
+ * lets browsers keep ({@link PluginResponse#cacheFor}). A path no started plugin owns
  * answers {@code 404} - what a node without the plugin answers.
  *
  * <h2>A plugin that fails is a plugin that is absent - here, for its own path only</h2>

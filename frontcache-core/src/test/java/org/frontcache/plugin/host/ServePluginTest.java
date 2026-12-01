@@ -211,6 +211,55 @@ public class ServePluginTest {
 	}
 
 	@Test
+	public void onlyAStaticFileWithoutACookieMayBeKeptByBrowsers() {
+		install("challenge", (req, res) -> {
+			if (req.path().endsWith(".js"))
+				res.contentType("text/javascript");
+			if (null != req.parameter("redirect"))
+				res.redirect(302, "/fc-x/challenge/static/presence.abc.js");
+			if (null != req.parameter("cookie"))
+				res.cookie("fc_pass", "123.abc", Duration.ofHours(1));
+			if (null != req.parameter("status"))
+				res.status(Integer.parseInt(req.parameter("status")));
+			res.cacheFor(Duration.ofDays(365), null == req.parameter("short"));
+			res.writer().write("x");
+		});
+
+		assertEquals("public, max-age=31536000, immutable",
+				serve(new ServletFakes.Request().uri("/fc-x/challenge/static/presence.abc.js")).header("Cache-Control"));
+		assertEquals("public, max-age=31536000",
+				serve(new ServletFakes.Request().uri("/fc-x/challenge/static/presence.js?short=1")).header("Cache-Control"));
+		ServletFakes.Response redirect = serve(new ServletFakes.Request().uri("/fc-x/challenge/static/presence.js?redirect=1"));
+		assertEquals(302, redirect.status);
+		assertTrue(redirect.header("Cache-Control").startsWith("public, max-age="));
+		assertEquals("HEAD is a GET", "public, max-age=31536000, immutable",
+				serve(new ServletFakes.Request().method("HEAD").uri("/fc-x/challenge/static/a.js")).header("Cache-Control"));
+
+		for (ServletFakes.Request refused : List.of(
+				new ServletFakes.Request().uri("/fc-x/challenge/"),
+				new ServletFakes.Request().uri("/fc-x/challenge/presence.js"),
+				new ServletFakes.Request().uri("/fc-x/challenge/staticx/a.js"),
+				new ServletFakes.Request().uri("/fc-x/challenge/static/a.js?cookie=1"),
+				new ServletFakes.Request().uri("/fc-x/challenge/static/a.js?status=404"),
+				new ServletFakes.Request().uri("/fc-x/challenge/static/a.js?status=503"),
+				new ServletFakes.Request().method("POST").uri("/fc-x/challenge/static/a.js")))
+			assertTrue(refused.toString(), serve(refused).header("Cache-Control").startsWith("no-store"));
+
+		List<String> refused = Collections.synchronizedList(new ArrayList<>());
+		install("challenge", (req, res) -> {
+			for (Duration age : new Duration[] { null, Duration.ZERO, Duration.ofSeconds(-1), Duration.ofDays(366) })
+				try {
+					res.cacheFor(age, true);
+				} catch (IllegalArgumentException e) {
+					refused.add(String.valueOf(age));
+				}
+		});
+		assertTrue(serve(new ServletFakes.Request().uri("/fc-x/challenge/static/a.js")).header("Cache-Control")
+				.startsWith("no-store"));
+		assertEquals(4, refused.size());
+	}
+
+	@Test
 	public void aBodyOverTheLimitIs413AndAFormIsParsed() {
 		AtomicReference<Map<String, List<String>>> form = new AtomicReference<>();
 		PluginCounters counters = install("challenge", (req, res) -> form.set(req.formParameters()));
