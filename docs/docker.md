@@ -100,7 +100,7 @@ client ──▶ nginx :80  │                     (cached)
 ```
 
 - Both images are **stock**; the customization is three bind mounts and some env vars. No
-  Dockerfile, nothing to build. `docker/.env.example` pins `FC_IMAGE` at 2.13.0 — set it to
+  Dockerfile, nothing to build. `docker/.env.example` pins `FC_IMAGE` at 2.14.0 — set it to
   the release you want.
 - It ships a **stand-in origin** so the stack runs with nothing else installed. Point
   `ORIGIN_HOST` at your app and delete the `origin` service.
