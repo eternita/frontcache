@@ -25,29 +25,37 @@ import java.util.List;
  * Dry-run rules that matched are carried alongside: they do not stop the request, but each one is
  * written to the failed-requests log so a new rule can be validated against real traffic before it
  * enforces anything.
+ *
+ * An {@code allow} rule that ended evaluation is carried too ({@link #getAllowRule}): it changes nothing about the
+ * request, but the request log names it (see {@link #logSummary}).
  */
 public class GuardOutcome {
 
 	/** no rule matched - the request continues as usual */
-	public static final GuardOutcome CONTINUE = new GuardOutcome(null, null, null, null, Collections.<GuardRule>emptyList());
+	public static final GuardOutcome CONTINUE = new GuardOutcome(null, null, null, null, Collections.<GuardRule>emptyList(), null);
+
+	/** what a matched rule is called in the request log's guard column - the failed-requests log's dispositions, and this */
+	public static final String DISPOSITION_ALLOWED = "allowed";
 
 	private final GuardRule rule;
 	private final GuardAction action;    // what is done - the rule's own, or what a challenge rule fell back to
 	private final String resolvedTarget; // redirect / challenge only: target with placeholders expanded
 	private final String challengePlugin; // challenge only: the plugin whose page the visitor is sent to
 	private final List<GuardRule> dryRunMatches;
+	private final GuardRule allowRule;   // the allow rule that ended evaluation; null otherwise
 
 	private GuardOutcome(GuardRule rule, GuardAction action, String resolvedTarget, String challengePlugin,
-			List<GuardRule> dryRunMatches) {
+			List<GuardRule> dryRunMatches, GuardRule allowRule) {
 		this.rule = rule;
 		this.action = action;
 		this.resolvedTarget = resolvedTarget;
 		this.challengePlugin = challengePlugin;
 		this.dryRunMatches = (null != dryRunMatches) ? dryRunMatches : Collections.<GuardRule>emptyList();
+		this.allowRule = allowRule;
 	}
 
 	public static GuardOutcome terminal(GuardRule rule, String resolvedTarget, List<GuardRule> dryRunMatches) {
-		return new GuardOutcome(rule, rule.getAction(), resolvedTarget, null, dryRunMatches);
+		return new GuardOutcome(rule, rule.getAction(), resolvedTarget, null, dryRunMatches, null);
 	}
 
 	/**
@@ -56,20 +64,25 @@ public class GuardOutcome {
 	 */
 	public static GuardOutcome terminal(GuardRule rule, GuardAction action, String resolvedTarget,
 			List<GuardRule> dryRunMatches) {
-		return new GuardOutcome(rule, action, resolvedTarget, null, dryRunMatches);
+		return new GuardOutcome(rule, action, resolvedTarget, null, dryRunMatches, null);
 	}
 
 	/** A challenge: a redirect to {@code challengePlugin}'s page, at {@code target}. */
 	public static GuardOutcome challenge(GuardRule rule, String target, String challengePlugin,
 			List<GuardRule> dryRunMatches) {
-		return new GuardOutcome(rule, rule.getAction(), target, challengePlugin, dryRunMatches);
+		return new GuardOutcome(rule, rule.getAction(), target, challengePlugin, dryRunMatches, null);
 	}
 
 	public static GuardOutcome cont(List<GuardRule> dryRunMatches) {
 		if (null == dryRunMatches || dryRunMatches.isEmpty())
 			return CONTINUE;
 
-		return new GuardOutcome(null, null, null, null, dryRunMatches);
+		return new GuardOutcome(null, null, null, null, dryRunMatches, null);
+	}
+
+	/** An {@code allow} rule matched: the request carries on, exempt from every rule after it. */
+	public static GuardOutcome allowed(GuardRule allowRule, List<GuardRule> dryRunMatches) {
+		return new GuardOutcome(null, null, null, null, dryRunMatches, allowRule);
 	}
 
 	public boolean isTerminal() {
@@ -102,6 +115,44 @@ public class GuardOutcome {
 
 	public List<GuardRule> getDryRunMatches() {
 		return dryRunMatches;
+	}
+
+	/** @return the {@code allow} rule that ended evaluation, or null */
+	public GuardRule getAllowRule() {
+		return allowRule;
+	}
+
+	/**
+	 * The request log's guard column: every rule that matched, as {@code <rule>:<disposition>}, in evaluation order,
+	 * comma separated - the dry-run matches, then the allow rule or the terminal rule. {@code presence-gate:dry-run},
+	 * {@code office:allowed}, {@code presence-gate:dry-run,listed:rejected}. The disposition of a terminal rule is
+	 * what was done ({@link #getAction}), so a challenge that fell back to its {@code else} reads as that action, as it
+	 * does on the failed-requests log.
+	 *
+	 * @return the column's value, or null when no rule matched (the shared {@link #CONTINUE} builds nothing)
+	 */
+	public String logSummary() {
+
+		if (null == rule && null == allowRule && dryRunMatches.isEmpty())
+			return null;
+
+		StringBuilder sb = new StringBuilder();
+		for (GuardRule dryRun : dryRunMatches)
+			append(sb, dryRun, GuardAction.DISPOSITION_DRY_RUN);
+
+		if (null != allowRule)
+			append(sb, allowRule, DISPOSITION_ALLOWED);
+		else if (null != rule)
+			append(sb, rule, action.getDisposition());
+
+		return sb.toString();
+	}
+
+	private static void append(StringBuilder sb, GuardRule rule, String disposition) {
+
+		if (0 < sb.length())
+			sb.append(',');
+		sb.append(rule.getLogName()).append(':').append(disposition);
 	}
 
 }

@@ -60,6 +60,8 @@ final class CorePluginResponse implements PluginResponse {
 	private final Map<String, String[]> headers = new LinkedHashMap<>();
 	private final List<String> setCookies = new ArrayList<>();
 	private String location;
+	private Duration cacheFor;
+	private boolean immutable;
 
 	private final Buffer body = new Buffer();
 	private PrintWriter writer;
@@ -115,6 +117,30 @@ final class CorePluginResponse implements PluginResponse {
 
 		setCookies.add(name + "=" + value + "; Path=/; Max-Age=" + maxAge.getSeconds() + "; HttpOnly; SameSite=Lax"
 				+ (secure ? "; Secure" : ""));
+	}
+
+	@Override
+	public void cacheFor(Duration maxAge, boolean immutable) {
+		if (null == maxAge || maxAge.isNegative() || maxAge.isZero() || 0 < maxAge.compareTo(MAX_CACHE_AGE))
+			throw new IllegalArgumentException("a cache max age is more than zero and at most " + MAX_CACHE_AGE.toDays()
+					+ " days");
+		this.cacheFor = maxAge;
+		this.immutable = immutable;
+	}
+
+	/**
+	 * The {@code Cache-Control} this answer goes out with: what {@link #cacheFor} asked for when every condition of it
+	 * holds, else {@code noStore}.
+	 *
+	 * @param method the request's method
+	 * @param path   the path under the plugin's prefix, as {@code PluginRequest.path()} has it
+	 */
+	String cacheControl(String method, String path, String noStore) {
+		if (null == cacheFor || !("GET".equals(method) || "HEAD".equals(method)) || null == path
+				|| !path.startsWith("/static/") || path.contains("..") || !setCookies.isEmpty()
+				|| !(200 == status || REDIRECT_STATUSES.contains(status)))
+			return noStore;
+		return "public, max-age=" + cacheFor.getSeconds() + (immutable ? ", immutable" : "");
 	}
 
 	@Override

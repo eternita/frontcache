@@ -43,7 +43,9 @@ import org.slf4j.LoggerFactory;
  *
  * {@code FrontCacheEngine.processRequest} hands every request under {@value #PREFIX} here, after the guard rules and
  * before the cache - in server and filter mode alike. Such a request is never cached, never forwarded to the origin
- * and never a cache key; every answer carries {@code Cache-Control: no-store}. A path no started plugin owns answers
+ * and never a cache key; every answer carries {@code Cache-Control: no-store} - except a plugin's own static file that
+ * asked for {@code PluginResponse.cacheFor} (a GET under {@code /fc-x/<id>/static/}, a 200 or a redirect, no cookie),
+ * which browsers may keep and this node still never stores. A path no started plugin owns answers
  * {@code 404}, which is what a node without the plugin answers. A site whose origin serves pages under {@code /fc-x/}
  * loses them to this - the release note says so.
  *
@@ -252,7 +254,8 @@ public final class PluginEndpoints {
 				if (0 == status)
 				{
 					status = pluginResponse.status();
-					length = pluginResponse.writeTo(response, NO_STORE);
+					length = pluginResponse.writeTo(response,
+							pluginResponse.cacheControl(pluginRequest.method(), path, NO_STORE));
 					served.counters.served.increment();
 				}
 				else

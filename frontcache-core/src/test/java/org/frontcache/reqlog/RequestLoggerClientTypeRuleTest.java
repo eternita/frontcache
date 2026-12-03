@@ -62,9 +62,11 @@ public class RequestLoggerClientTypeRuleTest {
 	private static final int CLIENT_TYPE = 14;
 	private static final int CLIENT_TYPE_RULE = 15;
 	private static final int USER_AGENT = 16;
-	private static final int BASE_LINE_COLUMNS = 16;
-	/** the request line: the base line, then the visitor type */
-	private static final int REQUEST_LINE_COLUMNS = BASE_LINE_COLUMNS + 1;
+	static final int BASE_LINE_COLUMNS = 16;
+	/** the request line's visitor type, right after the base line */
+	static final int VISITOR_TYPE = BASE_LINE_COLUMNS + 1;
+	/** the request line: the base line, then the visitor type and (2.14.0) the guard column */
+	static final int REQUEST_LINE_COLUMNS = BASE_LINE_COLUMNS + 2;
 
 	private static final String BINGBOT =
 			"Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)";
@@ -184,7 +186,7 @@ public class RequestLoggerClientTypeRuleTest {
 		assertEquals("the reason stays where it was", "timeout", columns.get(BASE_LINE_COLUMNS));
 		assertEquals("the visitor type follows it, once", "guest", columns.get(BASE_LINE_COLUMNS + 1));
 		assertEquals("the request line's copy ends with it too", "guest",
-				onlyLine(requestAppender).get(REQUEST_LINE_COLUMNS - 1));
+				onlyLine(requestAppender).get(VISITOR_TYPE - 1));
 	}
 
 	/**
@@ -195,7 +197,7 @@ public class RequestLoggerClientTypeRuleTest {
 	@Test
 	public void aGuardedLineNamesBothRulesAndKeepsTheStatusLast() {
 
-		RequestLogger.logGuardedRequest("https://www.example-site.com/login.htm", "bad-request", 400, "rejected",
+		RequestLogger.logGuardedRequest("https://www.example-site.com/login.htm", "bad-request", 400, "rejected", false,
 				context("bot", "bingbot", BINGBOT));
 
 		List<String> columns = onlyLine(failedAppender);
@@ -222,9 +224,9 @@ public class RequestLoggerClientTypeRuleTest {
 		assertEquals(REQUEST_LINE_COLUMNS, columns.size());
 		assertEquals("bot", columns.get(CLIENT_TYPE - 1));
 		assertEquals(BINGBOT, columns.get(USER_AGENT - 1));
-		assertEquals("bot-whitelisted", columns.get(REQUEST_LINE_COLUMNS - 1));
+		assertEquals("bot-whitelisted", columns.get(VISITOR_TYPE - 1));
 
-		RequestLogger.logGuardedRequest("https://www.example-site.com/login.htm", "bad-request", 400, "rejected", context);
+		RequestLogger.logGuardedRequest("https://www.example-site.com/login.htm", "bad-request", 400, "rejected", false, context);
 		columns = onlyLine(failedAppender);
 		assertEquals("400", columns.get(BASE_LINE_COLUMNS + 1));
 		assertEquals("bot-whitelisted", columns.get(columns.size() - 1));
@@ -241,7 +243,7 @@ public class RequestLoggerClientTypeRuleTest {
 
 		List<String> columns = onlyLine(requestAppender);
 		assertEquals(REQUEST_LINE_COLUMNS, columns.size());
-		assertEquals("captcha-passed", columns.get(REQUEST_LINE_COLUMNS - 1));
+		assertEquals("captcha-passed", columns.get(VISITOR_TYPE - 1));
 
 		columns = onlyLine(failedAppender);
 		assertEquals(BASE_LINE_COLUMNS + 3, columns.size());
@@ -272,7 +274,7 @@ public class RequestLoggerClientTypeRuleTest {
 		assertEquals("bot", columns.get(columns.size() - 3));
 	}
 
-	private static RequestContext context(String clientType, String clientTypeRule, String userAgent) {
+	static RequestContext context(String clientType, String clientTypeRule, String userAgent) {
 
 		RequestContext context = new RequestContext();
 		context.setRequestId("1649b11f-8acf-4718-8e0b-abdcf7356212");
@@ -320,7 +322,7 @@ public class RequestLoggerClientTypeRuleTest {
 	 * fields, with the quotes stripped. A column count asserted any other way would not notice the
 	 * thing these tests exist to catch.
 	 */
-	private static List<String> split(String line) {
+	static List<String> split(String line) {
 
 		List<String> columns = new ArrayList<String>();
 		StringBuilder current = new StringBuilder();

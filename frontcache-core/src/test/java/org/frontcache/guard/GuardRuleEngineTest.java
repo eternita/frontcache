@@ -18,6 +18,7 @@ package org.frontcache.guard;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
@@ -26,6 +27,8 @@ import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.net.URL;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 import jakarta.servlet.http.Cookie;
@@ -199,6 +202,70 @@ public class GuardRuleEngineTest {
 		assertFalse("dry-run must not stop the request", outcome.isTerminal());
 		assertEquals(1, outcome.getDryRunMatches().size());
 		assertEquals("noisy-bots", outcome.getDryRunMatches().get(0).getName());
+	}
+
+	// ---- the request log's guard column (GuardOutcome.logSummary) ------------------------------
+
+	@Test
+	public void noMatchWritesNoSummary() {
+		assertNull(engine.evaluate(GuardRuleEngine.probeContext("https://www.example-site.com/en/welcome.htm")).logSummary());
+	}
+
+	/** An allow rule used to come back as a plain "carry on", and nothing could say which exemption let a request by. */
+	@Test
+	public void anAllowRuleIsCarriedAndNamed() {
+		GuardOutcome outcome = engine.evaluate(GuardRuleEngine.probeContext("https://www.example-site.com/login.htm"));
+
+		assertFalse(outcome.isTerminal());
+		assertEquals("login-page", outcome.getAllowRule().getName());
+		assertEquals("login-page:allowed", outcome.logSummary());
+	}
+
+	@Test
+	public void aDryRunMatchIsNamedAsOne() {
+		RequestContext context = requestContext("https://www.example-site.com/search.htm?q=coins", new Cookie[0]);
+		context.setClientType("bot");
+
+		assertEquals("noisy-bots:dry-run", engine.evaluate(context).logSummary());
+	}
+
+	@Test
+	public void aTerminalRuleIsNamedWithWhatWasDone() {
+		GuardOutcome outcome = engine.evaluate(
+				GuardRuleEngine.probeContext("https://www.example-site.com/en/welcome.htm?a=1&amp;amp;b=2"));
+
+		assertEquals(GuardRuleEngine.RULE_BAD_REQUEST + ":rejected", outcome.logSummary());
+	}
+
+	/** Dry-run matches first, in evaluation order, then the rule that decided - one comma-separated value. */
+	@Test
+	public void theSummaryListsEveryMatchInOrder() {
+		GuardRule first = new GuardRule("watch-a", Collections.<GuardPredicate>emptyList(), GuardAction.reject(403, "x"), true);
+		GuardRule second = new GuardRule("watch-b", Collections.<GuardPredicate>emptyList(), GuardAction.reject(403, "x"), true);
+		GuardRule allow = new GuardRule("office", Collections.<GuardPredicate>emptyList(), GuardAction.allow(), false);
+		GuardRule challenge = new GuardRule("gate", Collections.<GuardPredicate>emptyList(),
+				GuardAction.challenge("pow", GuardAction.reject(403, "x")), false);
+
+		assertEquals("watch-a:dry-run,watch-b:dry-run,office:allowed",
+				GuardOutcome.allowed(allow, Arrays.asList(first, second)).logSummary());
+		assertEquals("a challenge that fell back to its else reads as what was done", "watch-a:dry-run,gate:rejected",
+				GuardOutcome.terminal(challenge, challenge.getAction().getOtherwise(), null, Arrays.asList(first)).logSummary());
+		assertEquals("gate:challenged",
+				GuardOutcome.challenge(challenge, "/fc-x/challenge/", "challenge", null).logSummary());
+		assertEquals("watch-b:dry-run", GuardOutcome.cont(Arrays.asList(second)).logSummary());
+	}
+
+	/** The column is quoted and comma separated, so a name must not end or split it. */
+	@Test
+	public void aNameTheColumnCannotHoldIsRewrittenThereOnly() {
+		GuardRule rule = new GuardRule("Yahoo! \"slurp\", too\\", Collections.<GuardPredicate>emptyList(),
+				GuardAction.reject(403, "x"), false);
+
+		assertEquals("Yahoo!__slurp___too_", rule.getLogName());
+		assertTrue(rule.isLogNameRewritten());
+		assertEquals("the rule's own name is untouched", "Yahoo! \"slurp\", too\\", rule.getName());
+		assertFalse(new GuardRule("presence-gate", Collections.<GuardPredicate>emptyList(), GuardAction.allow(), false)
+				.isLogNameRewritten());
 	}
 
 	// ---- safety rails ------------------------------------------------------------------------

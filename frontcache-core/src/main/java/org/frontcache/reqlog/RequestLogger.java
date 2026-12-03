@@ -37,7 +37,7 @@ import org.slf4j.LoggerFactory;
  *  cacheable_flag - true/1 if request is run through FrontCache engine (e.g. GET method, text data). false/0 - otherwise (request forwarded to origin)
  *  dynamic_flag{1|0} - true if origin has been requested. false/0 - otherwise (it's cacheable & cached).
  *
- *	log-timestamp request-id    domain   http-method   is-fallback-error{success|error}   request-type {toplevel|include|include-async}   is-cacheable{cacheable|direct}   is-cached{dynamic|from-cache|dynamic-soft|plugin:<id>}     runtime-millis    datalength-bytes   url   client-IP    frontcache-ID    client-type{bot|guest}    client-type-rule    user-agent    visitor-type
+ *	log-timestamp request-id    domain   http-method   is-fallback-error{success|error}   request-type {toplevel|include|include-async}   is-cacheable{cacheable|direct}   is-cached{dynamic|from-cache|dynamic-soft|plugin:<id>|rejected|redirected|challenged}     runtime-millis    datalength-bytes   url   client-IP    frontcache-ID    client-type{bot|guest}    client-type-rule    user-agent    visitor-type    guard
  *
  *  EXAMPLE
  *  2016-06-03T15:06:35,092-0600 1649b11f-8acf-4718-8e0b-abdcf7356212 example.com GET success toplevel cacheable from-cache 0 50874 "http://myfc.example.com:8080/en/coin_definition-1_Thaler-Silver-Kingdom_of_Prussia_(1701_1918)-c_sK.GJAIx4AAAEvnTTi7NnT.htm" 0:0:0:0:0:0:0:1 front-cache-local-1 guest
@@ -65,6 +65,15 @@ import org.slf4j.LoggerFactory;
  *  types ({@code @type bot-whitelisted like bot}), the client type itself otherwise. The client-type column keeps
  *  the root, so a dashboard splitting on bot / guest stays right. It is the last token of every line - on the
  *  failed-requests log too, after the reason and the status (see {@link #appendVisitorType}).
+ *
+ *  <b>guard</b> (2.14.0) is the next: what the guard rules did with the request - each matching rule as
+ *  {@code <rule>:<disposition>}, comma separated, {@code -} when none matched - so {@code grep presence-gate} finds the
+ *  requests a dry-run rule would act on, beside how they were served. It is the last token of every line of THIS log
+ *  only (see {@link #appendGuard}); the failed-requests log keeps the visitor type last, its guard lines naming the
+ *  rule as their reason already. A request a guard rule answered (rejected / redirected / challenged) has a line here
+ *  too since 2.14.0 - the disposition in is-cached, runtime 0, length -1 - written by {@link #logGuardedRequest}:
+ *
+ *  2026-12-02T09:14:02,118-0600 8e1c… www.example.com GET error toplevel direct rejected 0 -1 "www.example.com/en/coins.htm" "203.0.113.7" front-cache-local-1 guest "default" "Mozilla/5.0 …" "guest" "listed:rejected"
  *
  */
 public class RequestLogger {
@@ -121,13 +130,19 @@ public class RequestLogger {
 	 * @param url         request URL (host + URI + query)
 	 * @param reason      guard rule name, e.g. "bad-request" / "ip-access"
 	 * @param status      HTTP status sent to the client (0 for dry-run, where nothing was sent)
-	 * @param disposition what happened: "rejected" | "redirected" | "dry-run" - written to the
+	 * @param disposition what happened: "rejected" | "redirected" | "challenged" | "dry-run" - written to the
 	 *                    is_cached column, which is what the ELK pipeline buckets on
+	 * @param toRequestLog true when the guard ANSWERED the request (2.14.0): the request has no other line, so the
+	 *                    request log gets one too - the same head, then the visitor type and the guard column (no
+	 *                    reason, no status). False for a dry-run match: that request carries on, and its own line
+	 *                    names the rule. No {@code request.completed} event either way - the request produced
+	 *                    {@code guard.matched}, and an alerts rule on requests must not start counting refusals.
 	 */
-	public static void logGuardedRequest(String url, String reason, int status, String disposition, RequestContext context)
+	public static void logGuardedRequest(String url, String reason, int status, String disposition, boolean toRequestLog,
+			RequestContext context)
 	{
 		HttpServletRequest request = context.getRequest();
-		String userAgent = (null != request) ? request.getHeader("User-Agent") : null;
+		String userAgent = header(request, "User-Agent");
 
 		StringBuilder sb = new StringBuilder();
 		sb.append(formatLogTime(Instant.now()))
@@ -145,12 +160,21 @@ public class RequestLogger {
 			.append(SEPARATOR).append(context.getFrontCacheId())
 			.append(SEPARATOR).append(context.getClientType())
 			.append(SEPARATOR).append("\"").append(clientTypeRule(context)).append("\"")
-			.append(SEPARATOR).append("\"").append(userAgent).append("\"")
-			.append(SEPARATOR).append("\"").append(reason).append("\"")
+			.append(SEPARATOR).append("\"").append(userAgent).append("\"");
+
+		int beforeReason = sb.length();
+		sb.append(SEPARATOR).append("\"").append(reason).append("\"")
 			.append(SEPARATOR).append(status);
 		appendVisitorType(sb, context);
-
 		failedRequestLogger.trace(sb.toString());
+
+		if (toRequestLog)
+		{
+			sb.setLength(beforeReason);
+			appendVisitorType(sb, context);
+			appendGuard(sb, context);
+			logger.trace(sb.toString());
+		}
 		return;
 	}
 
@@ -220,8 +244,9 @@ public class RequestLogger {
 
 	/**
 	 * The visitor type - the leaf ({@code customer}) of the root the client-type column keeps logging, the same value
-	 * when bots.conf declares no type - as the LAST token of every line that has a client-type column: the request
-	 * line, the plugin-served line, the guard line, the fallback lines and the trace header. Appended, never inserted
+	 * when bots.conf declares no type - after the user-agent of every line that has a client-type column: the request
+	 * line, the plugin-served line, the guard line, the fallback lines and the trace header. It is the LAST token of
+	 * each of them except on the request log, where the guard column follows it (2.14.0, {@link #appendGuard}). Appended, never inserted
 	 * (the 2.7.0 contract): on the failed-requests log the columns after the user-agent differ by line kind - a guard
 	 * line ends {@code "<reason>" <status>}, a fallback line {@code "<reason>"}, a failed plugin-served line
 	 * {@code "plugin:<id>" <status>} - so it goes after whatever a line's trailing columns are, and a consumer reading
@@ -231,6 +256,22 @@ public class RequestLogger {
 
 		String visitorType = context.getVisitorType();
 		sb.append(SEPARATOR).append("\"").append((null != visitorType) ? visitorType : "-").append("\"");
+	}
+
+	/**
+	 * The guard column - {@link RequestContext#getGuardSummary}, {@code -} when no rule matched or the guard did not
+	 * run - as the LAST token of every line of the request log: the request line, the plugin-served line and the
+	 * guard line {@link #logGuardedRequest} writes there. Appended after the visitor type (the 2.7.0 contract), and
+	 * on the request log only: the failed-requests copies end at the visitor type, as a consumer of that file reads
+	 * them, and its guard lines name the rule as their reason already. Never in the trace header - any client can
+	 * ask for that one, and the names of the rules that matched would let it tune its requests until a dry-run rule
+	 * stops matching, before it is ever enforced. Quoted; the names in it are {@code GuardRule.getLogName()}, which
+	 * hold no quote, comma or space.
+	 */
+	private static void appendGuard(StringBuilder sb, RequestContext context) {
+
+		String guard = context.getGuardSummary();
+		sb.append(SEPARATOR).append("\"").append((null != guard) ? guard : "-").append("\"");
 	}
 
 	/**
@@ -269,10 +310,11 @@ public class RequestLogger {
 		.append(SEPARATOR).append("\"").append(clientTypeRule(context)).append("\"")
 		.append(SEPARATOR).append("\"").append(userAgent).append("\"");
 
-		// the request line ends with the visitor type; the failed-requests copy below reuses the line WITHOUT it,
-		// appends its reason, and then its own visitor type - the last token of every line, whatever precedes it
+		// the request line ends with the visitor type and the guard column; the failed-requests copy below reuses the
+		// line WITHOUT them, appends its reason, and then its own visitor type - the last token of every line there
 		int beforeVisitorType = sb4file.length();
 		appendVisitorType(sb4file, context);
+		appendGuard(sb4file, context);
 		logger.trace(sb4file.toString());
 
 		// the same line, as an event for a plugin that observes requests (sampled; top-level requests only)
@@ -324,6 +366,7 @@ public class RequestLogger {
 
 		int beforeVisitorType = sb.length();
 		appendVisitorType(sb, context);
+		appendGuard(sb, context);
 		logger.trace(sb.toString());
 
 		CoreEvents.requestCompleted(context, false, answeredBy, runtimeMillis, lengthBytes);

@@ -126,12 +126,26 @@ public class GuardRuleEngine {
 			logger.info("   " + rule);
 
 		releaseUnusedRateLimitBuckets();
+		warnOnRewrittenLogNames();
 		warnOnMissingExemptions();
 		warnOnRateLimitWithoutTrustedProxies();
 		checkChallengeProviders();
 		checkPluginPredicates();
 
 		CoreEvents.configReloaded(GUARD_RULES_CONFIG_FILE, true, this.rules.size(), this.loadProblems);
+	}
+
+	/**
+	 * A rule whose name the request log's guard column cannot write as it is ({@link GuardRule#getLogName}). Not
+	 * refused: the name is the rule's identity everywhere else (the console, the failed-requests reason, the events),
+	 * and renaming it renames the metric - so only the column rewrites it, and says so here, once per load.
+	 */
+	private void warnOnRewrittenLogNames()
+	{
+		for (GuardRule rule : this.rules)
+			if (rule.isLogNameRewritten())
+				logger.warn("Guard rule '" + rule.getName() + "' is written as '" + rule.getLogName()
+						+ "' in the request log's guard column - a name without white space, '\"', ',' or '\\' reads the same in both");
 	}
 
 	/**
@@ -527,8 +541,8 @@ public class GuardRuleEngine {
 	/**
 	 * Runs the rules for one request. Never throws.
 	 *
-	 * @return a terminal outcome (reject/redirect) or CONTINUE, carrying any dry-run rules that
-	 *         matched so the caller can log them
+	 * @return a terminal outcome (reject/redirect/challenge), an allowed one (the allow rule that ended evaluation)
+	 *         or CONTINUE, carrying any dry-run rules that matched so the caller can log them
 	 */
 	public GuardOutcome evaluate(RequestContext context)
 	{
@@ -588,7 +602,7 @@ public class GuardRuleEngine {
 			}
 
 			if (GuardAction.Type.ALLOW == action.getType())
-				return GuardOutcome.cont(dryRunMatches);
+				return GuardOutcome.allowed(rule, dryRunMatches);
 
 			if (GuardAction.Type.CHALLENGE == action.getType())
 			{

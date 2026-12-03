@@ -78,17 +78,22 @@ public class StandaloneHoneypotTests {
 		}
 		assertEquals(before + 1, hits("honeypot-e2e"));
 
-		String line = awaitGuardLogLine(marker);
+		String line = awaitLogLine("frontcache-failed-requests.log", marker);
 		assertTrue(line, line.contains("\"honeypot-e2e#127.0.0.1\" 404"));
 		assertTrue("the forged header is only in the best-effort column: " + line, line.contains("\"" + FORGED + "\""));
 		assertFalse(line, line.contains("#" + FORGED));
+
+		// 2.14.0: a request the guard answered has a request-log line too, naming the rule in the last column
+		String requestLine = awaitLogLine("frontcache-requests.log", marker);
+		assertTrue(requestLine, requestLine.contains(" direct rejected 0 -1 "));
+		assertTrue(requestLine, requestLine.endsWith(" \"honeypot-e2e:rejected\""));
 	}
 
-	/** The guard log is written by an async appender: the line arrives shortly after the response. */
-	private static String awaitGuardLogLine(String marker) throws Exception {
+	/** The logs are written by async appenders: the line arrives shortly after the response. */
+	private static String awaitLogLine(String file, String marker) throws Exception {
 		String home = System.getProperty("frontcache-tests.home");
 		assertNotNull("frontcache-tests.home is not set", home);
-		File log = new File(home, "FRONTCACHE_HOME_STANDALONE/logs/frontcache-failed-requests.log");
+		File log = new File(home, "FRONTCACHE_HOME_STANDALONE/logs/" + file);
 		long deadline = System.currentTimeMillis() + 10_000;
 		while (true)
 		{
@@ -96,7 +101,7 @@ public class StandaloneHoneypotTests {
 				for (String line : Files.readAllLines(log.toPath(), StandardCharsets.UTF_8))
 					if (line.contains(marker))
 						return line;
-			assertTrue("no guard log line for " + marker + " in " + log, System.currentTimeMillis() < deadline);
+			assertTrue("no log line for " + marker + " in " + log, System.currentTimeMillis() < deadline);
 			Thread.sleep(100);
 		}
 	}

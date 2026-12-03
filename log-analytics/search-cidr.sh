@@ -5,7 +5,12 @@
 #
 # Log format (org.frontcache.reqlog.RequestLogger):
 #   ts req-id domain method success|error req-type cacheable|direct dynamic|from-cache|... \
-#   runtime-ms length-bytes "url" "client-ip" fc-id bot|guest "client-type-rule" "user-agent"
+#   runtime-ms length-bytes "url" "client-ip" fc-id bot|guest "client-type-rule" "user-agent" \
+#   "visitor-type" "guard"
+#
+# guard (2.14.0) names the guard rules that matched, e.g. "presence-gate:dry-run" or "listed:rejected" - a request
+# a rule answered has a request-log line since 2.14.0 - so './search-cidr.sh "[\",]listed:"' ranks the prefixes a rule
+# refuses.
 #
 # The client-ip column is the X-Forwarded-For chain ("real-client, cf-edge, ..."),
 # so only the FIRST address in it is the actual client.

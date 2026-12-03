@@ -364,6 +364,54 @@ listed   | client-ip:@lists/banned.txt | challenge pow else reject:403
 Never point a trap at a path a real page links to visibly, and never at one your own tools
 fetch (a link checker, a warmer list, an uptime monitor) — they would be the first caught.
 
+
+### 4.5 Telling browsers from things that claim to be one
+
+Most scrapers send a browser's `User-Agent` and nothing else a browser sends. A browser sends
+headers a library does not bother with, on every page:
+
+| header | sent by | absent from |
+| --- | --- | --- |
+| `Sec-Fetch-Mode`, `-Dest`, `-Site` | Chrome and Edge (80+), Firefox (90+), Safari (16.4+) | curl, python-requests, Go, Java, most scraping frameworks |
+| `Sec-CH-UA`, `Sec-CH-UA-Platform` | Chromium-based browsers (89+), **over HTTPS only** | the same, and every non-Chromium browser |
+| `Accept-Language` | every browser | many libraries |
+
+So a request whose user agent says *Mozilla* but which sends no `Sec-Fetch-Mode`, or says
+*Chrome* over HTTPS and sends no `Sec-CH-UA`, is a library wearing a browser's name.
+**Classify it rather than refuse it** — declare a visitor type in `bots.conf`, then count it
+before any rule acts on it:
+
+```
+@type impostor like bot
+
+impostor-no-fetch    | request-type:toplevel ; ua~Mozilla/ ; !ua~(?i)(bot|crawl|spider|slurp|preview|monitor) ; !header:Sec-Fetch-Mode | impostor
+impostor-no-hints    | request-type:toplevel ; ua~Chrome/\d ; !ua~(?i)(bot|crawl|spider|preview|monitor) ; !header:Sec-CH-UA | impostor
+impostor-no-language | request-type:toplevel ; ua~Mozilla/ ; !ua~(?i)(bot|crawl|spider|preview|monitor) ; !header:Accept-Language | impostor
+impostor-platform    | request-type:toplevel ; ua~Windows NT ; header:Sec-CH-UA-Platform~(?i)"(macOS|Linux|Android)" | impostor
+```
+
+- **`request-type:toplevel`** — an `<fc:include>` fragment re-enters the engine with the
+  node's own headers, not the browser's; without it every fragment would be an impostor.
+- **The crawler exemption** (`!ua~(?i)(bot|…)`) leaves crawlers that say what they are to
+  your keyword lines; a crawler is a `bot` either way, and its user agent often contains
+  `Chrome/`.
+- **`impostor-no-hints` is for an HTTPS site only** — browsers send client hints only in a
+  secure context — and the least certain of the four: drop it if its count surprises you.
+- **`like bot`** gives an impostor the bot cache profile, which is what it is.
+
+Then look before acting: `frontcache_visitor_requests_total{type="impostor"}` is the share of
+pages the type took, and the request log's last column names it. **If the type is most of
+your traffic, something in front of the node strips the headers** — a proxy or CDN that
+forwards only the headers it knows — and the rules must go until it does not. When the
+count looks right, a guard rule decides what an impostor gets, dry run first:
+
+```
+impostor-limit | client-type:impostor ; rate:20/1m | reject:429 Too Many Requests | dry-run
+```
+
+A scraper that copies a browser's headers passes all four; this catches the many that do
+not bother. Rate limits (§5) and a honeypot (§4.4) catch others.
+
 ---
 
 ## 5. Rate limiting: how often, not what
@@ -553,6 +601,18 @@ For a **rate rule** the reason field carries the address that was counted, as
 is the whole of debugging a 429. A **trap** (§4.4) records its address the same way, dry-run
 included (`"honeypot:dry-run#203.0.113.7"`). A Kibana pipeline aggregating on `reason` should split it
 on `#` so the by-rule panels keep counting rules rather than one term per client.
+
+As of 2.14.0 **`frontcache-requests.log` names the rules too**, in its last column, on every request they matched:
+`"<rule>:<disposition>"`, comma separated when several did, `"-"` when none - `dry-run`, `allowed` (an `allow` rule
+ended evaluation), `rejected`, `redirected`, `challenged`. A request a rule answered has a line there as well, so one
+file shows a rule's whole catch beside the rest of the traffic: before switching a dry-run rule on, watch what it would
+have caught and how each of those requests was served -
+
+```bash
+tail -f logs/frontcache-requests.log | grep -E '[",]presence-gate:'
+```
+
+An include logged by the page that pulled it reads `"-"`: the guard ran for the page.
 
 **Metrics** — with `front-cache.metrics.export` on
 ([console-dashboards.md](console-dashboards.md)), every guard rule is a series, so "is this
