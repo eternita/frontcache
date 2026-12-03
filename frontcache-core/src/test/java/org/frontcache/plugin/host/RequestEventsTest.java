@@ -84,6 +84,24 @@ public class RequestEventsTest {
 		assertEquals(RequestCompleted.TYPE, event.type());
 	}
 
+	/**
+	 * A request a guard rule answered has a request-log line as of 2.14.0, but it is not a completed request to a
+	 * plugin: it produced {@code guard.matched}, and an alerts rule on requests must not start counting refusals.
+	 */
+	@Test
+	public void aGuardAnsweredRequestIsNoRequestCompleted() throws InterruptedException {
+		Sink sink = subscribe("all", 1.0);
+
+		org.frontcache.reqlog.RequestLogger.logGuardedRequest("www.example.com/search?q=x", "listed", 403, "rejected", true,
+				request(FCHeaders.COMPONENT_TOPLEVEL));
+		CoreEvents.requestCompleted(request(FCHeaders.COMPONENT_TOPLEVEL), true, "from-cache", 3, 1024);
+
+		FcEventBusTest.waitFor(() -> 1 <= sink.counters.delivered.sum());
+		Thread.sleep(200);
+		assertEquals(1, sink.received.size());
+		assertEquals("from-cache", ((RequestCompleted) sink.received.get(0)).cache());
+	}
+
 	@Test
 	public void theDefaultShareIsOnePercentAndNothingIsBuiltWithoutASubscriber() {
 		assertEquals(0.0, FcEventBus.requestSample(), 0.0);

@@ -970,6 +970,41 @@ public class RequestContext extends ConcurrentHashMap<String, Object> {
         return (null != seconds) ? seconds.intValue() : 0;
     }
 
+    private static final String GUARD_SUMMARY = "guardSummary";
+
+    /**
+     * What the guard did with THIS request, for the request log's guard column - {@code GuardOutcome.logSummary()},
+     * stamped by FrontCacheEngine right after the guard ran. Null (the column reads {@code -}) when no rule matched,
+     * or when the guard did not run: a warm request, and an include logged on a copy of its page's context
+     * ({@link #forInclude}).
+     */
+    public void setGuardSummary(String summary) {
+        set(GUARD_SUMMARY, summary);
+    }
+
+    public String getGuardSummary() {
+        return (String) get(GUARD_SUMMARY);
+    }
+
+    /**
+     * The context an include is LOGGED under, by the include processor that resolved it: the page's context - its
+     * request id, client, client type and trace buffer, which is the point of copying it - as the given request type,
+     * WITHOUT the page's guard summary. The guard ran for the page, not for the fragment: carried over, every include
+     * of a page {@code presence-gate} matched would say so too, and a grep for the rule would count one request five
+     * times. An include that re-enters the engine as a request of its own runs the guard itself and logs its own.
+     *
+     * One method rather than the three copies the include processor had - a duplicated block is how one of them
+     * would keep the summary.
+     */
+    public RequestContext forInclude(String requestType) {
+
+        RequestContext copy = new RequestContext();
+        copy.putAll(this);
+        copy.remove(GUARD_SUMMARY);
+        copy.setRequestType(requestType);
+        return copy;
+    }
+
 	public RequestContext copy() {
 
 		RequestContext copy = new RequestContext();

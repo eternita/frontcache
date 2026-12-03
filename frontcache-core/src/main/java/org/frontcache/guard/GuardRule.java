@@ -32,6 +32,7 @@ import org.frontcache.core.RequestContext;
 public class GuardRule {
 
 	private final String name;
+	private final String logName;
 	private final List<GuardPredicate> predicates;
 	private final GuardAction action;
 	private final boolean dryRun;
@@ -65,6 +66,7 @@ public class GuardRule {
 	public GuardRule(String name, List<GuardPredicate> predicates, GuardAction action, boolean dryRun, boolean onErrorAllow,
 			boolean trap) {
 		this.name = name;
+		this.logName = logNameOf(name);
 		this.predicates = Collections.unmodifiableList(predicates);
 		this.action = action;
 		this.dryRun = dryRun;
@@ -94,6 +96,37 @@ public class GuardRule {
 
 	public String getName() {
 		return name;
+	}
+
+	/**
+	 * The name as the request log's guard column writes it ({@link GuardOutcome#logSummary}): a quoted,
+	 * comma-separated list, so a {@code "}, a {@code ,}, a backslash or white space in a name is written as {@code _} -
+	 * the one place the name is rewritten. A name is free text to the parser, and one such character would split or
+	 * end the column on exactly the lines an operator greps for. Computed once, not per request.
+	 */
+	public String getLogName() {
+		return logName;
+	}
+
+	/** @return true when {@link #getLogName} differs from the name - GuardRuleEngine WARNs about it at load */
+	public boolean isLogNameRewritten() {
+		return !logName.equals(name);
+	}
+
+	static String logNameOf(String name)
+	{
+		StringBuilder sb = null;
+		for (int i = 0; i < name.length(); i++)
+		{
+			char c = name.charAt(i);
+			if ('"' == c || ',' == c || '\\' == c || Character.isWhitespace(c) || Character.isISOControl(c))
+			{
+				if (null == sb)
+					sb = new StringBuilder(name);
+				sb.setCharAt(i, '_');
+			}
+		}
+		return (null != sb) ? sb.toString() : name;
 	}
 
 	public List<GuardPredicate> getPredicates() {

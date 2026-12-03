@@ -530,9 +530,7 @@ public abstract class IncludeProcessorBase implements IncludeProcessor {
 		if (null != webResponse && isCacheableForClientType)
 		{
 			{ // request logging
-				RequestContext contextCopy = new RequestContext();
-				contextCopy.putAll(context);
-				contextCopy.setRequestType(FCHeaders.COMPONENT_INCLUDE);
+				RequestContext contextCopy = context.forInclude(FCHeaders.COMPONENT_INCLUDE);
 
 				RequestLogger.logRequest(
 						urlStr,
@@ -691,9 +689,7 @@ public abstract class IncludeProcessorBase implements IncludeProcessor {
 	 */
 	private void logIncludeFromOrigin(String publicURL, RequestContext context, String includeType, long elapsed, long lengthBytes)
 	{
-		RequestContext contextCopy = new RequestContext();
-		contextCopy.putAll(context);
-		contextCopy.setRequestType(INCLUDE_TYPE_ASYNC.equals(includeType)
+		RequestContext contextCopy = context.forInclude(INCLUDE_TYPE_ASYNC.equals(includeType)
 				? FCHeaders.COMPONENT_ASYNC_INCLUDE
 				: FCHeaders.COMPONENT_INCLUDE);
 
@@ -765,9 +761,7 @@ public abstract class IncludeProcessorBase implements IncludeProcessor {
 	 */
 	protected void logCombinedInclude(String urlStr, RequestContext context, String includeLevel, long elapsed, long lengthBytes)
 	{
-		RequestContext contextCopy = new RequestContext();
-		contextCopy.putAll(context);
-		contextCopy.setRequestType(FCHeaders.COMPONENT_INCLUDE);
+		RequestContext contextCopy = context.forInclude(FCHeaders.COMPONENT_INCLUDE);
 
 		RequestLogger.logRequest(
 				urlStr,

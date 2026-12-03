@@ -602,6 +602,18 @@ is the whole of debugging a 429. A **trap** (§4.4) records its address the same
 included (`"honeypot:dry-run#203.0.113.7"`). A Kibana pipeline aggregating on `reason` should split it
 on `#` so the by-rule panels keep counting rules rather than one term per client.
 
+As of 2.14.0 **`frontcache-requests.log` names the rules too**, in its last column, on every request they matched:
+`"<rule>:<disposition>"`, comma separated when several did, `"-"` when none - `dry-run`, `allowed` (an `allow` rule
+ended evaluation), `rejected`, `redirected`, `challenged`. A request a rule answered has a line there as well, so one
+file shows a rule's whole catch beside the rest of the traffic: before switching a dry-run rule on, watch what it would
+have caught and how each of those requests was served -
+
+```bash
+tail -f logs/frontcache-requests.log | grep -E '[",]presence-gate:'
+```
+
+An include logged by the page that pulled it reads `"-"`: the guard ran for the page.
+
 **Metrics** — with `front-cache.metrics.export` on
 ([console-dashboards.md](console-dashboards.md)), every guard rule is a series, so "is this
 rule firing?" and "would my new dry-run rule refuse real visitors?" can be alerted on

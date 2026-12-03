@@ -1146,10 +1146,14 @@ public class FrontCacheEngine {
 		// origin render for a response nobody wanted.
 		GuardOutcome guardOutcome = guardRuleEngine.evaluate(context);
 
-		// dry-run rules only observe: they are logged, then the request carries on
+		// the request log's guard column: every line this request writes names the rules that matched it
+		context.setGuardSummary(guardOutcome.logSummary());
+
+		// dry-run rules only observe: they are logged, then the request carries on (and its own request-log line
+		// names them)
 		for (GuardRule dryRunRule : guardOutcome.getDryRunMatches())
 		{
-			logGuardAction(context, dryRunRule.logReason(context, true), 0, GuardAction.DISPOSITION_DRY_RUN);
+			logGuardAction(context, dryRunRule.logReason(context, true), 0, GuardAction.DISPOSITION_DRY_RUN, false);
 			CoreEvents.guardMatched(context, dryRunRule.getName(), GuardAction.DISPOSITION_DRY_RUN, 0);
 		}
 
@@ -1212,7 +1216,8 @@ public class FrontCacheEngine {
 			logger.debug("Error writing guard rule '" + rule.getName() + "' response (" + status + "): " + e);
 		}
 
-		logGuardAction(context, rule.logReason(context, false), status, action.getDisposition());
+		// the request ends here, so this is its request-log line too
+		logGuardAction(context, rule.logReason(context, false), status, action.getDisposition(), true);
 		// after the response is written: an observing plugin learns of it, it never takes part in it
 		CoreEvents.guardMatched(context, rule.getName(), action.getDisposition(), status);
 		if (GuardAction.Type.CHALLENGE == action.getType())
@@ -1228,13 +1233,14 @@ public class FrontCacheEngine {
 		return guardRuleEngine;
 	}
 
-	private void logGuardAction(RequestContext context, String reason, int status, String disposition)
+	private void logGuardAction(RequestContext context, String reason, int status, String disposition, boolean toRequestLog)
 	{
 		RequestLogger.logGuardedRequest(
 				context.getFrontCacheHost() + context.getRequestURI() + context.getRequestQueryString(),
 				reason,
 				status,
 				disposition,
+				toRequestLog,
 				context);
 		return;
 	}

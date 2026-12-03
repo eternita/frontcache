@@ -200,6 +200,19 @@ grok patterns and try the 2.10.0 layout first: rolled archives pulled off a host
 and the legacy pattern would otherwise read the rule column as the user agent on every line.
 Documents parsed from a pre-2.10.0 line simply have no `client_type_rule` field.
 
+`guard` (2.14.0, the last column) is what the **guard** rules did with the request: each matching rule as
+`<rule>:<disposition>` — `dry-run`, `allowed` (an `allow` rule ended evaluation), or `rejected` / `redirected` /
+`challenged` — comma separated, in evaluation order, `-` when none matched. `presence-gate:dry-run` on a served request
+is a dry-run rule's would-be catch, with how it was served beside it. An include logged by the page that pulled it
+reads `-`: the guard ran for the page. Pre-2.14.0 documents have no `guard` field. On the node itself:
+`tail -f logs/frontcache-requests.log | grep -E '[",]presence-gate:'`.
+
+As of 2.14.0 a request a guard rule **answered** has a request-log line too (`is_cached` `rejected` / `redirected` /
+`challenged`, runtime `0`, length `-1`), so `grep listed` on the node finds a refused address among its other requests.
+`fc-logstash.conf` **drops** those lines — the `frontcache-rejected-*` index has them already, from the failed-requests
+log below — so the request panels keep counting requests that reached cache or origin. Deploy the pipeline before
+upgrading a node to 2.14.0, or refusals are indexed as requests until it is.
+
 **Error logs** (`error*.log`) — each ERROR entry is multi-line (header + stack trace); a
 multiline codec joins them so one error is one document, with the full trace in `msg`. Grok
 extracts `log_level`, `thread`, `logger`, `msg`, `server` (from the host-alias filename prefix,
