@@ -88,6 +88,7 @@ same behaviour as `dynamic-urls.conf`. Anchor with `^` when you mean "starts wit
 | `reject:<status> [message]` | send the status and a short plain-text body (default body: `"<status> Rejected"`) |
 | `redirect:<301\|302\|303\|307\|308> <target>` | send a `Location` header, plus `Cache-Control: no-store` so nobody caches the decision |
 | `challenge <provider> [else <reject:…\|redirect:…>]` | send the visitor to a challenge provider's page, served by a plugin under `/fc-x/` — and, when no plugin offers the provider, act as a dry run or as the `else` action (§4.2, since 2.13.0) |
+| `delay:<d> => <reject:…\|redirect:…>` | the same answer, held for `<d>` first (`5s`, `500ms`, or a range `2s..8s`, at most `20s`) — a brake on a client that waits for each answer (§4.6, since 2.15.0) |
 
 A redirect target can be relative (`/login.htm`) or absolute. Absolute targets must
 point at a host you serve — see §8 if a rule is refused.
@@ -411,6 +412,57 @@ impostor-limit | client-type:impostor ; rate:20/1m | reject:429 Too Many Request
 
 A scraper that copies a browser's headers passes all four; this catches the many that do
 not bother. Rate limits (§5) and a honeypot (§4.4) catch others.
+
+### 4.6 Holding a refusal: `delay:`
+
+A refusal costs a client nothing: a scraper that is refused just gets its 403s at the speed of its
+own loop. Holding the answer for a few seconds changes that for every client that **waits for an
+answer before sending its next request** — most scrapers, and every crawler that slows down when a
+site is slow (since 2.15.0):
+
+```
+listed      | client-ip:@lists/banned.txt                    | delay:3s..8s => reject:403
+scanner     | uri~\.(php|asp|env)$                           | delay:2s..8s => reject:404
+login-flood | uri~^/login\.htm$ ; method:POST ; rate:10/1m   | delay:3s => reject:429 Slow down
+```
+
+- **The duration is required**, `500ms` or `5s`, or a range `2s..8s` picked from per request.
+  Use a range: a fixed hold is a fingerprint, and lets a client set its timeout just past it.
+- **At most `20s`; keep it at `10s` or less.** Jetty's idle timeout and a CDN's origin timeout are
+  30 s, nginx's proxy read timeout 60 s. A hold that reaches one of them becomes that proxy's 504,
+  which your 5xx alarms count.
+- **Only a `reject:` or a `redirect:` is held.** `delay:<d> => allow` and `delay:<d> => challenge …`
+  are refused at load: an exemption has nothing to hold, and a challenge page is for the people a
+  rule catches as much as for the bot — every one of them would wait. A delay with no answer is
+  refused too (a slow lane that serves the request late is planned, not built).
+- **Nothing else changes.** The status, body, `Cache-Control: no-store` and `Retry-After` (counted
+  from when the request arrived) are what the rule sends without the delay. `dry-run` and `trap`
+  work as on any rule.
+- **An include is never held**, nor is a dry run: its log line's runtime column is the hold it
+  *would* have applied, so you see what enforcing it costs before you switch it on.
+
+**A held request holds no thread.** It is parked (Servlet async) and answered by one timer thread
+when its time is up, so a flood of listed requests costs open connections, not the node's thread
+pool. The parking lot is bounded, and **past a bound the answer is sent at once — a bound never
+lets a request through**:
+
+| Bound | Default |
+| --- | --- |
+| `front-cache.guard-rules.delay.max-held` — requests held on the node | `2000` |
+| `front-cache.guard-rules.delay.max-held-per-client` — per client address (`trusted-proxies` decides which) | `8`, above a browser's 6 connections per host |
+
+Each held request is also an open connection in every proxy in front of the node — two in nginx
+(client and upstream). Keep `max-held` × 2 well inside nginx's `worker_connections` ×
+`worker_processes`.
+
+**In filter mode** the filter must be declared `<async-supported>true</async-supported>`, and so must
+every filter in front of it; without that, a `delay:` rule answers at once and the node WARNs once per
+rule. The standalone server's `web.xml` has it.
+
+What a delay buys, honestly: a client that waits one answer at a time is held to about one request
+per hold. A client with many connections is slowed per connection, and only up to the bounds; a
+botnet rotating addresses hardly notices. Those are what `rate:` (§5), `challenge` (§4.2) and a ban
+list are for.
 
 ---
 
@@ -739,6 +791,9 @@ re-reads live:
 | `front-cache.guard-rules.rate-limit.enabled` | `true` | emergency off switch for rate limiting only; every `rate:` predicate returns false and the rules stay visible |
 | `front-cache.guard-rules.rate-limit.slots` | `262144` | counter slots per bucket, 8 bytes each — 2 MB. Undersizing costs accuracy, never a wrongly refused visitor |
 | `front-cache.guard-rules.rate-limit.max-total-slots` | `4194304` | ceiling across all buckets; a rule that would exceed it is skipped with an error |
+| `front-cache.guard-rules.delay.max-held` | `2000` | requests `delay:` rules may hold on the node at once; past it the answer is sent at once (§4.6) |
+| `front-cache.guard-rules.delay.max-held-per-client` | `8` | the same, per client address |
+| `front-cache.guard-rules.delay.enabled` | `true` | emergency off switch for holds only; every `delay:` rule answers at once |
 | `front-cache.visitor.cookie-secret` | *(empty)* | the key `cookie-hmac:` verifies with and a plugin's passes are signed with — at least 32 characters, the same on every node. Without it `cookie-hmac:` rules are skipped and `challenge` rules act as a dry run (§4.1). Read per request, so a reload is not needed — but `cookie-hmac:` rules refused for its absence load only at the next `reload-guard-rules` |
 | `front-cache.visitor.cookie-secret.previous` | *(empty)* | accepted, never signed with — the overlap while a fleet rotates the secret |
 

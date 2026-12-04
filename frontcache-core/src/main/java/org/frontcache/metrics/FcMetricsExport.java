@@ -27,6 +27,7 @@ import org.frontcache.cache.CacheProcessor;
 import org.frontcache.cache.CacheStats;
 import org.frontcache.cache.FcCacheMetrics;
 import org.frontcache.guard.GuardAction;
+import org.frontcache.guard.GuardHold;
 import org.frontcache.include.combine.FcCombineMetrics;
 import org.frontcache.guard.GuardRule;
 import org.frontcache.guard.GuardRuleEngine;
@@ -448,6 +449,8 @@ public class FcMetricsExport {
 
 	private final Map<String, Boolean> boundGuardRules = new HashMap<String, Boolean>();
 	private final Map<String, Boolean> boundRateLimitBuckets = new HashMap<String, Boolean>();
+	private final Map<String, Boolean> boundHoldRules = new HashMap<String, Boolean>();
+	private boolean boundHeld;
 	private final Map<String, Boolean> boundVisitorTypes = new HashMap<String, Boolean>();
 
 	private boolean combineBound = false;
@@ -653,6 +656,11 @@ public class FcMetricsExport {
 						.register(registry);
 			}
 
+		if (null != guards)
+			for (GuardRule rule : guards.getRules())
+				if (rule.getAction().hasDelay())
+					bindHoldMetrics(rule.getName());
+
 		for (WindowLimiter limiter : GuardRateLimiterRegistry.getLimiters())
 		{
 			final String bucket = limiter.getBucket();
@@ -671,6 +679,49 @@ public class FcMetricsExport {
 					.tags(Tags.of("name", bucket))
 					.register(registry);
 		}
+	}
+
+	/**
+	 * A {@code delay:} rule's holds (2.15.0) - bound once a loaded rule holds anything, so a node without such a rule
+	 * exports nothing new: {@code frontcache_guard_held} (parked now), {@code frontcache_guard_hold_seconds_total{name}}
+	 * and {@code frontcache_guard_hold_skipped_total{name,reason}} (answered without the hold: a bound, a container that
+	 * cannot hold, a client that hung up) - {@code name} is the rule's, as on {@code frontcache_guard_actions_total}. Read through {@code GuardHold.existingInstance()} - a scrape never builds it.
+	 */
+	private void bindHoldMetrics(String rule)
+	{
+		if (!boundHeld)
+		{
+			boundHeld = true;
+			Gauge.builder("guard.held", GuardHold.class, c -> {
+						GuardHold hold = GuardHold.existingInstance();
+						return (null == hold) ? 0 : hold.getHeld();
+					})
+					.description("Requests a delay: guard rule is holding now - parked, no thread each")
+					.register(registry);
+		}
+
+		if (Boolean.TRUE.equals(boundHoldRules.get(rule)))
+			return;
+		boundHoldRules.put(rule, Boolean.TRUE);
+
+		FunctionCounter.builder("guard.hold", rule, r -> {
+					GuardHold hold = GuardHold.existingInstance();
+					return (null == hold) ? 0 : hold.getHeldSeconds(r);
+				})
+				.description("Wall-clock time a delay: guard rule held its answers")
+				.baseUnit("seconds")
+				.tags(Tags.of("name", rule))
+				.register(registry);
+
+		for (final GuardHold.Skip reason : GuardHold.Skip.values())
+			FunctionCounter.builder("guard.hold.skipped", rule, r -> {
+						GuardHold hold = GuardHold.existingInstance();
+						return (null == hold) ? 0 : hold.getSkipped(r, reason);
+					})
+					.description("Requests a delay: guard rule answered without the hold - past a bound, in a container"
+							+ " that cannot hold, or with the client gone")
+					.tags(Tags.of("name", rule, "reason", reason.reason()))
+					.register(registry);
 	}
 
 	/**

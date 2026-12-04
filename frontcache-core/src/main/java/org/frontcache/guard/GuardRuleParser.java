@@ -38,6 +38,7 @@ import org.frontcache.guard.ratelimit.RateLimitPredicate;
  *   reject:&lt;status&gt; [body]
  *   redirect:&lt;301|302|303|307|308&gt; &lt;target&gt;
  *   challenge &lt;provider&gt; [else &lt;reject:...|redirect:...&gt;]
+ *   delay:&lt;d&gt;[..&lt;d&gt;] =&gt; &lt;reject:...|redirect:...&gt;   (2.15.0: the answer, held - see {@link #parseDelay})
  *
  * Every rejection is reported as a {@link GuardConfigException} so the caller can skip that single
  * line and keep the rest of the file working.
@@ -45,6 +46,14 @@ import org.frontcache.guard.ratelimit.RateLimitPredicate;
 public class GuardRuleParser {
 
 	private static final String CHALLENGE = "challenge";
+
+	private static final String DELAY = "delay:";
+
+	/** {@code delay:<d>[..<d>] => <answer>} - the arrow has no {@code |}, so splitFields and bots.conf are unaffected. */
+	private static final String HELD_BY = "=>";
+
+	/** {@code 500ms}, {@code 5s} - whole numbers, milliseconds or seconds. */
+	private static final java.util.regex.Pattern DURATION = java.util.regex.Pattern.compile("([0-9]{1,6})(ms|s)");
 
 	/**
 	 * The flag an {@code allow} rule naming a plugin's predicate ({@code ext:}) must carry: its author has accepted that
@@ -277,6 +286,9 @@ public class GuardRuleParser {
 		if ("allow".equalsIgnoreCase(action))
 			return GuardAction.allow();
 
+		if (action.regionMatches(true, 0, DELAY, 0, DELAY.length()))
+			return parseDelay(action.substring(DELAY.length()).trim(), line);
+
 		if (action.regionMatches(true, 0, CHALLENGE, 0, CHALLENGE.length())
 				&& (action.length() == CHALLENGE.length() || Character.isWhitespace(action.charAt(CHALLENGE.length()))))
 			return parseChallenge(action.substring(CHALLENGE.length()).trim(), line);
@@ -349,6 +361,9 @@ public class GuardRuleParser {
 			if (0 == elseAction.length())
 				throw new GuardConfigException("'else' needs an action in '" + line + "' - reject:<status> or redirect:<status> <target>");
 			otherwise = parseAction(elseAction, line);
+			if (otherwise.hasDelay())
+				throw new GuardConfigException("a challenge's 'else' is not held, in '" + line + "' - a held answer is a"
+						+ " rule of its own: 'delay:<d> => reject:<status>'");
 			if (GuardAction.Type.REJECT != otherwise.getType() && GuardAction.Type.REDIRECT != otherwise.getType())
 				throw new GuardConfigException("a challenge's 'else' must be reject or redirect, not '" + elseAction + "', in '" + line
 						+ "' - with the provider absent the rule acts as a dry run, which is what leaving 'else' out says");
@@ -359,6 +374,78 @@ public class GuardRuleParser {
 					+ "' - lower case letters, digits and '-', as a plugin's manifest names it in 'challenges'");
 
 		return GuardAction.challenge(provider, otherwise);
+	}
+
+	/**
+	 * {@code delay:<d>[..<d>] => <reject|redirect>}: the answer, held. The duration is required (a default would hide
+	 * the one number that decides the rule's cost, and differ between nodes), at most
+	 * {@value GuardAction#MAX_DELAY_MILLIS} ms - under every timeout in front of a node, where a longer hold becomes
+	 * the proxy's 504 - and a range is picked from uniformly per request.
+	 *
+	 * Refused: a delay with no answer (the slow lane, which serves the request after the hold, is not built yet), a
+	 * held {@code allow} (an exemption has nothing to hold), a held {@code challenge} (every person the rule sends to the
+	 * page would wait as long as the bot it is meant for) and a delay of a delay.
+	 */
+	private GuardAction parseDelay(String rest, String line)
+	{
+		int arrow = rest.indexOf(HELD_BY);
+		if (-1 == arrow)
+			throw new GuardConfigException("a delay needs the answer it holds in '" + line + "' - 'delay:<d> => reject:<status>'"
+					+ " or 'delay:<d> => redirect:<status> <target>' (a delay with no answer, which serves the request late,"
+					+ " is not built yet)");
+
+		String duration = rest.substring(0, arrow).trim();
+		String answer = rest.substring(arrow + HELD_BY.length()).trim();
+
+		long min;
+		long max;
+		int range = duration.indexOf("..");
+		if (-1 < range)
+		{
+			min = parseDuration(duration.substring(0, range).trim(), line);
+			max = parseDuration(duration.substring(range + 2).trim(), line);
+			if (min > max)
+				throw new GuardConfigException("a delay range runs from the shorter to the longer, not '" + duration + "', in '"
+						+ line + "'");
+		}
+		else
+			min = max = parseDuration(duration, line);
+
+		if (GuardAction.MAX_DELAY_MILLIS < max)
+			throw new GuardConfigException("a delay is at most " + GuardAction.formatDuration(GuardAction.MAX_DELAY_MILLIS)
+					+ ", not '" + duration + "', in '" + line + "' - a longer hold reaches the 30 s timeouts in front of a node"
+					+ " (Jetty's idle timeout, a CDN's origin timeout) and the answer becomes the proxy's 504; 10s or less is"
+					+ " recommended");
+
+		if (0 == answer.length())
+			throw new GuardConfigException("'" + HELD_BY + "' needs the answer it holds in '" + line
+					+ "' - reject:<status> or redirect:<status> <target>");
+		if (answer.regionMatches(true, 0, DELAY, 0, DELAY.length()))
+			throw new GuardConfigException("a delay holds an answer, not another delay, in '" + line + "'");
+
+		GuardAction held = parseAction(answer, line);
+		if (GuardAction.Type.ALLOW == held.getType())
+			throw new GuardConfigException("an allow rule is not held, in '" + line + "' - an exemption has nothing to hold");
+		if (GuardAction.Type.CHALLENGE == held.getType())
+			throw new GuardConfigException("a challenge is not held, in '" + line + "' - the page is for the people the rule"
+					+ " catches as much as for the bot, and every one of them would wait; hold a reject or a redirect");
+
+		return held.withDelay(min, max);
+	}
+
+	/** {@code 500ms} or {@code 5s}, more than 0. */
+	private static long parseDuration(String value, String line)
+	{
+		java.util.regex.Matcher m = DURATION.matcher(value.toLowerCase());
+		if (!m.matches())
+			throw new GuardConfigException("'" + value + "' is not a delay in '" + line + "' - a whole number of ms or s,"
+					+ " like 500ms or 5s, or a range like 2s..8s");
+
+		long amount = Long.parseLong(m.group(1));
+		long millis = "s".equals(m.group(2)) ? amount * 1000L : amount;
+		if (0 == millis)
+			throw new GuardConfigException("a delay of 0 holds nothing, in '" + line + "' - leave the delay out");
+		return millis;
 	}
 
 	private static int indexOfWhitespace(String value)

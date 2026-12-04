@@ -653,10 +653,25 @@ public class GuardRuleEngine {
 				}
 			}
 
-			return GuardOutcome.terminal(rule, action, resolvedTarget, dryRunMatches);
+			return GuardOutcome.terminal(rule, action, resolvedTarget, dryRunMatches).holding(holdMillis(action, context));
 		}
 
 		return GuardOutcome.cont(dryRunMatches);
+	}
+
+	/**
+	 * How long a request's answer is held ({@code delay:<d> => ...}): the action's delay, picked for this request - for
+	 * a client's own request only. An include is the origin's page asking, not the visitor, and a held one would
+	 * multiply the page's latency by its fragments; a load-time probe is not traffic.
+	 *
+	 * @return the hold in milliseconds, 0 for none
+	 */
+	public static long holdMillis(GuardAction action, RequestContext context)
+	{
+		if (null == action || !action.hasDelay() || null == context.getRequest()
+				|| !FCHeaders.COMPONENT_TOPLEVEL.equals(context.getRequestType()))
+			return 0;
+		return action.pickDelayMillis();
 	}
 
 	/** What a challenge answers a request it cannot redirect (not a GET or HEAD). */

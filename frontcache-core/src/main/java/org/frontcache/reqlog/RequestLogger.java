@@ -71,7 +71,8 @@ import org.slf4j.LoggerFactory;
  *  requests a dry-run rule would act on, beside how they were served. It is the last token of every line of THIS log
  *  only (see {@link #appendGuard}); the failed-requests log keeps the visitor type last, its guard lines naming the
  *  rule as their reason already. A request a guard rule answered (rejected / redirected / challenged) has a line here
- *  too since 2.14.0 - the disposition in is-cached, runtime 0, length -1 - written by {@link #logGuardedRequest}:
+ *  too since 2.14.0 - the disposition in is-cached, runtime 0 (as of 2.15.0 the time a {@code delay:} rule held the
+ *  answer), length -1 - written by {@link #logGuardedRequest}:
  *
  *  2026-12-02T09:14:02,118-0600 8e1c… www.example.com GET error toplevel direct rejected 0 -1 "www.example.com/en/coins.htm" "203.0.113.7" front-cache-local-1 guest "default" "Mozilla/5.0 …" "guest" "listed:rejected"
  *
@@ -141,6 +142,17 @@ public class RequestLogger {
 	public static void logGuardedRequest(String url, String reason, int status, String disposition, boolean toRequestLog,
 			RequestContext context)
 	{
+		logGuardedRequest(url, reason, status, disposition, toRequestLog, context, 0);
+	}
+
+	/**
+	 * @param runtimeMillis the runtime column (2.15.0): how long the answer was held ({@code delay:<d> => ...}), 0 for
+	 *                      one answered at once; on a dry-run line, the hold the rule WOULD have applied - what
+	 *                      enforcing it would cost, seen before it is switched on
+	 */
+	public static void logGuardedRequest(String url, String reason, int status, String disposition, boolean toRequestLog,
+			RequestContext context, long runtimeMillis)
+	{
 		HttpServletRequest request = context.getRequest();
 		String userAgent = header(request, "User-Agent");
 
@@ -153,7 +165,7 @@ public class RequestLogger {
 			.append(SEPARATOR).append(context.getRequestType())
 			.append(SEPARATOR).append("direct")
 			.append(SEPARATOR).append(disposition)
-			.append(SEPARATOR).append(0)   // runtimeMillis
+			.append(SEPARATOR).append(runtimeMillis)
 			.append(SEPARATOR).append(-1)  // lengthBytes
 			.append(SEPARATOR).append("\"").append(url).append("\"")
 			.append(SEPARATOR).append("\"").append(context.getClientIP()).append("\"")

@@ -61,12 +61,18 @@ the steps. Edit at least `front-cache.default-domain` and `front-cache.api-key` 
 <filter>
     <filter-name>FrontCacheFilter</filter-name>
     <filter-class>org.frontcache.FrontCacheFilter</filter-class>
+    <async-supported>true</async-supported>
 </filter>
 <filter-mapping>
     <filter-name>FrontCacheFilter</filter-name>
     <url-pattern>/example/*</url-pattern>
 </filter-mapping>
 ```
+
+`<async-supported>` is what lets a guard rule hold an answer without a thread (`delay:`, 2.15.0 —
+[guard-getting-started.md §4.6](guard-getting-started.md)); every filter mapped in front of
+`FrontCacheFilter` needs it too. Without it a `delay:` rule answers at once and the node logs a WARN.
+Spring's `FilterRegistrationBean` is async-supported by default.
 
 Spring Boot, with no `web.xml` — see
 [the Spring example](https://github.com/eternita/edge-examples/blob/main/frontcache-spring/src/main/java/org/frontcache/example/WebConfig.java):

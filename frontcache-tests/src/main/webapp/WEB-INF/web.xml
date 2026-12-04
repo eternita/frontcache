@@ -11,6 +11,8 @@
 		<description>Front Cache Filter</description>
 		<filter-name>FrontCacheFilter</filter-name>
 		<filter-class>org.frontcache.FrontCacheFilter</filter-class>
+		<!-- A guard rule's delay: (2.15.0) parks the request in Servlet async; without this it answers at once. -->
+		<async-supported>true</async-supported>
 	</filter>
 
 	<filter-mapping>

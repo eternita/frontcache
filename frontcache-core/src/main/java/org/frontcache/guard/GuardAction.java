@@ -17,6 +17,7 @@ package org.frontcache.guard;
 
 import java.io.UnsupportedEncodingException;
 import java.net.URLEncoder;
+import java.util.concurrent.ThreadLocalRandom;
 
 import jakarta.servlet.http.HttpServletRequest;
 
@@ -27,6 +28,10 @@ import org.frontcache.core.RequestContext;
  * through (an exemption placed above a broader rule), or challenge it - send the visitor to a
  * challenge provider's page under {@code /fc-x/<plugin>/}, which is a redirect that knows which
  * provider it needs (see {@link #challenge}).
+ *
+ * A reject or a redirect may be held before it is sent - {@code delay:<d> => <answer>} (2.15.0, {@link #withDelay}).
+ * The delay does not change the action's type: it is still a reject or a redirect, answered later. Whether a request
+ * is actually held is the engine's decision ({@code GuardHold}): never an include, never past a bound.
  */
 public class GuardAction {
 
@@ -40,7 +45,10 @@ public class GuardAction {
 	public static final String DISPOSITION_DRY_RUN = "dry-run";
 	public static final String DISPOSITION_CHALLENGED = "challenged";
 
-	private static final GuardAction ALLOW = new GuardAction(Type.ALLOW, 0, null, null, null, null);
+	private static final GuardAction ALLOW = new GuardAction(Type.ALLOW, 0, null, null, null, null, 0, 0);
+
+	/** The longest a request may be held, so the answer arrives under every timeout in front of a node (30 s). */
+	public static final long MAX_DELAY_MILLIS = 20_000L;
 
 	private final Type type;
 	private final int status;
@@ -48,22 +56,43 @@ public class GuardAction {
 	private final String target;  // REDIRECT only - may contain ${...} placeholders
 	private final String provider;            // CHALLENGE only
 	private final GuardAction otherwise;      // CHALLENGE only, may be null: what to do when the provider is absent
+	private final long delayMinMillis;        // REJECT / REDIRECT only: 0 - answered at once
+	private final long delayMaxMillis;
 
-	private GuardAction(Type type, int status, String body, String target, String provider, GuardAction otherwise) {
+	private GuardAction(Type type, int status, String body, String target, String provider, GuardAction otherwise,
+			long delayMinMillis, long delayMaxMillis) {
 		this.type = type;
 		this.status = status;
 		this.body = body;
 		this.target = target;
 		this.provider = provider;
 		this.otherwise = otherwise;
+		this.delayMinMillis = delayMinMillis;
+		this.delayMaxMillis = delayMaxMillis;
 	}
 
 	public static GuardAction reject(int status, String body) {
-		return new GuardAction(Type.REJECT, status, body, null, null, null);
+		return new GuardAction(Type.REJECT, status, body, null, null, null, 0, 0);
 	}
 
 	public static GuardAction redirect(int status, String target) {
-		return new GuardAction(Type.REDIRECT, status, null, target, null, null);
+		return new GuardAction(Type.REDIRECT, status, null, target, null, null, 0, 0);
+	}
+
+	/**
+	 * {@code delay:<min>[..<max>] => <this>}: the same answer, held for a time picked uniformly in {@code [min, max]}
+	 * per request. A reject or a redirect only - a challenge is sent to a person too, and an exemption has nothing to
+	 * hold; the parser refuses both, and so does this.
+	 *
+	 * @throws IllegalArgumentException for another action, or a range outside {@code 0 < min <= max <= 20 s}
+	 */
+	public GuardAction withDelay(long minMillis, long maxMillis) {
+		if (Type.REJECT != type && Type.REDIRECT != type)
+			throw new IllegalArgumentException("only a reject or a redirect may be held, not " + this);
+		if (0 >= minMillis || minMillis > maxMillis || MAX_DELAY_MILLIS < maxMillis)
+			throw new IllegalArgumentException("a delay is 0 < min <= max <= " + MAX_DELAY_MILLIS + " ms, got "
+					+ minMillis + ".." + maxMillis);
+		return new GuardAction(type, status, body, target, provider, otherwise, minMillis, maxMillis);
 	}
 
 	/**
@@ -76,7 +105,7 @@ public class GuardAction {
 	 * @param otherwise a reject or redirect action, or null
 	 */
 	public static GuardAction challenge(String provider, GuardAction otherwise) {
-		return new GuardAction(Type.CHALLENGE, 302, null, null, provider, otherwise);
+		return new GuardAction(Type.CHALLENGE, 302, null, null, provider, otherwise, 0, 0);
 	}
 
 	public static GuardAction allow() {
@@ -110,6 +139,31 @@ public class GuardAction {
 	/** @return a challenge's {@code else} action, or null */
 	public GuardAction getOtherwise() {
 		return otherwise;
+	}
+
+	/** @return true when the answer is held before it is sent ({@code delay:<d> => ...}) */
+	public boolean hasDelay() {
+		return 0 < delayMaxMillis;
+	}
+
+	/** @return the shortest hold, in milliseconds; 0 without a delay */
+	public long getDelayMinMillis() {
+		return delayMinMillis;
+	}
+
+	/** @return the longest hold, in milliseconds; 0 without a delay */
+	public long getDelayMaxMillis() {
+		return delayMaxMillis;
+	}
+
+	/**
+	 * @return this request's hold, picked uniformly in {@code [min, max]} - a fixed hold is a fingerprint, and lets a
+	 *         client set its timeout just past it; 0 without a delay
+	 */
+	public long pickDelayMillis() {
+		if (delayMinMillis >= delayMaxMillis)
+			return delayMaxMillis;
+		return ThreadLocalRandom.current().nextLong(delayMinMillis, delayMaxMillis + 1);
 	}
 
 	/**
@@ -271,8 +325,22 @@ public class GuardAction {
 		return (null != value) ? value : "";
 	}
 
+	/** {@code 500ms}, {@code 5s}, {@code 1500ms} - the parser reads every one of these back. */
+	public static String formatDuration(long millis) {
+		return (0 == millis % 1000) ? (millis / 1000) + "s" : millis + "ms";
+	}
+
 	@Override
 	public String toString()
+	{
+		if (hasDelay())
+			return "delay:" + formatDuration(delayMinMillis)
+					+ ((delayMinMillis != delayMaxMillis) ? ".." + formatDuration(delayMaxMillis) : "")
+					+ " => " + answerString();
+		return answerString();
+	}
+
+	private String answerString()
 	{
 		switch (type)
 		{

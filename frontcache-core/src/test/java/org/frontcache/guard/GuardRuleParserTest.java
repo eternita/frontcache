@@ -203,6 +203,123 @@ public class GuardRuleParserTest {
 		}
 	}
 
+	// ---- delay:<d> => <answer> (2.15.0) --------------------------------------------------------------------------
+
+	@Test
+	public void aDelayHoldsARejectOrARedirectAndKeepsItsType() {
+		GuardAction held = parser.parse("listed | client-ip:10.0.0.0/8 | delay:5s => reject:403 Listed").getAction();
+
+		assertEquals(GuardAction.Type.REJECT, held.getType());
+		assertEquals(403, held.getStatus());
+		assertEquals("Listed", held.getBody());
+		assertTrue(held.hasDelay());
+		assertEquals(5000, held.getDelayMinMillis());
+		assertEquals(5000, held.getDelayMaxMillis());
+		assertEquals(5000, held.pickDelayMillis());
+		assertEquals(GuardAction.DISPOSITION_REJECTED, held.getDisposition());
+
+		GuardAction redirect = parser.parse("away | uri~^/old/ | delay:500ms => redirect:302 /new/").getAction();
+		assertEquals(GuardAction.Type.REDIRECT, redirect.getType());
+		assertEquals("/new/", redirect.getTarget());
+		assertEquals(500, redirect.getDelayMaxMillis());
+
+		assertFalse(parser.parse("plain | uri~^/x | reject:403").getAction().hasDelay());
+	}
+
+	@Test
+	public void aRangeIsPickedFromPerRequest() {
+		GuardAction held = parser.parse("scanner | uri~\\.(php|asp|env)$ | delay:2s..8s => reject:404").getAction();
+
+		assertEquals(2000, held.getDelayMinMillis());
+		assertEquals(8000, held.getDelayMaxMillis());
+		for (int i = 0; i < 200; i++)
+		{
+			long pick = held.pickDelayMillis();
+			assertTrue("picked " + pick, 2000 <= pick && pick <= 8000);
+		}
+	}
+
+	@Test
+	public void aDelayIsWrittenBackAsItReads() {
+		for (String action : new String[] { "delay:5s => reject:403", "delay:2s..8s => reject:404",
+				"delay:500ms => redirect:302 /new/", "delay:1500ms..20s => reject:429", "delay:3s..3s => reject:403" })
+		{
+			GuardAction parsed = parser.parse("r | uri~^/x | " + action).getAction();
+			GuardAction again = parser.parse("r | uri~^/x | " + parsed).getAction();
+			assertEquals(parsed.toString(), again.toString());
+			assertEquals(parsed.getDelayMinMillis(), again.getDelayMinMillis());
+			assertEquals(parsed.getDelayMaxMillis(), again.getDelayMaxMillis());
+		}
+		assertEquals("delay:2s..8s => reject:404", parser.parse("r | uri~^/x | delay:2s..8s => reject:404").getAction().toString());
+		assertEquals("delay:3s => reject:403", parser.parse("r | uri~^/x | DELAY:3s..3s=>reject:403").getAction().toString());
+	}
+
+	@Test
+	public void aDelayCarriesTheFlags() {
+		GuardRule trap = parser.parse("honeypot | uri~^/no-crawl/ | delay:3s => reject:404 | trap");
+		assertTrue(trap.isTrap());
+		assertTrue(trap.getAction().hasDelay());
+
+		GuardRule dryRun = parser.parse("try | uri~^/x | delay:1s => reject:403 | dry-run");
+		assertTrue(dryRun.isDryRun());
+	}
+
+	@Test
+	public void aDelayIsAtMostTwentySeconds() {
+		assertTrue(parser.parse("r | uri~^/x | delay:20s => reject:403").getAction().hasDelay());
+		assertTrue(parser.parse("r | uri~^/x | delay:1s..20000ms => reject:403").getAction().hasDelay());
+
+		assertRejectedSaying("r | uri~^/x | delay:21s => reject:403", "at most 20s");
+		assertRejectedSaying("r | uri~^/x | delay:1s..20001ms => reject:403", "504");
+	}
+
+	@Test
+	public void aMalformedDelayIsRefused() {
+		assertRejected("r | uri~^/x | delay:0s => reject:403");          // holds nothing
+		assertRejected("r | uri~^/x | delay:0ms..1s => reject:403");
+		assertRejected("r | uri~^/x | delay:8s..2s => reject:403");      // low > high
+		assertRejected("r | uri~^/x | delay:5 => reject:403");           // no unit
+		assertRejected("r | uri~^/x | delay:1.5s => reject:403");        // whole numbers
+		assertRejected("r | uri~^/x | delay:5m => reject:403");          // minutes are past the cap anyway
+		assertRejected("r | uri~^/x | delay: => reject:403");            // the duration is required
+		assertRejected("r | uri~^/x | delay:5s =>");                     // the answer is required
+		assertRejected("r | uri~^/x | delay:5s => delay:1s => reject:403");
+		assertRejected("r | uri~^/x | delay:5s => frobnicate:403");
+	}
+
+	@Test
+	public void aDelayWithNoAnswerIsNotBuiltYet() {
+		assertRejectedSaying("slowed | client-ip:10.0.0.0/8 | delay:2s..4s", "not built yet");
+	}
+
+	@Test
+	public void anAllowIsNeverHeld() {
+		assertRejectedSaying("r | uri~^/x | delay:5s => allow", "an allow rule is not held");
+	}
+
+	@Test
+	public void aChallengeIsNeverHeld() {
+		// held for the bot, but every person the rule sends to the page would wait as long
+		assertRejectedSaying("r | uri~^/search ; rate:3/10s | delay:2s => challenge pow", "a challenge is not held");
+		assertRejectedSaying("r | uri~^/search | delay:2s => challenge pow else reject:429", "a challenge is not held");
+		// nor is its else
+		assertRejectedSaying("r | uri~^/search | challenge pow else delay:2s => reject:429", "is not held");
+	}
+
+	@Test
+	public void aHeldRedirectIsStillHeldToTheOpenRedirectRule() {
+		assertRejectedSaying("r | uri~^/x | delay:1s => redirect:302 https://evil.example.com/", "not allowed");
+	}
+
+	private void assertRejectedSaying(String line, String fragment) {
+		try {
+			parser.parse(line);
+			fail("expected GuardConfigException for: " + line);
+		} catch (GuardConfigException expected) {
+			assertTrue(expected.getMessage(), expected.getMessage().contains(fragment));
+		}
+	}
+
 	private void assertRejected(String line) {
 		try {
 			parser.parse(line);

@@ -62,12 +62,17 @@ public final class CoreEvents {
 
 	/** A guard rule acted on a request (rejected / redirected) or matched it as a dry run (status 0). */
 	public static void guardMatched(RequestContext context, String rule, String disposition, int status) {
+		guardMatched(context, rule, disposition, status, 0);
+	}
+
+	/** @param delayMillis how long the answer was held before it was sent (2.15.0); 0 - at once */
+	public static void guardMatched(RequestContext context, String rule, String disposition, int status, long delayMillis) {
 		if (!FcEventBus.wants(FcEventBus.GUARD_MATCHED))
 			return;
 		try {
 			FcEventBus.publish(new GuardMatched(System.currentTimeMillis(), node(), site, context.getRequestId(), rule,
 					disposition, status, uri(context), context.getClientType(), context.getRateLimitKey(),
-					context.getVisitorType()));
+					context.getVisitorType(), delayMillis));
 		} catch (RuntimeException e) {
 			// a request view that cannot answer (a recycled request) is no reason to fail the request
 		}

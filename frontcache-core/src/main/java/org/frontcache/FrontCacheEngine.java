@@ -72,6 +72,7 @@ import org.frontcache.core.ClientIpResolver;
 import org.frontcache.core.EdgeToken;
 import org.frontcache.core.FCHeaders;
 import org.frontcache.guard.GuardAction;
+import org.frontcache.guard.GuardHold;
 import org.frontcache.guard.GuardOutcome;
 import org.frontcache.guard.GuardRule;
 import org.frontcache.guard.GuardRuleEngine;
@@ -846,6 +847,12 @@ public class FrontCacheEngine {
 	 */
 	private void stop(boolean shutdown) {
 
+		// Held guard answers are released at a stop - answered now, while everything they log through still runs, so
+		// they finish in the container's drain instead of becoming a proxy's 502. A reload keeps them: each holds the
+		// answer it was decided with.
+		if (shutdown)
+			GuardHold.shutdown();
+
 		FrontcachePlugins.stop(shutdown);
 
 		// FCConfig is deliberately NOT torn down here. It used to be (FCConfig.destroy() nulled the
@@ -1153,13 +1160,22 @@ public class FrontCacheEngine {
 		// names them)
 		for (GuardRule dryRunRule : guardOutcome.getDryRunMatches())
 		{
-			logGuardAction(context, dryRunRule.logReason(context, true), 0, GuardAction.DISPOSITION_DRY_RUN, false);
+			// a dry run holds nothing; its line's runtime is the hold enforcing it would add
+			logGuardAction(context, dryRunRule.logReason(context, true), 0, GuardAction.DISPOSITION_DRY_RUN, false,
+					GuardRuleEngine.holdMillis(dryRunRule.getAction(), context));
 			CoreEvents.guardMatched(context, dryRunRule.getName(), GuardAction.DISPOSITION_DRY_RUN, 0);
 		}
 
 		if (guardOutcome.isTerminal())
 		{
-			applyGuardAction(context, guardOutcome);
+			// delay:<d> => <answer>: parked without a thread, answered by GuardHold when its time is up - or now, past a
+			// bound (never an allow)
+			long hold = guardOutcome.getHoldMillis();
+			if (0 < hold && GuardHold.getInstance().park(context, guardOutcome.getRule().getName(), hold,
+					heldMillis -> applyGuardAction(context, guardOutcome, heldMillis)))
+				return;
+
+			applyGuardAction(context, guardOutcome, 0);
 			return;
 		}
 
@@ -1182,8 +1198,10 @@ public class FrontCacheEngine {
 	 * cache or origin, and records it in the failed-requests log (not error.log, to avoid a flood).
 	 *
 	 * @param outcome terminal outcome from the guard engine, carrying the rule that matched
+	 * @param heldMillis how long the answer was held before this call ({@code delay:<d> => ...}); 0 - answered at once.
+	 *                   A held answer is written on a container thread, after the request thread returned
 	 */
-	private void applyGuardAction(RequestContext context, GuardOutcome outcome)
+	private void applyGuardAction(RequestContext context, GuardOutcome outcome, long heldMillis)
 	{
 		GuardRule rule = outcome.getRule();
 		GuardAction action = outcome.getAction();
@@ -1217,9 +1235,9 @@ public class FrontCacheEngine {
 		}
 
 		// the request ends here, so this is its request-log line too
-		logGuardAction(context, rule.logReason(context, false), status, action.getDisposition(), true);
-		// after the response is written: an observing plugin learns of it, it never takes part in it
-		CoreEvents.guardMatched(context, rule.getName(), action.getDisposition(), status);
+		logGuardAction(context, rule.logReason(context, false), status, action.getDisposition(), true, heldMillis);
+		// after the response is written (after the hold, too): an observing plugin learns of it, it never takes part in it
+		CoreEvents.guardMatched(context, rule.getName(), action.getDisposition(), status, heldMillis);
 		if (GuardAction.Type.CHALLENGE == action.getType())
 			CoreEvents.challengeIssued(context, rule.getName(), action.getProvider(), outcome.getChallengePlugin());
 		return;
@@ -1233,7 +1251,8 @@ public class FrontCacheEngine {
 		return guardRuleEngine;
 	}
 
-	private void logGuardAction(RequestContext context, String reason, int status, String disposition, boolean toRequestLog)
+	private void logGuardAction(RequestContext context, String reason, int status, String disposition, boolean toRequestLog,
+			long runtimeMillis)
 	{
 		RequestLogger.logGuardedRequest(
 				context.getFrontCacheHost() + context.getRequestURI() + context.getRequestQueryString(),
@@ -1241,7 +1260,8 @@ public class FrontCacheEngine {
 				status,
 				disposition,
 				toRequestLog,
-				context);
+				context,
+				runtimeMillis);
 		return;
 	}
 

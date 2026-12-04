@@ -244,6 +244,18 @@ Send **429 with `Retry-After`**, not 403: 429 is the status a well-behaved crawl
 slowing down, and it does not signal "this page is gone". Remember that a big search engine
 crawls from many addresses, so a per-IP limit slows one crawler thread rather than the crawl.
 
+A crawler that does not honour `Retry-After` carries on after a burst of 429s. Holding the 429
+makes it wait whether it reads the header or not (2.15.0,
+[guard-getting-started.md §4.6](guard-getting-started.md)):
+
+```
+bot-flood | client-type:bot ; rate:100/10s | delay:2s..5s => reject:429 Crawl slower
+```
+
+A sequential crawler over the limit now gets one refusal every few seconds instead of hundreds,
+and a crawler that adapts to latency slows itself down. `Retry-After` is unchanged — still counted
+from when the request arrived.
+
 ### 4.5 One budget shared across several paths
 
 Two expensive endpoints, one combined allowance — a client cannot dodge the limit by

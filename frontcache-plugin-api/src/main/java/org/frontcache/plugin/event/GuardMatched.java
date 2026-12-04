@@ -30,11 +30,21 @@ package org.frontcache.plugin.event;
  * @param clientKey   the address the rate limiter counts this client by; personal data, see {@link FcEvent}
  * @param visitorType the bots.conf verdict as written - a declared type ({@code customer}), else {@code clientType};
  *                    may be null (2.13.0)
+ * @param delayMillis how long the node held the answer before sending it ({@code delay:<d> => ...}, 2.15.0); 0 for an
+ *                    answer sent at once and for a dry run. The event is published once the answer is written, so a
+ *                    held one arrives this much after the request did
  */
 public record GuardMatched(long time, String node, String site, String requestId, String rule, String disposition,
-		int status, String uri, String clientType, String clientKey, String visitorType) implements FcEvent {
+		int status, String uri, String clientType, String clientKey, String visitorType, long delayMillis)
+		implements FcEvent {
 
 	public static final String TYPE = "guard.matched";
+
+	/** The constructor before {@code delayMillis}: an answer sent at once. */
+	public GuardMatched(long time, String node, String site, String requestId, String rule, String disposition,
+			int status, String uri, String clientType, String clientKey, String visitorType) {
+		this(time, node, site, requestId, rule, disposition, status, uri, clientType, clientKey, visitorType, 0);
+	}
 
 	/** The constructor before {@code visitorType}: a request of a root type, {@code visitorType} = {@code clientType}. */
 	public GuardMatched(long time, String node, String site, String requestId, String rule, String disposition,

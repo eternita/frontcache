@@ -43,15 +43,38 @@ public class GuardOutcome {
 	private final String challengePlugin; // challenge only: the plugin whose page the visitor is sent to
 	private final List<GuardRule> dryRunMatches;
 	private final GuardRule allowRule;   // the allow rule that ended evaluation; null otherwise
+	private final long holdMillis;       // terminal only: how long the answer is held before it is sent; 0 - at once
 
 	private GuardOutcome(GuardRule rule, GuardAction action, String resolvedTarget, String challengePlugin,
 			List<GuardRule> dryRunMatches, GuardRule allowRule) {
+		this(rule, action, resolvedTarget, challengePlugin, dryRunMatches, allowRule, 0);
+	}
+
+	private GuardOutcome(GuardRule rule, GuardAction action, String resolvedTarget, String challengePlugin,
+			List<GuardRule> dryRunMatches, GuardRule allowRule, long holdMillis) {
 		this.rule = rule;
 		this.action = action;
 		this.resolvedTarget = resolvedTarget;
 		this.challengePlugin = challengePlugin;
 		this.dryRunMatches = (null != dryRunMatches) ? dryRunMatches : Collections.<GuardRule>emptyList();
 		this.allowRule = allowRule;
+		this.holdMillis = holdMillis;
+	}
+
+	/**
+	 * @param holdMillis how long to hold this terminal answer before it is sent ({@code delay:<d> => ...}); the
+	 *                   engine may still answer at once, past a bound ({@code GuardHold})
+	 * @return this outcome, held - or this one itself for 0
+	 */
+	public GuardOutcome holding(long holdMillis) {
+		if (0 >= holdMillis || null == rule)
+			return this;
+		return new GuardOutcome(rule, action, resolvedTarget, challengePlugin, dryRunMatches, allowRule, holdMillis);
+	}
+
+	/** @return how long the answer is to be held, in milliseconds; 0 - answered at once */
+	public long getHoldMillis() {
+		return holdMillis;
 	}
 
 	public static GuardOutcome terminal(GuardRule rule, String resolvedTarget, List<GuardRule> dryRunMatches) {
