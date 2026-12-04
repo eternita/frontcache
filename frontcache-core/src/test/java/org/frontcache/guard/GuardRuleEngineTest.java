@@ -79,6 +79,7 @@ public class GuardRuleEngineTest {
 		// The rate-limit registry is process-scoped (it has to survive a reload), so start from a
 		// known state rather than from whatever another test class left behind.
 		GuardRateLimiterRegistry.reset();
+		org.frontcache.guard.ratelimit.GuardPaceRegistry.reset();
 
 		engine = new GuardRuleEngine(MAX_URI_LENGTH);
 	}
@@ -255,6 +256,130 @@ public class GuardRuleEngineTest {
 		assertEquals("watch-b:dry-run", GuardOutcome.cont(Arrays.asList(second)).logSummary());
 	}
 
+	// ---- pace:<n>/<window> (2.15.0) ----------------------------------------------------------------
+	// Each test paces an address of its own: the schedules are process-wide, keyed by bucket and address.
+
+	private static RequestContext paced(String uri, String address) {
+		RequestContext context = probeRequestContext(uri, address);
+		context.setRequestType(FCHeaders.COMPONENT_TOPLEVEL);
+		return context;
+	}
+
+	@Test
+	public void aPaceServesWithinTheRateAndHoldsTheExcessForItsTurn() {
+		GuardRule pace = ruleByName("pace-a");
+		long hits = pace.getHits();
+
+		GuardOutcome first = engine.evaluate(paced("/pace/a/x.htm", "198.51.100.1"));
+		assertFalse(first.isTerminal());
+		assertEquals("within the rate: at once", 0, first.getHoldMillis());
+		assertNull("and the rule did not act: " + first.logSummary(), first.logSummary());
+		assertEquals(hits, pace.getHits());
+
+		GuardOutcome second = engine.evaluate(paced("/pace/a/x.htm", "198.51.100.1"));
+		assertFalse("a pace serves the request, late", second.isTerminal());
+		assertTrue("held for its turn, ten seconds on: " + second.getHoldMillis(),
+				9_000 < second.getHoldMillis() && second.getHoldMillis() <= 10_000);
+		assertSame(pace, second.getHoldRule());
+		assertSame(pace, second.getPaceRule());
+		assertEquals(second.getHoldMillis(), second.getPaceWaitMillis());
+		assertEquals(Arrays.asList(pace), second.getDelayedMatches());
+		assertEquals("pace-a:paced", second.logSummary());
+		assertEquals(hits + 1, pace.getHits());
+
+		assertEquals("another address has a schedule of its own", 0,
+				engine.evaluate(paced("/pace/a/x.htm", "198.51.100.2")).getHoldMillis());
+	}
+
+	@Test
+	public void aBurstArrivesAheadOfTheRate() {
+		for (int i = 0; i < 3; i++)
+			assertEquals("burst=2: the request on the rate and two ahead of it", 0,
+					engine.evaluate(paced("/pace/burst/x.htm", "198.51.100.3")).getHoldMillis());
+
+		GuardOutcome fourth = engine.evaluate(paced("/pace/burst/x.htm", "198.51.100.3"));
+		assertTrue("the fourth waits: " + fourth.getHoldMillis(), 9_000 < fourth.getHoldMillis());
+		assertEquals("pace-burst:paced", fourth.logSummary());
+	}
+
+	@Test
+	public void pastMaxWaitThePaceAnswersItsElseAtOnceAndTakesNoTurn() {
+		GuardRule pace = ruleByName("pace-refuse");
+		long refused = org.frontcache.guard.ratelimit.GuardPaceRegistry.getRefused("pace-refuse");
+
+		assertEquals(0, engine.evaluate(paced("/pace/refuse/x.htm", "198.51.100.4")).getHoldMillis());
+
+		RequestContext context = paced("/pace/refuse/x.htm", "198.51.100.4");
+		GuardOutcome outcome = engine.evaluate(context);
+		assertTrue("its turn is a minute away, past max-wait=1s", outcome.isTerminal());
+		assertSame(pace, outcome.getRule());
+		assertEquals(GuardAction.Type.REJECT, outcome.getAction().getType());
+		assertEquals(429, outcome.getAction().getStatus());
+		assertEquals("Crawl slower", outcome.getAction().getBody());
+		assertEquals("answered at once", 0, outcome.getHoldMillis());
+		assertEquals("Retry-After is when its turn would be", 60, context.getGuardRetryAfterSeconds());
+		assertEquals("pace-refuse:rejected", outcome.logSummary());
+		assertEquals(refused + 1, org.frontcache.guard.ratelimit.GuardPaceRegistry.getRefused("pace-refuse"));
+
+		// a refused request took no turn - had it, the next one's turn would be two minutes away
+		RequestContext again = paced("/pace/refuse/x.htm", "198.51.100.4");
+		assertTrue(engine.evaluate(again).isTerminal());
+		assertEquals(60, again.getGuardRetryAfterSeconds());
+	}
+
+	@Test
+	public void aDryRunPaceTakesTurnsAndHoldsNothing() {
+		RequestContext firstContext = paced("/pace/dry/x.htm", "198.51.100.5");
+		assertTrue("within the rate: not a match", engine.evaluate(firstContext).getDryRunMatches().isEmpty());
+
+		RequestContext context = paced("/pace/dry/x.htm", "198.51.100.5");
+		GuardOutcome outcome = engine.evaluate(context);
+		assertFalse(outcome.isTerminal());
+		assertEquals("a dry run holds nothing", 0, outcome.getHoldMillis());
+		assertEquals(1, outcome.getDryRunMatches().size());
+		GuardRule dry = outcome.getDryRunMatches().get(0);
+		assertEquals("pace-dry", dry.getName());
+		long wouldWait = outcome.dryRunHoldMillis(dry, context);
+		assertTrue("its line's runtime is the turn it would wait for: " + wouldWait, 9_000 < wouldWait && wouldWait <= 10_000);
+		assertEquals("pace-dry:dry-run", outcome.logSummary());
+	}
+
+	@Test
+	public void anIncludeIsNeverPacedAndTakesNoTurn() {
+		for (int i = 0; i < 3; i++)
+		{
+			GuardOutcome include = engine.evaluate(probeRequestContext("/pace/a/x.htm", "198.51.100.6"));
+			assertEquals(0, include.getHoldMillis());
+			assertNull(include.logSummary());
+		}
+		assertEquals("the page's own request is the address's first turn", 0,
+				engine.evaluate(paced("/pace/a/x.htm", "198.51.100.6")).getHoldMillis());
+	}
+
+	@Test
+	public void aProbeSeesAPaceButTakesNoTurn() {
+		GuardOutcome outcome = engine.evaluate(GuardRuleEngine.probeContext("https://www.example-site.com/pace/a/x.htm"));
+
+		assertEquals("the exemption warnings name it", Arrays.asList(ruleByName("pace-a")), outcome.getDelayedMatches());
+		assertEquals(0, outcome.getHoldMillis());
+	}
+
+	@Test
+	public void aPacedRequestTheNodeCannotHoldGetsItsElse() {
+		GuardOutcome first = engine.evaluate(paced("/pace/a/x.htm", "198.51.100.7"));
+		assertNull("nothing held, nothing to refuse", engine.paceRefusal(first, paced("/pace/a/x.htm", "198.51.100.7")));
+
+		RequestContext context = paced("/pace/a/x.htm", "198.51.100.7");
+		GuardOutcome held = engine.evaluate(context);
+		GuardOutcome refusal = engine.paceRefusal(held, context);
+
+		assertTrue(refusal.isTerminal());
+		assertSame(ruleByName("pace-a"), refusal.getRule());
+		assertSame("no else: 429", GuardAction.PACE_DEFAULT_ELSE, refusal.getAction());
+		assertEquals(10, context.getGuardRetryAfterSeconds());
+		assertEquals("pace-a:rejected", refusal.logSummary());
+	}
+
 	// ---- the slow lane: delay:<d> alone ----------------------------------------------------------
 
 	private static RequestContext toplevel(String url) {
@@ -392,10 +517,12 @@ public class GuardRuleEngineTest {
 			assertFalse("unparseable rate window must not load", "bad-rate".equals(name));
 			assertFalse("two rate predicates in one rule must not load", "double-rate".equals(name));
 			assertFalse("a negated rate predicate must not load", "negated-rate".equals(name));
+			assertFalse("rate: beside pace: must not load", "pace-and-rate".equals(name));
 		}
 
 		// 2 built-ins + 3 allow + ip-access + anon-analytics + noisy-bots(dry-run) + own-site + api-flood + 6 slow-*
-		assertEquals(16, engine.getRules().size());
+		// + 4 pace-*
+		assertEquals(20, engine.getRules().size());
 	}
 
 	/**

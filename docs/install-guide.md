@@ -76,8 +76,8 @@ the steps. Edit at least `front-cache.default-domain` and `front-cache.api-key` 
 `FrontCacheFilter` needs it too. Without it a `delay:` rule answers (or serves) at once and the node
 logs a WARN. Spring's `FilterRegistrationBean` is async-supported by default.
 
-The `ASYNC` dispatcher is for the slow lane (`delay:<d>` alone): a request held and then served comes
-back through the filter by an async dispatch. Without it the node WARNs on the first such request and
+The `ASYNC` dispatcher is for the slow lane (`delay:<d>` alone) and `pace:`: a request held and then
+served comes back through the filter by an async dispatch. Without it the node WARNs on the first such request and
 serves the rest at once. Any other async dispatch — your application's own — passes through the filter
 untouched. Spring's `FilterRegistrationBean` maps `REQUEST` only unless told otherwise:
 `reg.setDispatcherTypes(DispatcherType.REQUEST, DispatcherType.ASYNC)`.

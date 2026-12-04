@@ -1176,7 +1176,7 @@ public class FrontCacheEngine {
 		{
 			// a dry run holds nothing; its line's runtime is the hold enforcing it would add
 			logGuardAction(context, dryRunRule.logReason(context, true), 0, GuardAction.DISPOSITION_DRY_RUN, false,
-					GuardRuleEngine.holdMillis(dryRunRule.getAction(), context));
+					guardOutcome.dryRunHoldMillis(dryRunRule, context));
 			CoreEvents.guardMatched(context, dryRunRule.getName(), GuardAction.DISPOSITION_DRY_RUN, 0);
 		}
 
@@ -1193,12 +1193,26 @@ public class FrontCacheEngine {
 			return;
 		}
 
-		// delay:<d> alone, the slow lane: parked without a thread, then dispatched again by GuardHold and served above -
-		// or served now, past a bound (the slow lane is a brake on cheap clients, not worth refusing a person over)
+		// delay:<d> alone, the slow lane, and a pace's turn: parked without a thread, then dispatched again by GuardHold and
+		// served above - or served now, past a bound (the slow lane is a brake on cheap clients, not worth refusing a
+		// person over). A pace past a full bound is its else instead: a pace that let the excess through when the node
+		// is full would reward the concurrent client it is for.
 		long slowLane = guardOutcome.getHoldMillis();
-		if (0 < slowLane && GuardHold.getInstance().parkThenServe(context, guardOutcome.getHoldRule().getName(), slowLane,
-				context::setGuardHeldMillis))
-			return;
+		if (0 < slowLane)
+		{
+			GuardHold.Parking parking = GuardHold.getInstance().holdThenServe(context, guardOutcome.getHoldRule().getName(),
+					slowLane, context::setGuardHeldMillis);
+			if (GuardHold.Parking.PARKED == parking)
+				return;
+
+			GuardOutcome refusal = (GuardHold.Parking.FULL == parking) ? guardRuleEngine.paceRefusal(guardOutcome, context) : null;
+			if (null != refusal)
+			{
+				context.setGuardSummary(refusal.logSummary());
+				applyGuardAction(context, refusal, 0);
+				return;
+			}
+		}
 
 		serve(context);
 		return;

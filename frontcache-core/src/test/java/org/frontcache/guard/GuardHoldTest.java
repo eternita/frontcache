@@ -349,6 +349,23 @@ public class GuardHoldTest {
 	}
 
 	@Test
+	public void aFullBoundIsToldApartFromANodeThatCannotHold() {
+		// a pace (2.15.0) answers its else past a full bound, and serves a request the node cannot hold at all
+		GuardHold hold = hold(1, 8);
+		assertEquals(GuardHold.Parking.PARKED,
+				hold.holdThenServe(new Parked("203.0.113.7", true).context, "bot-pace", 1000, m -> { }));
+		assertEquals(GuardHold.Parking.FULL,
+				hold.holdThenServe(new Parked("203.0.113.8", true).context, "bot-pace", 1000, m -> { }));
+		assertEquals(1, hold.getSkipped("bot-pace", GuardHold.Skip.NODE_FULL));
+
+		assertEquals(GuardHold.Parking.NOT_HELD,
+				hold(10, 10).holdThenServe(new Parked("203.0.113.9", false).context, "bot-pace", 1000, m -> { }));
+		assertEquals(GuardHold.Parking.NOT_HELD,
+				new GuardHold(false, 10, 10, timer).holdThenServe(new Parked("203.0.113.9", true).context, "bot-pace", 1000,
+						m -> { }));
+	}
+
+	@Test
 	public void aSlowLaneClientThatHangsUpIsNotServed() {
 		GuardHold hold = hold(10, 10);
 		Parked p = new Parked("203.0.113.7", true);

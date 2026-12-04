@@ -350,6 +350,90 @@ public class GuardRuleParserTest {
 		assertRejectedSaying("r | uri~^/x | delay:1s => redirect:302 https://evil.example.com/", "not allowed");
 	}
 
+	// ---- pace:<n>/<window> (2.15.0) -----------------------------------------------------------------
+
+	@Test
+	public void aPaceIsParsedWithItsDefaults() {
+		GuardRule rule = parser.parse("bot-pace | client-type:bot | pace:2/1s");
+		GuardAction action = rule.getAction();
+
+		assertEquals(GuardAction.Type.PACE, action.getType());
+		assertEquals(GuardAction.DISPOSITION_PACED, action.getDisposition());
+		assertEquals(2, action.getPace().getCount());
+		assertEquals(1000, action.getPace().getWindowMillis());
+		assertEquals(500_000L, action.getPace().getIntervalMicros());
+		assertEquals(0, action.getPace().getBurst());
+		assertEquals(10_000, action.getPace().getMaxWaitMillis());
+		assertEquals("the bucket is the rule's name", "bot-pace", action.getPace().getBucket());
+		assertEquals("429 Too Many Requests by default", GuardAction.PACE_DEFAULT_ELSE, action.getPaceElse());
+		assertTrue(action.holdsRequests());
+		assertFalse("a pace is not a delay", action.hasDelay());
+		assertEquals("not bound by the parser - validation allocates nothing", null, action.getPaceSchedule());
+		assertEquals("pace:2/1s", action.toString());
+	}
+
+	@Test
+	public void aPaceTakesItsAttributesAndAnElse() {
+		GuardAction action = parser.parse("search-pace | uri~^/search\\.htm | pace:1/3s burst=5 max-wait=2500ms bucket=crawl"
+				+ " else reject:429 Crawl slower").getAction();
+
+		assertEquals(5, action.getPace().getBurst());
+		assertEquals(2500, action.getPace().getMaxWaitMillis());
+		assertEquals("crawl", action.getPace().getBucket());
+		assertEquals("five intervals of 3 s", 15 * 1_000_000L, action.getPace().getToleranceMicros());
+		assertEquals(GuardAction.Type.REJECT, action.getPaceElse().getType());
+		assertEquals(429, action.getPaceElse().getStatus());
+		assertEquals("Crawl slower", action.getPaceElse().getBody());
+		assertEquals("pace:1/3s burst=5 max-wait=2500ms bucket=crawl else reject:429", action.toString());
+
+		GuardAction redirect = parser.parse("r | uri~^/x | PACE:10/1m else redirect:302 /slow-down.htm").getAction();
+		assertEquals(GuardAction.Type.REDIRECT, redirect.getPaceElse().getType());
+		assertEquals("/slow-down.htm", redirect.getPaceElse().getTarget());
+
+		assertTrue(parser.parse("r | uri~^/x | pace:2/1s | dry-run").isDryRun());
+	}
+
+	@Test
+	public void aPaceIsWrittenBackAsItReads() {
+		for (String action : new String[] { "pace:2/1s", "pace:1/3s burst=10", "pace:5/1m max-wait=20s",
+				"pace:1/1h bucket=b", "pace:3/10s burst=1 max-wait=500ms bucket=x else reject:403",
+				"pace:1/1s else redirect:302 /wait.htm" })
+		{
+			GuardAction parsed = parser.parse("r | uri~^/x | " + action).getAction();
+			assertEquals(action, parsed.toString());
+			assertEquals(action, parser.parse("r | uri~^/x | " + parsed).getAction().toString());
+		}
+	}
+
+	@Test
+	public void aPaceRefusesWhatItCannotDo() {
+		assertRejectedSaying("r | uri~^/x ; rate:10/1s | pace:2/1s", "both rate: and pace:");
+		assertRejectedSaying("r | uri~^/x | pace:2/1s | trap", "not a pace");
+		assertRejectedSaying("r | uri~^/x | pace:2/1s => reject:403", "own schedule");
+		assertRejectedSaying("r | uri~^/x | delay:1s => pace:2/1s", "not a pace");
+		assertRejectedSaying("r | uri~^/x | pace:2/1s else delay:1s => reject:403", "not held");
+		assertRejectedSaying("r | uri~^/x | pace:2/1s else allow", "reject or redirect");
+		assertRejectedSaying("r | uri~^/x | pace:2/1s else challenge pow", "reject or redirect");
+		assertRejectedSaying("r | uri~^/x | pace:2/1s else pace:1/1s", "another pace");
+		assertRejectedSaying("r | uri~^/x | challenge pow else pace:1/1s", "reject or redirect");
+		assertRejectedSaying("r | uri~^/x | pace:2/1s else", "needs an action");
+		assertRejectedSaying("r | uri~^/x | pace:2/1s max-wait=21s", "at most 20s");
+		assertRejectedSaying("r | uri~^/x | pace:2/1s max-wait=0s", "more than 0");
+		assertRejectedSaying("r | uri~^/x | pace:2/1s burst=-1", "burst");
+		assertRejectedSaying("r | uri~^/x | pace:2/1s burst=100001", "burst");
+		assertRejectedSaying("r | uri~^/x | pace:2000/1s", "at least 1 ms");
+		assertRejectedSaying("r | uri~^/x | pace:2/1s burst=1 burst=2", "repeated");
+		assertRejectedSaying("r | uri~^/x | pace:2/1s delay=5s", "unknown pace attribute");
+		assertRejectedSaying("r | uri~^/x | pace:2/1s fast", "unknown pace attribute");
+		assertRejected("r | uri~^/x | pace:");
+		assertRejected("r | uri~^/x | pace:2");
+		assertRejected("r | uri~^/x | pace:0/1s");
+		assertRejected("r | uri~^/x | pace:2/1x");
+		assertRejected("r | uri~^/x | pace:2/2h");
+		assertRejected("r | uri~^/x | pace:2/1s bucket=");
+		assertRejected("r | uri~^/x | pace:2/1s max-wait=5");
+	}
+
 	private void assertRejectedSaying(String line, String fragment) {
 		try {
 			parser.parse(line);

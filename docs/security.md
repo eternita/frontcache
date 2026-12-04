@@ -117,7 +117,11 @@ your origin, which makes it the cheapest place to shed abuse. Two security-relev
   once — never the page. A hold is at most 20 s, under the 30 s timeouts in front of a node. The
   slow lane, `delay:<d>` alone, holds a request it then serves, within the same bounds; past one it
   is served at once (it refuses nobody, so there is nothing to fail closed to), and the guard is not
-  run a second time when it is served.
+  run a second time when it is served. A `pace:` rule holds a request for its turn within the same
+  bounds; past one, or past its `max-wait`, the request gets the rule's `else` (a 429 by default) —
+  a pace never lets the excess through. Its schedules are fixed slot arrays keyed by the resolved
+  address; two addresses sharing a slot never share a schedule, so no address can push another's
+  turns back.
 
 ## 6. Transport and headers
 

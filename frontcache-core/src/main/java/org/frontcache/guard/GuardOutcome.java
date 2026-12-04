@@ -17,6 +17,9 @@ package org.frontcache.guard;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+
+import org.frontcache.core.RequestContext;
 
 /**
  * Result of running the guard pipeline for one request: either "carry on to FC_Total" or a
@@ -33,6 +36,11 @@ import java.util.List;
  * nothing, so evaluation went on past them, and the request is held for the longest delay among them - once - before
  * whatever the outcome is. A terminal answer is held for the longer of that and its own {@code delay:<d> => ...};
  * a challenge is never held ({@link #getHoldMillis}).
+ *
+ * A {@code pace:} rule that held a request for its turn is one of them too (2.15.0), named {@code <rule>:paced}; the
+ * longest such wait is kept apart ({@link #getPaceRule}), because past a hold bound a paced request gets its pace's
+ * {@code else} rather than being served at once - a pace that let the excess through when the node is full would reward
+ * the concurrent client it is for.
  */
 public class GuardOutcome {
 
@@ -52,15 +60,19 @@ public class GuardOutcome {
 	private final GuardRule holdRule;    // the rule whose delay decided holdMillis; null when nothing is held
 	private final List<GuardRule> delayedMatches; // the slow-lane rules that matched, in order
 	private final List<GuardRule> passOrder;      // dry-run and slow-lane matches in evaluation order; null - dryRunMatches
+	private final GuardRule paceRule;    // the pace that asked for the longest wait; null when no pace held the request
+	private final long paceWaitMillis;
+	private final Map<GuardRule, Long> dryRunHolds; // a dry-run pace's would-be wait; null when none
 
 	private GuardOutcome(GuardRule rule, GuardAction action, String resolvedTarget, String challengePlugin,
 			List<GuardRule> dryRunMatches, GuardRule allowRule) {
-		this(rule, action, resolvedTarget, challengePlugin, dryRunMatches, allowRule, 0, null, null, null);
+		this(rule, action, resolvedTarget, challengePlugin, dryRunMatches, allowRule, 0, null, null, null, null, 0, null);
 	}
 
 	private GuardOutcome(GuardRule rule, GuardAction action, String resolvedTarget, String challengePlugin,
 			List<GuardRule> dryRunMatches, GuardRule allowRule, long holdMillis, GuardRule holdRule,
-			List<GuardRule> delayedMatches, List<GuardRule> passOrder) {
+			List<GuardRule> delayedMatches, List<GuardRule> passOrder, GuardRule paceRule, long paceWaitMillis,
+			Map<GuardRule, Long> dryRunHolds) {
 		this.rule = rule;
 		this.action = action;
 		this.resolvedTarget = resolvedTarget;
@@ -71,6 +83,9 @@ public class GuardOutcome {
 		this.holdRule = (0 < holdMillis) ? holdRule : null;
 		this.delayedMatches = (null != delayedMatches) ? delayedMatches : Collections.<GuardRule>emptyList();
 		this.passOrder = passOrder;
+		this.paceRule = (0 < paceWaitMillis) ? paceRule : null;
+		this.paceWaitMillis = (null != this.paceRule) ? paceWaitMillis : 0;
+		this.dryRunHolds = dryRunHolds;
 	}
 
 	/**
@@ -82,7 +97,7 @@ public class GuardOutcome {
 		if (0 >= holdMillis || null == rule)
 			return this;
 		return new GuardOutcome(rule, action, resolvedTarget, challengePlugin, dryRunMatches, allowRule, holdMillis, rule,
-				delayedMatches, passOrder);
+				delayedMatches, passOrder, paceRule, paceWaitMillis, dryRunHolds);
 	}
 
 	/**
@@ -98,14 +113,60 @@ public class GuardOutcome {
 	 */
 	public GuardOutcome passing(List<GuardRule> delayed, List<GuardRule> passOrder, GuardRule slowLaneRule,
 			long slowLaneMillis) {
-		if (null == delayed || delayed.isEmpty())
+		return passing(delayed, passOrder, slowLaneRule, slowLaneMillis, null, 0, null);
+	}
+
+	/**
+	 * As {@link #passing(List, List, GuardRule, long)}, with the pace rules among them (2.15.0).
+	 *
+	 * @param paceRule       the {@code pace:} rule that asked for the longest wait, or null - its {@code else} answers
+	 *                       the request when a hold bound refuses to hold it
+	 * @param paceWaitMillis that wait
+	 * @param dryRunHolds    a dry-run pace's would-be wait, by rule - its log line's runtime; null when none
+	 */
+	public GuardOutcome passing(List<GuardRule> delayed, List<GuardRule> passOrder, GuardRule slowLaneRule,
+			long slowLaneMillis, GuardRule paceRule, long paceWaitMillis, Map<GuardRule, Long> dryRunHolds) {
+		boolean none = (null == delayed || delayed.isEmpty());
+		if (none && null == dryRunHolds)
 			return this;
 		// a challenge rule's every answer - the page, its else, the 429 to a POST - is sent at once
 		if (null != rule && GuardAction.Type.CHALLENGE == rule.getAction().getType())
-			return this;
+			return (null == dryRunHolds) ? this : new GuardOutcome(rule, action, resolvedTarget, challengePlugin, dryRunMatches,
+					allowRule, holdMillis, holdRule, delayedMatches, this.passOrder, null, 0, dryRunHolds);
+		if (none)
+			return new GuardOutcome(rule, action, resolvedTarget, challengePlugin, dryRunMatches, allowRule, holdMillis,
+					holdRule, delayedMatches, this.passOrder, this.paceRule, this.paceWaitMillis, dryRunHolds);
 		boolean longer = slowLaneMillis > holdMillis;
 		return new GuardOutcome(rule, action, resolvedTarget, challengePlugin, dryRunMatches, allowRule,
-				longer ? slowLaneMillis : holdMillis, longer ? slowLaneRule : holdRule, delayed, passOrder);
+				longer ? slowLaneMillis : holdMillis, longer ? slowLaneRule : holdRule, delayed, passOrder, paceRule,
+				paceWaitMillis, dryRunHolds);
+	}
+
+	/**
+	 * @return the {@code pace:} rule that held this request for the longest turn - whose {@code else} answers it when a
+	 *         hold bound refuses to hold it; null when no pace held it
+	 */
+	public GuardRule getPaceRule() {
+		return paceRule;
+	}
+
+	/** @return that pace's wait, in milliseconds - the Retry-After of its {@code else}; 0 without one */
+	public long getPaceWaitMillis() {
+		return paceWaitMillis;
+	}
+
+	/**
+	 * @return the hold a dry-run rule would have applied to this request - its log line's runtime: a pace's wait for its
+	 *         turn, else the rule's delay ({@link GuardRuleEngine#holdMillis}); 0 for none
+	 */
+	public long dryRunHoldMillis(GuardRule dryRun, RequestContext context) {
+		if (null != dryRunHolds)
+		{
+			Long wait = dryRunHolds.get(dryRun);
+			if (null != wait)
+				return wait;
+		}
+		return GuardRuleEngine.holdMillis(dryRun.getAction(), context);
 	}
 
 	/**
@@ -211,7 +272,9 @@ public class GuardOutcome {
 
 		StringBuilder sb = new StringBuilder();
 		for (GuardRule passed : (null != passOrder) ? passOrder : dryRunMatches)
-			append(sb, passed, isDelayed(passed) ? GuardAction.DISPOSITION_DELAYED : GuardAction.DISPOSITION_DRY_RUN);
+			append(sb, passed, !isDelayed(passed) ? GuardAction.DISPOSITION_DRY_RUN
+					: GuardAction.Type.PACE == passed.getAction().getType() ? GuardAction.DISPOSITION_PACED
+					: GuardAction.DISPOSITION_DELAYED);
 
 		if (null != allowRule)
 			append(sb, allowRule, DISPOSITION_ALLOWED);

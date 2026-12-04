@@ -267,6 +267,19 @@ It counts nothing, so it is not a rate — a crawler with many connections is sl
 and past `front-cache.guard-rules.delay.max-held-per-client` (8) its extra requests are served at
 once. Keep a `rate:` rule below it for the crawler that does not wait.
 
+Or give bots a rate they cannot exceed: `pace:` serves a request within the rate at once, holds one
+over it until its turn, and refuses only a request whose turn is too far away (2.15.0,
+[guard-getting-started.md §4.7](guard-getting-started.md)):
+
+```
+bot-pace | client-type:bot | pace:10/1s burst=30 max-wait=10s
+```
+
+A sequential crawler is served at exactly 10 pages a second, a polite one never waits, and a
+crawler 20× over the rate gets 429s with `Retry-After` at its next turn — the shaping that
+`reject:429 Crawl slower` was trying to do. Replace the `rate:` rule with it rather than stacking
+the two: a rule may not hold both.
+
 ### 4.5 One budget shared across several paths
 
 Two expensive endpoints, one combined allowance — a client cannot dodge the limit by

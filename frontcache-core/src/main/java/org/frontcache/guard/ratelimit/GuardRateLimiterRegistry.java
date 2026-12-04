@@ -86,7 +86,8 @@ public class GuardRateLimiterRegistry {
 
 		// A bucket being rebuilt gives its slots back, so re-reading an unchanged file never drifts
 		// towards the ceiling.
-		long inUse = totalSlots() - ((null != existing) ? existing.getSlotCount() : 0);
+		// with the pace schedules' (2.15.0): one ceiling for both
+		long inUse = totalSlots() + GuardPaceRegistry.allocatedSlots() - ((null != existing) ? existing.getSlotCount() : 0);
 		long maxTotal = maxTotalSlots();
 
 		if (inUse + slotCount > maxTotal)
@@ -134,6 +135,11 @@ public class GuardRateLimiterRegistry {
 	/** for tests */
 	public static synchronized void reset() {
 		limiters.clear();
+	}
+
+	/** Not synchronized: the pace registry reads it under its own lock, and this one reads the pace's under this one. */
+	static long allocatedSlots() {
+		return totalSlots();
 	}
 
 	private static long totalSlots()

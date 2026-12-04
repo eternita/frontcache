@@ -100,6 +100,16 @@ public final class GuardHold {
 		}
 	}
 
+	/**
+	 * What became of a request asked to be held: parked; not held because a bound is full ({@link Skip#NODE_FULL},
+	 * {@link Skip#CLIENT_FULL}); or not held for any other reason - holds off, nothing to hold, a container that cannot.
+	 * The difference matters to a pace (2.15.0): past a full bound its request gets the pace's {@code else}, while one
+	 * the node cannot hold at all is served.
+	 */
+	public enum Parking {
+		PARKED, FULL, NOT_HELD
+	}
+
 	/** The clock that releases a held request - a scheduled executor, or a test's hand. */
 	interface Timer {
 		/** @return something that cancels the task, or null */
@@ -201,7 +211,7 @@ public final class GuardHold {
 	 */
 	public boolean park(RequestContext context, String rule, long holdMillis, LongConsumer answer)
 	{
-		return hold(context, rule, holdMillis, answer, false);
+		return Parking.PARKED == hold(context, rule, holdMillis, answer, false);
 	}
 
 	/**
@@ -213,6 +223,14 @@ public final class GuardHold {
 	 *         bound, with holds off, or in a container that cannot hold - and the caller serves it now
 	 */
 	public boolean parkThenServe(RequestContext context, String rule, long holdMillis, LongConsumer released)
+	{
+		return Parking.PARKED == holdThenServe(context, rule, holdMillis, released);
+	}
+
+	/**
+	 * {@link #parkThenServe}, saying why a request was not parked - a full bound ({@link Parking#FULL}) or anything else.
+	 */
+	public Parking holdThenServe(RequestContext context, String rule, long holdMillis, LongConsumer released)
 	{
 		return hold(context, rule, holdMillis, released, true);
 	}
@@ -230,14 +248,14 @@ public final class GuardHold {
 		return (RequestContext) context;
 	}
 
-	private boolean hold(RequestContext context, String rule, long holdMillis, LongConsumer then, boolean serve)
+	private Parking hold(RequestContext context, String rule, long holdMillis, LongConsumer then, boolean serve)
 	{
 		if (!enabled || 0 >= holdMillis)
-			return false;
+			return Parking.NOT_HELD;
 
 		HttpServletRequest request = context.getRequest();
 		if (null == request)
-			return false;
+			return Parking.NOT_HELD;
 
 		if (!request.isAsyncSupported())
 		{
@@ -247,13 +265,13 @@ public final class GuardHold {
 						+ " cannot hold a request without a thread - it is " + (serve ? "served" : "answered") + " at once."
 						+ " Declare FrontCacheServlet or FrontCacheFilter, and every filter in front of it,"
 						+ " <async-supported>true</async-supported> in web.xml");
-			return false;
+			return Parking.NOT_HELD;
 		}
 
 		if (serve && dispatchUnreached)
 		{
 			skip(rule, Skip.NO_ASYNC);
-			return false;
+			return Parking.NOT_HELD;
 		}
 
 		String client = context.getRateLimitKey();
@@ -264,7 +282,7 @@ public final class GuardHold {
 		if (null != full)
 		{
 			skip(rule, full);
-			return false;
+			return Parking.FULL;
 		}
 
 		AsyncContext async;
@@ -276,7 +294,7 @@ public final class GuardHold {
 			releaseSlots(client);
 			skip(rule, Skip.NO_ASYNC);
 			logger.debug("Guard rule '" + rule + "': could not hold the request - answering at once: " + e);
-			return false;
+			return Parking.NOT_HELD;
 		}
 
 		if (serve)
@@ -286,7 +304,7 @@ public final class GuardHold {
 		parked.add(parkedRequest);
 		async.addListener(parkedRequest);
 		parkedRequest.cancel = timer.schedule(parkedRequest::release, holdMillis);
-		return true;
+		return Parking.PARKED;
 	}
 
 	/** @return the full bound, or null with a slot taken on both */

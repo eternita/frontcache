@@ -35,8 +35,12 @@ import org.frontcache.core.FCUtils;
 import org.frontcache.core.RequestContext;
 import org.frontcache.plugin.host.CoreEvents;
 import org.frontcache.plugin.host.PluginEndpoints;
+import org.frontcache.guard.ratelimit.GuardPaceRegistry;
 import org.frontcache.guard.ratelimit.GuardRateLimiterRegistry;
+import org.frontcache.guard.ratelimit.PaceSchedule;
+import org.frontcache.guard.ratelimit.PaceSpec;
 import org.frontcache.guard.ratelimit.RateLimitPredicate;
+import org.frontcache.guard.ratelimit.WindowLimiter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -81,6 +85,9 @@ public class GuardRuleEngine {
 	// what the last load skipped - the ConfigReloaded event's reasons; replaced by every load
 	private List<String> loadProblems = new ArrayList<String>();
 
+	// front-cache.guard-rules.delay.enabled, read at load: false - every pace: serves at once
+	private volatile boolean paceEnabled = true;
+
 	public GuardRuleEngine(int maxRequestURILength) {
 		this.maxRequestURILength = maxRequestURILength;
 		load();
@@ -109,6 +116,7 @@ public class GuardRuleEngine {
 		this.redirectHostAllowlist = Collections.unmodifiableSet(allowedRedirectHosts());
 
 		this.loadProblems = new ArrayList<String>();
+		this.paceEnabled = GuardPaceRegistry.isEnabled();
 
 		List<GuardRule> loaded = new ArrayList<GuardRule>();
 
@@ -149,19 +157,25 @@ public class GuardRuleEngine {
 	}
 
 	/**
-	 * Gives back the memory of rate-limit buckets no longer named by any rule. Runs after the new
-	 * rule list is live, so a bucket that survived the reload keeps the counts it already had.
+	 * Gives back the memory of rate-limit and pace buckets no longer named by any rule. Runs after the new
+	 * rule list is live, so a bucket that survived the reload keeps the counts (and schedules) it already had.
 	 */
 	private void releaseUnusedRateLimitBuckets()
 	{
 		Set<String> inUse = new TreeSet<String>();
+		Set<String> paceInUse = new TreeSet<String>();
 
 		for (GuardRule rule : this.rules)
+		{
 			for (GuardPredicate predicate : rule.getPredicates())
 				if (predicate instanceof RateLimitPredicate)
 					inUse.add(((RateLimitPredicate) predicate).getBucket());
+			if (GuardAction.Type.PACE == rule.getAction().getType())
+				paceInUse.add(rule.getAction().getPace().getBucket());
+		}
 
 		GuardRateLimiterRegistry.retain(inUse);
+		GuardPaceRegistry.retain(paceInUse);
 	}
 
 	/**
@@ -177,16 +191,26 @@ public class GuardRuleEngine {
 			return;
 
 		for (GuardRule rule : this.rules)
-			for (GuardPredicate predicate : rule.getPredicates())
-				if (predicate instanceof RateLimitPredicate)
-				{
-					logger.warn("Guard rule '" + rule.getName() + "' rate-limits per client IP, but "
-							+ ClientIpResolver.TRUSTED_PROXIES_PROPERTY + " is empty, so the limiter keys on the socket"
-							+ " peer and ignores every forwarding header. That is correct only if clients connect to"
-							+ " this node DIRECTLY - behind nginx/a CDN it counts the whole site as one client."
-							+ " Set " + ClientIpResolver.TRUSTED_PROXIES_PROPERTY + " to the proxy's address.");
-					return;
-				}
+			if (isPerClient(rule))
+			{
+				logger.warn("Guard rule '" + rule.getName() + "' rate-limits per client IP, but "
+						+ ClientIpResolver.TRUSTED_PROXIES_PROPERTY + " is empty, so the limiter keys on the socket"
+						+ " peer and ignores every forwarding header. That is correct only if clients connect to"
+						+ " this node DIRECTLY - behind nginx/a CDN it counts the whole site as one client."
+						+ " Set " + ClientIpResolver.TRUSTED_PROXIES_PROPERTY + " to the proxy's address.");
+				return;
+			}
+	}
+
+	/** @return true for a rule that counts or paces per client address - a {@code rate:} predicate, or {@code pace:} */
+	private static boolean isPerClient(GuardRule rule)
+	{
+		if (GuardAction.Type.PACE == rule.getAction().getType())
+			return true;
+		for (GuardPredicate predicate : rule.getPredicates())
+			if (predicate instanceof RateLimitPredicate)
+				return true;
+		return false;
 	}
 
 	/**
@@ -353,6 +377,8 @@ public class GuardRuleEngine {
 				try {
 					GuardRule rule = parser.parse(trimmed);
 					checkNoSelfRedirect(rule);
+					// a pace's schedule is bound here, not by the parser: validate() and the portal parse with no node
+					rule.getAction().bindPaceSchedule();
 					loaded.add(rule);
 				} catch (GuardConfigException e) {
 					// one bad line must not cost the whole file
@@ -439,6 +465,8 @@ public class GuardRuleEngine {
 		GuardAction action = rule.getAction();
 		if (GuardAction.Type.CHALLENGE == action.getType() && null != action.getOtherwise())
 			action = action.getOtherwise(); // a challenge's own target is under /fc-x/, which it never challenges
+		if (GuardAction.Type.PACE == action.getType())
+			action = action.getPaceElse(); // a refused request sent where the rule paces would be refused again
 
 		if (GuardAction.Type.REDIRECT != action.getType())
 			return;
@@ -564,7 +592,8 @@ public class GuardRuleEngine {
 			return GuardOutcome.CONTINUE;
 
 		List<GuardRule> dryRunMatches = null;
-		SlowLane slowLane = null; // the slow-lane rules that matched (delay:<d> alone) - null until one does
+		SlowLane slowLane = null; // the slow-lane and pace rules that held the request - null until one does
+		java.util.Map<GuardRule, Long> dryRunHolds = null; // a dry-run pace's would-be wait - null until one has one
 
 		for (GuardRule rule : rulesNow)
 		{
@@ -586,6 +615,24 @@ public class GuardRuleEngine {
 			// hit, no dry-run line. A probe is let through, for the exemption warnings.
 			if (GuardAction.Type.DELAY == action.getType() && !isHoldable(context))
 				continue;
+
+			// A pace takes the request's turn on its client's schedule. Within the rate it is served at once and the rule
+			// does not act - no hit, no line; it acts when the request waits (held, like the slow lane) or its turn is past
+			// max-wait (the else). An include is never paced, and a probe takes no turn: it sees the rule as holding.
+			long paceWaitMicros = 0;
+			if (GuardAction.Type.PACE == action.getType())
+			{
+				if (!isHoldable(context))
+					continue;
+				if (!context.isGuardProbe())
+				{
+					paceWaitMicros = takeTurn(action, context);
+					if (0 >= paceWaitMicros)
+						continue;
+				}
+			}
+			boolean paceRefused = GuardAction.Type.PACE == action.getType()
+					&& paceWaitMicros > action.getPace().getMaxWaitMillis() * 1000L;
 
 			PluginEndpoints.Challenge challenge = null;
 			if (GuardAction.Type.CHALLENGE == action.getType())
@@ -611,7 +658,33 @@ public class GuardRuleEngine {
 				dryRunMatches.add(rule);
 				if (null != slowLane)
 					slowLane.order.add(rule);
+				// its line's runtime: the turn it waited for - or nothing, for one it would have refused at once
+				if (GuardAction.Type.PACE == action.getType())
+				{
+					if (null == dryRunHolds)
+						dryRunHolds = new java.util.IdentityHashMap<GuardRule, Long>(2);
+					dryRunHolds.put(rule, paceRefused ? 0L : toMillis(paceWaitMicros));
+				}
 				continue;
+			}
+
+			if (GuardAction.Type.PACE == action.getType())
+			{
+				if (!paceRefused)
+				{
+					// held for its turn, then served - joining the slow lane: a request is held once, for the longest
+					if (null == slowLane)
+						slowLane = new SlowLane(dryRunMatches);
+					slowLane.add(rule, toMillis(paceWaitMicros));
+					slowLane.pace(rule, toMillis(paceWaitMicros));
+					continue;
+				}
+				// its turn is past max-wait: the else, at once, telling the client when its turn would be. Its turn is not
+				// taken, so a client that backs off has it back.
+				if (countHits)
+					GuardPaceRegistry.countRefused(rule.getName());
+				context.setGuardRetryAfterSeconds(retryAfterSeconds(paceWaitMicros));
+				action = action.getPaceElse();
 			}
 
 			// delay:<d> alone answers nothing: noted, and evaluation goes on, as past a dry run
@@ -624,7 +697,7 @@ public class GuardRuleEngine {
 			}
 
 			if (GuardAction.Type.ALLOW == action.getType())
-				return SlowLane.pass(GuardOutcome.allowed(rule, dryRunMatches), slowLane);
+				return SlowLane.pass(GuardOutcome.allowed(rule, dryRunMatches), slowLane, dryRunHolds);
 
 			if (GuardAction.Type.CHALLENGE == action.getType())
 			{
@@ -649,44 +722,112 @@ public class GuardRuleEngine {
 					// A redirect would lose a POST's body: refuse it the way a rate limit does, with a time to retry.
 					if (0 == context.getGuardRetryAfterSeconds())
 						context.setGuardRetryAfterSeconds(CHALLENGE_RETRY_AFTER_SECONDS);
-					return GuardOutcome.terminal(rule, CHALLENGE_NOT_REDIRECTABLE, null, dryRunMatches);
+					return SlowLane.pass(GuardOutcome.terminal(rule, CHALLENGE_NOT_REDIRECTABLE, null, dryRunMatches), null,
+							dryRunHolds);
 				}
 				else
-					return GuardOutcome.challenge(rule, challengeTarget(challenge.plugin(), action.getProvider(), context),
-							challenge.plugin(), dryRunMatches);
+					return SlowLane.pass(GuardOutcome.challenge(rule, challengeTarget(challenge.plugin(), action.getProvider(),
+							context), challenge.plugin(), dryRunMatches), null, dryRunHolds);
 			}
 
-			String resolvedTarget = null;
-			if (GuardAction.Type.REDIRECT == action.getType())
-			{
-				String expanded = action.resolveTarget(context);
-				resolvedTarget = sanitizeTarget(rule, expanded);
-
-				// sanitizeTarget() refused the target's own host - redirecting there would be an open
-				// redirect, so the rule does not act and the request goes on to cache/origin
-				if (null == resolvedTarget && null != expanded)
-					continue;
-
-				// runtime loop guard: redirecting a URL to itself is a browser-side infinite loop.
-				// Load-time detection catches the static cases; this catches the ones that only
-				// appear once placeholders are expanded.
-				if (null != resolvedTarget && resolvedTarget.equals(GuardAction.requestURL(context)))
-				{
-					logger.warn("Guard rule '" + rule.getName() + "' resolved to the request's own URL (" + resolvedTarget + ") - skipping it");
-					continue;
-				}
-			}
+			String resolvedTarget = redirectTarget(rule, action, context);
+			if (SKIP_RULE == resolvedTarget)
+				continue;
 
 			return SlowLane.pass(GuardOutcome.terminal(rule, action, resolvedTarget, dryRunMatches)
-					.holding(holdMillis(action, context)), slowLane);
+					.holding(holdMillis(action, context)), slowLane, dryRunHolds);
 		}
 
-		return SlowLane.pass(GuardOutcome.cont(dryRunMatches), slowLane);
+		return SlowLane.pass(GuardOutcome.cont(dryRunMatches), slowLane, dryRunHolds);
+	}
+
+	/** {@link #redirectTarget}'s answer for a target the rule must not send - the rule does not act. */
+	private static final String SKIP_RULE = new String("skip the rule");
+
+	/**
+	 * The target a redirect action sends this request to, placeholders expanded and checked.
+	 *
+	 * @return the target; null for an action that is not a redirect; {@link #SKIP_RULE} when the rule must not act
+	 */
+	private String redirectTarget(GuardRule rule, GuardAction action, RequestContext context)
+	{
+		if (GuardAction.Type.REDIRECT != action.getType())
+			return null;
+
+		String expanded = action.resolveTarget(context);
+		String resolvedTarget = sanitizeTarget(rule, expanded);
+
+		// sanitizeTarget() refused the target's own host - redirecting there would be an open
+		// redirect, so the rule does not act and the request goes on to cache/origin
+		if (null == resolvedTarget && null != expanded)
+			return SKIP_RULE;
+
+		// runtime loop guard: redirecting a URL to itself is a browser-side infinite loop.
+		// Load-time detection catches the static cases; this catches the ones that only
+		// appear once placeholders are expanded.
+		if (null != resolvedTarget && resolvedTarget.equals(GuardAction.requestURL(context)))
+		{
+			logger.warn("Guard rule '" + rule.getName() + "' resolved to the request's own URL (" + resolvedTarget + ") - skipping it");
+			return SKIP_RULE;
+		}
+		return resolvedTarget;
 	}
 
 	/**
-	 * The slow-lane rules one request matched: the longest hold among them (a request is held once, for the longest -
-	 * ten overlapping slow rules do not hold it ten times as long), and the order the log's guard column names them in.
+	 * A paced request the node cannot hold - a hold bound is full ({@code GuardHold}): its pace's {@code else}, at once,
+	 * with Retry-After at its turn. A pace that let the excess through when the node is full would reward the concurrent
+	 * client it is for; a request the container cannot hold at all is served instead (that is the node's limit, not the
+	 * client's), which is the caller's choice. The rule's hit was counted when it held the request.
+	 *
+	 * @param passed a non-terminal outcome whose {@link GuardOutcome#getPaceRule} held the request
+	 * @return the terminal outcome to answer with; null when there is none (no pace, or its else redirect may not be sent)
+	 */
+	public GuardOutcome paceRefusal(GuardOutcome passed, RequestContext context)
+	{
+		GuardRule rule = passed.getPaceRule();
+		if (null == rule)
+			return null;
+		GuardAction otherwise = rule.getAction().getPaceElse();
+		String target = redirectTarget(rule, otherwise, context);
+		if (SKIP_RULE == target)
+			return null;
+		context.setGuardRetryAfterSeconds(retryAfterSeconds(passed.getPaceWaitMillis() * 1000L));
+		return GuardOutcome.terminal(rule, otherwise, target, passed.getDryRunMatches());
+	}
+
+	/**
+	 * Takes this request's turn on the pace's schedule, keyed on the address the node resolved (as {@code rate:} is).
+	 *
+	 * @return the wait in microseconds ({@link PaceSchedule#take}); 0 - served now: within the rate, or not paced at all
+	 *         (holds off, the schedule not bound, the address undecidable - fail open)
+	 */
+	private long takeTurn(GuardAction action, RequestContext context)
+	{
+		PaceSchedule schedule = action.getPaceSchedule();
+		if (null == schedule || !paceEnabled || null == context.getRequest())
+			return 0;
+		String key = context.getRateLimitKey();
+		if (null == key)
+			return 0;
+		PaceSpec spec = action.getPace();
+		return schedule.take(WindowLimiter.hash(spec.getBucket(), key), PaceSchedule.nowMicros(), spec.getToleranceMicros(),
+				spec.getMaxWaitMillis() * 1000L);
+	}
+
+	/** Rounded up, so a request is never served ahead of its turn. */
+	private static long toMillis(long micros) {
+		return (micros + 999L) / 1000L;
+	}
+
+	/** Seconds to a turn, rounded up, at least 1. */
+	private static int retryAfterSeconds(long micros) {
+		return (int) Math.max(1L, Math.min(Integer.MAX_VALUE, (micros + 999_999L) / 1_000_000L));
+	}
+
+	/**
+	 * The slow-lane rules one request matched, and the pace rules that held it for its turn: the longest hold among them (a
+	 * request is held once, for the longest - ten overlapping slow rules do not hold it ten times as long), the order the
+	 * log's guard column names them in, and the longest pace - whose else answers when the node cannot hold.
 	 */
 	private static final class SlowLane {
 
@@ -694,6 +835,8 @@ public class GuardRuleEngine {
 		final List<GuardRule> order;
 		GuardRule longest;
 		long holdMillis;
+		GuardRule paceRule;
+		long paceMillis;
 
 		SlowLane(List<GuardRule> dryRunsSoFar) {
 			this.order = (null != dryRunsSoFar) ? new ArrayList<GuardRule>(dryRunsSoFar) : new ArrayList<GuardRule>(2);
@@ -709,10 +852,19 @@ public class GuardRuleEngine {
 			}
 		}
 
-		static GuardOutcome pass(GuardOutcome outcome, SlowLane slowLane) {
+		void pace(GuardRule rule, long waitMillis) {
+			if (null == paceRule || waitMillis > paceMillis)
+			{
+				paceRule = rule;
+				paceMillis = waitMillis;
+			}
+		}
+
+		static GuardOutcome pass(GuardOutcome outcome, SlowLane slowLane, java.util.Map<GuardRule, Long> dryRunHolds) {
 			if (null == slowLane)
-				return outcome;
-			return outcome.passing(slowLane.delayed, slowLane.order, slowLane.longest, slowLane.holdMillis);
+				return (null == dryRunHolds) ? outcome : outcome.passing(null, null, null, 0, null, 0, dryRunHolds);
+			return outcome.passing(slowLane.delayed, slowLane.order, slowLane.longest, slowLane.holdMillis, slowLane.paceRule,
+					slowLane.paceMillis, dryRunHolds);
 		}
 	}
 

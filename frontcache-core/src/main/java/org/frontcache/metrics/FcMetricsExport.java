@@ -450,6 +450,8 @@ public class FcMetricsExport {
 	private final Map<String, Boolean> boundGuardRules = new HashMap<String, Boolean>();
 	private final Map<String, Boolean> boundRateLimitBuckets = new HashMap<String, Boolean>();
 	private final Map<String, Boolean> boundHoldRules = new HashMap<String, Boolean>();
+	private final Map<String, Boolean> boundPaceRules = new HashMap<String, Boolean>();
+	private final Map<String, Boolean> boundPaceBuckets = new HashMap<String, Boolean>();
 	private boolean boundHeld;
 	private final Map<String, Boolean> boundVisitorTypes = new HashMap<String, Boolean>();
 
@@ -658,8 +660,27 @@ public class FcMetricsExport {
 
 		if (null != guards)
 			for (GuardRule rule : guards.getRules())
-				if (rule.getAction().hasDelay())
+			{
+				if (rule.getAction().holdsRequests())
 					bindHoldMetrics(rule.getName());
+				if (GuardAction.Type.PACE == rule.getAction().getType())
+					bindPaceMetrics(rule.getName());
+			}
+
+		for (org.frontcache.guard.ratelimit.PaceSchedule schedule : org.frontcache.guard.ratelimit.GuardPaceRegistry.getSchedules())
+		{
+			final String bucket = schedule.getBucket();
+			if (Boolean.TRUE.equals(boundPaceBuckets.get(bucket)))
+				continue;
+			boundPaceBuckets.put(bucket, Boolean.TRUE);
+
+			// the undersizing signal, as rate-limit takeovers are: an arriving address took the slot of another whose turn
+			// was still ahead, and starts from its own arrival - front-cache.guard-rules.pace.slots is too small
+			FunctionCounter.builder("guard.pace.takeovers", bucket, b -> paceTakeovers(b))
+					.description("Pace slot takeovers - a rising rate means the slot array is undersized")
+					.tags(Tags.of("name", bucket))
+					.register(registry);
+		}
 
 		for (WindowLimiter limiter : GuardRateLimiterRegistry.getLimiters())
 		{
@@ -687,6 +708,33 @@ public class FcMetricsExport {
 	 * and {@code frontcache_guard_hold_skipped_total{name,reason}} (answered without the hold: a bound, a container that
 	 * cannot hold, a client that hung up) - {@code name} is the rule's, as on {@code frontcache_guard_actions_total}. Read through {@code GuardHold.existingInstance()} - a scrape never builds it.
 	 */
+	/**
+	 * {@code frontcache_guard_pace_refused_total{name}} (2.15.0): requests a {@code pace:} rule answered with its
+	 * {@code else} because their turn was past max-wait - since the node started. A pace past a full hold bound is
+	 * counted in {@code frontcache_guard_hold_skipped_total} instead.
+	 */
+	private void bindPaceMetrics(String rule)
+	{
+		if (Boolean.TRUE.equals(boundPaceRules.get(rule)))
+			return;
+		boundPaceRules.put(rule, Boolean.TRUE);
+
+		FunctionCounter.builder("guard.pace.refused", rule, r -> org.frontcache.guard.ratelimit.GuardPaceRegistry.getRefused(r))
+				.description("Requests a pace: guard rule refused because their turn was past max-wait")
+				.tags(Tags.of("name", rule))
+				.register(registry);
+	}
+
+	/** Takeovers of every schedule currently in a pace bucket of this name. */
+	private static double paceTakeovers(String bucket)
+	{
+		long total = 0;
+		for (org.frontcache.guard.ratelimit.PaceSchedule schedule : org.frontcache.guard.ratelimit.GuardPaceRegistry.getSchedules())
+			if (bucket.equals(schedule.getBucket()))
+				total += schedule.getTakeovers();
+		return total;
+	}
+
 	private void bindHoldMetrics(String rule)
 	{
 		if (!boundHeld)
@@ -696,7 +744,7 @@ public class FcMetricsExport {
 						GuardHold hold = GuardHold.existingInstance();
 						return (null == hold) ? 0 : hold.getHeld();
 					})
-					.description("Requests a delay: guard rule is holding now - parked, no thread each")
+					.description("Requests a delay: or pace: guard rule is holding now - parked, no thread each")
 					.register(registry);
 		}
 
@@ -708,7 +756,7 @@ public class FcMetricsExport {
 					GuardHold hold = GuardHold.existingInstance();
 					return (null == hold) ? 0 : hold.getHeldSeconds(r);
 				})
-				.description("Wall-clock time a delay: guard rule held its answers")
+				.description("Wall-clock time a delay: or pace: guard rule held requests")
 				.baseUnit("seconds")
 				.tags(Tags.of("name", rule))
 				.register(registry);

@@ -67,7 +67,7 @@ public class RateLimitSpec {
 			throw new GuardConfigException("rate predicate needs <limit>/<window>, e.g. rate:100/10s, in '" + expr + "'");
 
 		int limit = parseLimit(tokens[0].substring(0, slash).trim(), expr);
-		long windowMillis = parseWindow(tokens[0].substring(slash + 1).trim(), expr);
+		long windowMillis = parseWindow(tokens[0].substring(slash + 1).trim(), expr, "rate");
 
 		String bucket = null;
 		boolean toplevelOnly = true;
@@ -130,12 +130,15 @@ public class RateLimitSpec {
 	}
 
 	/**
-	 * {@code 10s}, {@code 1m}, {@code 2h} - and a bare unit means 1, so {@code s} is {@code 1s}.
+	 * {@code 10s}, {@code 1m}, {@code 2h} - and a bare unit means 1, so {@code s} is {@code 1s}. At most 1h. Shared by
+	 * {@code rate:} and {@code pace:} (2.15.0), so the two read a window the same way.
+	 *
+	 * @param kind {@code rate} or {@code pace} - what the messages name
 	 */
-	private static long parseWindow(String text, String expr)
+	public static long parseWindow(String text, String expr, String kind)
 	{
 		if (0 == text.length())
-			throw new GuardConfigException("rate predicate needs a window, e.g. rate:100/10s, in '" + expr + "'");
+			throw new GuardConfigException(kind + " needs a window, e.g. " + kind + ":100/10s, in '" + expr + "'");
 
 		char unit = text.charAt(text.length() - 1);
 		String amount = text.substring(0, text.length() - 1).trim();
@@ -153,7 +156,7 @@ public class RateLimitSpec {
 			multiplier = 3600000L;
 			break;
 		default:
-			throw new GuardConfigException("rate window unit must be s, m or h in '" + expr + "'");
+			throw new GuardConfigException(kind + " window unit must be s, m or h in '" + expr + "'");
 		}
 
 		long count = 1;
@@ -167,11 +170,11 @@ public class RateLimitSpec {
 		}
 
 		if (1 > count)
-			throw new GuardConfigException("rate window must be at least 1" + unit + " in '" + expr + "'");
+			throw new GuardConfigException(kind + " window must be at least 1" + unit + " in '" + expr + "'");
 
 		long windowMillis = count * multiplier;
 		if (MAX_WINDOW_MILLIS < windowMillis)
-			throw new GuardConfigException("rate window must be at most 1h in '" + expr + "'");
+			throw new GuardConfigException(kind + " window must be at most 1h in '" + expr + "'");
 
 		return windowMillis;
 	}
