@@ -18,7 +18,6 @@ package org.frontcache.core;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -106,7 +105,7 @@ public class WebResponse implements Serializable {
 	public WebResponse(String url, byte[] content, String maxAgeStr, String refreshType) {
 		super();
 		this.url = url;
-		this.headers = new HashMap<String, List<String>>();
+		this.headers = newHeaderMap();
 		this.content = content;
 		setExpireTime(maxAgeStr);
 		this.refreshType = refreshType;
@@ -121,7 +120,7 @@ public class WebResponse implements Serializable {
 	 */
 	private WebResponse(boolean skipExpireTimeParsing) {
 		super();
-		this.headers = new HashMap<String, List<String>>();
+		this.headers = newHeaderMap();
 	}
 
 	public int getStatusCode() {
@@ -172,12 +171,38 @@ public class WebResponse implements Serializable {
 	}
 
 	/**
+	 * Sets the headers, keeping them case-insensitive whatever map they arrive in.
 	 *
-	 * @param headers
+	 * A map that already is case-insensitive - everything {@code FCUtils.revertHeaders} builds - is
+	 * kept as it is, so a caller that goes on reading it sees what this response sees. Any other map
+	 * is copied into one, merging names that differ only in case. That is not belt and braces: a
+	 * response read back from the L2 index arrives through Gson, and one sent to {@code put-to-cache}
+	 * through Jackson, and both build a plain, case-SENSITIVE map. An origin whose server writes
+	 * header names in lower case (hyper, so every axum or Rust origin, and anything behind HTTP/2)
+	 * then had its cached page's {@code content-type} miss {@link #isText()}, and the page was served
+	 * from the cache with its includes unresolved.
+	 *
+	 * @param headers the response headers; null clears them
 	 */
 	public void setHeaders(Map<String, List<String>> headers) {
-		this.headers = headers;
+		if (null == headers || isCaseInsensitive(headers))
+		{
+			this.headers = headers;
+			return;
+		}
 
+		Map<String, List<String>> copy = newHeaderMap();
+		for (Map.Entry<String, List<String>> header : headers.entrySet())
+		{
+			if (null == header.getKey())
+				continue; // a status line some clients report as a header - not a header name
+			List<String> values = copy.get(header.getKey());
+			if (null == values)
+				copy.put(header.getKey(), values = new ArrayList<String>());
+			if (null != header.getValue())
+				values.addAll(header.getValue());
+		}
+		this.headers = copy;
 		return;
 	}
 
@@ -489,7 +514,7 @@ public class WebResponse implements Serializable {
      *     {@code FCUtils.revertHeaders} is a {@code TreeMap(String.CASE_INSENSITIVE_ORDER)}, because
      *     header names are case-insensitive (RFC 7230) and intermediaries re-case them - so copying
      *     into a HashMap silently made the copy case-SENSITIVE, and a re-cased {@code Content-Type}
-     *     stopped resolving on it. The comparator is preserved now;</li>
+     *     stopped resolving on it. The copy is case-insensitive now, as every header map here is;</li>
      * <li>it routed through {@code new WebResponse(url, content)}, whose constructor calls
      *     {@code setExpireTime(null)} - a trim, four {@code endsWith} checks and an
      *     {@code Integer.parseInt} in {@link FCUtils#maxAgeStr2Int} - to populate an expireTimeMap that
@@ -508,8 +533,7 @@ public class WebResponse implements Serializable {
 
     	if (null != headers)
     	{
-    		// same comparator as the source, so a case-insensitive map stays case-insensitive
-    		copy.headers = newHeaderMapLike(this.headers);
+    		copy.headers = newHeaderMap();
 
     		for (Map.Entry<String, List<String>> header : this.headers.entrySet())
     			copy.headers.put(header.getKey(), new ArrayList<String>(header.getValue()));
@@ -518,18 +542,14 @@ public class WebResponse implements Serializable {
         return copy;
     }
 
-    /**
-     * An empty header map with the same ordering/equality semantics as {@code source} - which for
-     * everything that came through {@code FCUtils.revertHeaders} means case-insensitive.
-     */
-    private static Map<String, List<String>> newHeaderMapLike(Map<String, List<String>> source) {
-    	if (source instanceof SortedMap)
-    	{
-    		Comparator<? super String> comparator = ((SortedMap<String, List<String>>) source).comparator();
-    		if (null != comparator)
-    			return new TreeMap<String, List<String>>(comparator);
-    	}
-    	return new HashMap<String, List<String>>();
+    /** An empty header map: header names are case-insensitive (RFC 9110), so this map is too. */
+    private static Map<String, List<String>> newHeaderMap() {
+    	return new TreeMap<String, List<String>>(String.CASE_INSENSITIVE_ORDER);
+    }
+
+    private static boolean isCaseInsensitive(Map<String, List<String>> headers) {
+    	return headers instanceof SortedMap
+    			&& String.CASE_INSENSITIVE_ORDER == ((SortedMap<String, List<String>>) headers).comparator();
     }
 
 	/**

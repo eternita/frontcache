@@ -187,6 +187,25 @@ public class LuceneIndexTests {
 
 	}
 
+	/**
+	 * A response read back from the index keeps its headers case-insensitive. Gson rebuilds the map as
+	 * a case-sensitive one, so a page whose origin wrote {@code content-type} in lower case stopped
+	 * being text once it came from L2 - and was served with its includes unresolved.
+	 */
+	@Test
+	public void headersStayCaseInsensitiveThroughTheIndex() throws Exception {
+		String url = "http://" + COINSHOME_DOMAIN + "/lower-case-headers";
+		WebResponse response = new WebResponse(url, "<p>page</p>".getBytes());
+		response.addHeader("content-type", "text/html; charset=utf-8");
+		response.addHeader("x-frontcache-component-maxage", "10m");
+		luceneIndexManager.indexDoc(response);
+
+		WebResponse fromFile = luceneIndexManager.getResponse(url);
+		assertNotNull(fromFile);
+		assertTrue("Content-Type resolves whatever its case", fromFile.isText());
+		assertEquals("10m", fromFile.getHeader("X-Frontcache-Component-Maxage"));
+	}
+
 	@Test
 	public void fileEmptyByteTest() throws Exception {
 

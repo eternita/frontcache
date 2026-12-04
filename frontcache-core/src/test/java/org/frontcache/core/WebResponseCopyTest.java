@@ -24,6 +24,7 @@ import static org.junit.Assert.assertTrue;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -77,17 +78,46 @@ public class WebResponseCopyTest {
 		assertTrue("so does isCacheable()", copy.isCacheable());
 	}
 
-	/** A source with an ordinary map must not be forced into a case-insensitive one either. */
+	/**
+	 * Every response's headers are case-insensitive, whatever map they started in: a lower-case
+	 * {@code content-type} (hyper writes every name in lower case) must still make the page text.
+	 */
 	@Test
-	public void aCaseSensitiveSourceStaysCaseSensitive() {
+	public void aResponseBuiltByHandIsCaseInsensitive() {
 		WebResponse plain = new WebResponse("http://example.com/p.html", "body".getBytes());
-		plain.addHeader(FCHeaders.CONTENT_TYPE, "text/html");
+		plain.addHeader("content-type", "text/html");
 
-		WebResponse copy = plain.copy();
+		assertNotNull(plain.getHeader(FCHeaders.CONTENT_TYPE));
+		assertTrue(plain.isText());
+		assertTrue("and so is its copy", plain.copy().isText());
+	}
 
-		assertNotNull(copy.getHeader(FCHeaders.CONTENT_TYPE));
-		assertNull("the source map is a plain HashMap - the copy must not silently gain a comparator",
-				copy.getHeader(FCHeaders.CONTENT_TYPE.toUpperCase()));
+	/**
+	 * What Gson (the L2 index) and Jackson (put-to-cache) hand over: an ordinary, case-sensitive map.
+	 * setHeaders makes it case-insensitive, merging names that differ only in case.
+	 */
+	@Test
+	public void setHeadersMakesAnOrdinaryMapCaseInsensitive() {
+		Map<String, List<String>> ordinary = new LinkedHashMap<String, List<String>>();
+		ordinary.put("content-type", new ArrayList<String>(Arrays.asList("text/html")));
+		ordinary.put("Vary", new ArrayList<String>(Arrays.asList("Accept-Encoding")));
+		ordinary.put("vary", new ArrayList<String>(Arrays.asList("Cookie")));
+
+		WebResponse response = new WebResponse("http://example.com/p.html", "body".getBytes());
+		response.setHeaders(ordinary);
+
+		assertTrue(response.isText());
+		assertEquals(Arrays.asList("Accept-Encoding", "Cookie"), response.getHeaders().get("VARY"));
+	}
+
+	/** A map that already is case-insensitive is kept, so a caller still holding it sees the same map. */
+	@Test
+	public void setHeadersKeepsACaseInsensitiveMap() {
+		Map<String, List<String>> headers = new TreeMap<String, List<String>>(String.CASE_INSENSITIVE_ORDER);
+		WebResponse response = new WebResponse("http://example.com/p.html", "body".getBytes());
+		response.setHeaders(headers);
+
+		assertSame(headers, response.getHeaders());
 	}
 
 	/**

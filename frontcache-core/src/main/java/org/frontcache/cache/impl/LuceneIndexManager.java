@@ -1440,6 +1440,9 @@ public class LuceneIndexManager {
 			Document doc = getDocByURL(url);
 			if (doc != null) {
 				response = gson.fromJson(doc.get(JSON_FIELD), WebResponse.class);
+				// Gson fills the field directly, as its own case-sensitive map: hand it back to the
+				// setter, which makes it case-insensitive again (WebResponse.setHeaders)
+				response.setHeaders(response.getHeaders());
 				BytesRef bin1ref = doc.getBinaryValue(BIN_FIELD);
 				if (null != bin1ref)
 					// BytesRef is (bytes, offset, length) and its backing array may be longer than -
