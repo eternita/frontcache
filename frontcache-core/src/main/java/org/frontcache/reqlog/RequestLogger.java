@@ -76,6 +76,9 @@ import org.slf4j.LoggerFactory;
  *
  *  2026-12-02T09:14:02,118-0600 8e1c… www.example.com GET error toplevel direct rejected 0 -1 "www.example.com/en/coins.htm" "203.0.113.7" front-cache-local-1 guest "default" "Mozilla/5.0 …" "guest" "listed:rejected"
  *
+ *  A request a {@code delay:<d>} rule held and then served (2.15.0, the slow lane) has one line, as any served request,
+ *  with the hold in its runtime - what its client waited - and {@code <rule>:delayed} in the guard column.
+ *
  */
 public class RequestLogger {
 
@@ -280,6 +283,15 @@ public class RequestLogger {
 	 * stops matching, before it is ever enforced. Quoted; the names in it are {@code GuardRule.getLogName()}, which
 	 * hold no quote, comma or space.
 	 */
+	/**
+	 * The slow lane's hold of the request this line is for (2.15.0, {@code delay:<d>} alone): a served request's runtime
+	 * is what its client waited, hold included. Only the top-level request's own line - an include logged on a copy of
+	 * its page's context carries none ({@code RequestContext.forInclude}).
+	 */
+	private static long heldMillis(RequestContext context) {
+		return FCHeaders.COMPONENT_TOPLEVEL.equals(context.getRequestType()) ? context.getGuardHeldMillis() : 0;
+	}
+
 	private static void appendGuard(StringBuilder sb, RequestContext context) {
 
 		String guard = context.getGuardSummary();
@@ -296,6 +308,7 @@ public class RequestLogger {
 	 */
 	public static void logRequest(String url, boolean isCacheable, boolean isCached, long runtimeMillis, long lengthBytes, RequestContext context) {
 
+		runtimeMillis += heldMillis(context);
 		StringBuilder sb4file = new StringBuilder();
         HttpServletRequest request = context.getRequest();
         boolean isFallbackError = context.isFallbackUsed();
@@ -357,6 +370,7 @@ public class RequestLogger {
 	public static void logServedRequest(String url, String answeredBy, int status, long runtimeMillis, long lengthBytes,
 			RequestContext context) {
 
+		runtimeMillis += heldMillis(context);
 		HttpServletRequest request = context.getRequest();
 		StringBuilder sb = new StringBuilder();
 		sb.append(formatLogTime(Instant.now()))

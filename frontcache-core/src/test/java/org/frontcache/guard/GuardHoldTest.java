@@ -27,7 +27,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.LongConsumer;
 
@@ -35,14 +37,16 @@ import jakarta.servlet.AsyncContext;
 import jakarta.servlet.AsyncEvent;
 import jakarta.servlet.AsyncListener;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 
 import org.frontcache.core.FCHeaders;
 import org.frontcache.core.RequestContext;
 import org.junit.Test;
 
 /**
- * The parking lot of {@code delay:<d> => <answer>}: what is held, what is answered at once, and that every way a held
- * request ends gives its slots back exactly once. The timer is a hand; the container's async is a mock that runs
+ * The parking lot of {@code delay:<d> => <answer>} and of the slow lane ({@code delay:<d>} alone, dispatched again to
+ * be served): what is held, what is answered at once, and that every way a held request ends gives its slots back
+ * exactly once. The timer is a hand; the container's async is a mock that runs
  * {@code start} on the calling thread.
  */
 public class GuardHoldTest {
@@ -76,7 +80,9 @@ public class GuardHoldTest {
 	private static final class Parked {
 		final RequestContext context = new RequestContext();
 		final HttpServletRequest request = mock(HttpServletRequest.class);
+		final HttpServletResponse response = mock(HttpServletResponse.class);
 		final AsyncContext async = mock(AsyncContext.class);
+		final Map<String, Object> attributes = new HashMap<String, Object>();
 		final List<AsyncListener> listeners = new ArrayList<AsyncListener>();
 		final AtomicInteger answered = new AtomicInteger();
 		long heldMillis = -1;
@@ -87,6 +93,11 @@ public class GuardHoldTest {
 			when(request.startAsync()).thenReturn(async);
 			doAnswer(inv -> { listeners.add(inv.getArgument(0)); return null; }).when(async).addListener(any(AsyncListener.class));
 			doAnswer(inv -> { ((Runnable) inv.getArgument(0)).run(); return null; }).when(async).start(any(Runnable.class));
+			when(async.getRequest()).thenReturn(request);
+			when(async.getResponse()).thenReturn(response);
+			doAnswer(inv -> attributes.put(inv.getArgument(0), inv.getArgument(1))).when(request).setAttribute(any(String.class), any());
+			doAnswer(inv -> attributes.get(inv.getArgument(0))).when(request).getAttribute(any(String.class));
+			doAnswer(inv -> attributes.remove(inv.getArgument(0))).when(request).removeAttribute(any(String.class));
 			context.setRequest(request);
 			context.setRequestType(FCHeaders.COMPONENT_TOPLEVEL);
 		}
@@ -287,6 +298,155 @@ public class GuardHoldTest {
 		assertEquals(0, hold.getSkipped("never-held", GuardHold.Skip.NODE_FULL));
 	}
 
+	// ---- the slow lane: held, then dispatched again to be served ---------------------------------------------
+
+	@Test
+	public void aSlowLaneRequestIsDispatchedAgainAndItsContextClaimedOnce() throws Exception {
+		GuardHold hold = hold(10, 10);
+		Parked p = new Parked("203.0.113.7", true);
+
+		assertTrue(hold.parkThenServe(p.context, "slowed", 2000, p.answer()));
+		assertEquals(1, hold.getHeld());
+		assertEquals(Long.valueOf(2000), timer.delays.get(0));
+		verify(p.async).setTimeout(2000 + GuardHold.CONTAINER_BACKSTOP_MILLIS);
+		verify(p.async, never()).dispatch();
+
+		timer.fireAll();
+
+		assertEquals("the hold is stamped before the dispatch", 1, p.answered.get());
+		verify(p.async).dispatch();
+		verify(p.async, never()).start(any(Runnable.class));
+		verify(p.async, never()).complete();
+		assertEquals(0, hold.getHeld());
+
+		// the dispatch's request carries the context it was decided with - claimed once, and never again
+		assertTrue(p.context == GuardHold.released(p.request));
+		assertEquals(null, GuardHold.released(p.request));
+
+		p.fire((listener, event) -> {
+			try { listener.onComplete(event); } catch (Exception e) { throw new RuntimeException(e); }
+		});
+		assertFalse("a claimed dispatch reached the engine", hold.isDispatchUnreached());
+		assertEquals(1, p.answered.get());
+	}
+
+	@Test
+	public void anotherRequestIsNeverTakenForAReleasedOne() {
+		Parked p = new Parked("203.0.113.7", true);
+		assertEquals(null, GuardHold.released(p.request));
+	}
+
+	@Test
+	public void aSlowLaneRequestIsServedAtOncePastABound() {
+		GuardHold hold = hold(100, 1);
+		assertTrue(hold.parkThenServe(new Parked("203.0.113.7", true).context, "slowed", 1000, m -> { }));
+
+		Parked second = new Parked("203.0.113.7", true);
+		assertFalse("past the bound the caller serves it now - never refuses it",
+				hold.parkThenServe(second.context, "slowed", 1000, second.answer()));
+		assertEquals(null, GuardHold.released(second.request));
+		assertEquals(1, hold.getSkipped("slowed", GuardHold.Skip.CLIENT_FULL));
+	}
+
+	@Test
+	public void aSlowLaneClientThatHangsUpIsNotServed() {
+		GuardHold hold = hold(10, 10);
+		Parked p = new Parked("203.0.113.7", true);
+		assertTrue(hold.parkThenServe(p.context, "slowed", 5000, p.answer()));
+
+		p.fire((listener, event) -> {
+			try { listener.onError(event); } catch (Exception e) { throw new RuntimeException(e); }
+		});
+
+		verify(p.async, never()).dispatch();
+		verify(p.async).complete();
+		assertEquals(0, p.answered.get());
+		assertEquals(1, hold.getSkipped("slowed", GuardHold.Skip.DISCONNECTED));
+		assertEquals(0, hold.getHeld());
+
+		timer.fireAll();
+		verify(p.async, never()).dispatch();
+	}
+
+	@Test
+	public void theContainerBackstopServesASlowLaneRequest() {
+		GuardHold hold = hold(10, 10);
+		Parked p = new Parked("203.0.113.7", true);
+		assertTrue(hold.parkThenServe(p.context, "slowed", 5000, p.answer()));
+
+		p.fire((listener, event) -> {
+			try { listener.onTimeout(event); } catch (Exception e) { throw new RuntimeException(e); }
+		});
+		timer.fireAll();
+
+		verify(p.async, times(1)).dispatch();
+		assertEquals(1, p.answered.get());
+		assertEquals(0, hold.getHeld());
+	}
+
+	@Test
+	public void aDispatchThatNeverReachesTheEngineEndsTheSlowLane() {
+		// a FrontCacheFilter not mapped for ASYNC: the release went straight to the application
+		GuardHold hold = hold(10, 10);
+		Parked p = new Parked("203.0.113.7", true);
+		assertTrue(hold.parkThenServe(p.context, "slowed", 1000, p.answer()));
+		timer.fireAll();
+
+		p.fire((listener, event) -> {
+			try { listener.onComplete(event); } catch (Exception e) { throw new RuntimeException(e); }
+		});
+
+		assertTrue(hold.isDispatchUnreached());
+		Parked next = new Parked("203.0.113.8", true);
+		assertFalse("served at once from now on", hold.parkThenServe(next.context, "slowed", 1000, next.answer()));
+		verify(next.request, never()).startAsync();
+		assertEquals(1, hold.getSkipped("slowed", GuardHold.Skip.NO_ASYNC));
+
+		// a held answer needs no dispatch, and still holds
+		Parked refused = new Parked("203.0.113.9", true);
+		assertTrue(hold.park(refused.context, "listed", 1000, refused.answer()));
+	}
+
+	@Test
+	public void aSlowLaneRequestTheContainerWillNotDispatchIsAnswered503() {
+		GuardHold hold = hold(10, 10);
+		Parked p = new Parked("203.0.113.7", true);
+		doAnswer(inv -> { throw new IllegalStateException("stopping"); }).when(p.async).dispatch();
+		assertTrue(hold.parkThenServe(p.context, "slowed", 1000, p.answer()));
+
+		timer.fireAll();
+
+		verify(p.response).setStatus(503);
+		verify(p.response).setHeader("Cache-Control", "no-store");
+		verify(p.async).complete();
+
+		// no dispatch happened, so its completion says nothing about the filter mapping
+		p.fire((listener, event) -> {
+			try { listener.onComplete(event); } catch (Exception e) { throw new RuntimeException(e); }
+		});
+		assertFalse(hold.isDispatchUnreached());
+	}
+
+	@Test
+	public void releaseAllAnswersASlowLaneRequest503AndAHeldAnswerAsItWas() {
+		GuardHold hold = hold(10, 10);
+		Parked slowed = new Parked("203.0.113.1", true);
+		Parked refused = new Parked("203.0.113.2", true);
+		assertTrue(hold.parkThenServe(slowed.context, "slowed", 20000, slowed.answer()));
+		assertTrue(hold.park(refused.context, "listed", 20000, refused.answer()));
+
+		hold.releaseAll();
+
+		// a stopping node does not serve: its engine is going
+		verify(slowed.async, never()).dispatch();
+		verify(slowed.response).setStatus(503);
+		verify(slowed.response).setHeader("Retry-After", "1");
+		verify(slowed.async).complete();
+		assertEquals(1, refused.answered.get());
+		assertEquals(0, hold.getHeld());
+		assertTrue(timer.shutdown);
+	}
+
 	// ---- what the engine decides to hold ------------------------------------------------------------------------
 
 	@Test
@@ -306,6 +466,15 @@ public class GuardHoldTest {
 
 		// an action without a delay
 		assertEquals(0, GuardRuleEngine.holdMillis(GuardAction.reject(403, "Listed"), toplevel.context));
+
+		// the slow lane, likewise
+		assertEquals(1000, GuardRuleEngine.holdMillis(GuardAction.delay(1000, 1000), toplevel.context));
+		assertEquals(0, GuardRuleEngine.holdMillis(GuardAction.delay(1000, 1000), include.context));
+	}
+
+	@Test(expected = IllegalArgumentException.class)
+	public void aSlowLanePastTheCapCannotBeBuilt() {
+		GuardAction.delay(1000, GuardAction.MAX_DELAY_MILLIS + 1);
 	}
 
 	@Test(expected = IllegalArgumentException.class)

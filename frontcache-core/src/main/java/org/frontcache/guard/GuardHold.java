@@ -29,7 +29,9 @@ import java.util.function.LongConsumer;
 import jakarta.servlet.AsyncContext;
 import jakarta.servlet.AsyncEvent;
 import jakarta.servlet.AsyncListener;
+import jakarta.servlet.ServletRequest;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 
 import org.frontcache.FCConfig;
 import org.frontcache.core.RequestContext;
@@ -52,6 +54,15 @@ import org.slf4j.LoggerFactory;
  * container that cannot hold - the servlet or a filter in front of it is not {@code async-supported} - answers at once
  * too, WARNing once per rule. {@value #ENABLED_PROPERTY} {@code = false} holds nothing, read at startup.
  *
+ * Two kinds of hold. {@link #park} holds an answer ({@code delay:<d> => <answer>}) and writes it on release.
+ * {@link #parkThenServe} holds a request that is then served ({@code delay:<d>} alone, the slow lane): on release the
+ * container dispatches it again ({@link AsyncContext#dispatch()}, {@code DispatcherType.ASYNC}), and the engine, finding
+ * the request's context under {@value #RELEASED_ATTRIBUTE} ({@link #released}), serves it without running the guard a
+ * second time - so nothing is counted twice. A dispatch is the one way back into a filter chain the Servlet spec
+ * allows. A filter not mapped for the {@code ASYNC} dispatcher never sees it: the first such release is noticed when the
+ * request completes with its context still unclaimed, WARNed, and every later slow-lane request is served at once
+ * ({@code no-async}).
+ *
  * Process-wide, like the rate-limit registry: a reload does not touch a held request (it keeps the answer it was
  * decided with), and {@link #shutdown} - the engine's, at a node's stop - releases every one at once, so a stop never
  * leaves connections a proxy would turn into 502s.
@@ -64,6 +75,12 @@ public final class GuardHold {
 
 	public static final int DEFAULT_MAX_HELD = 2000;
 	public static final int DEFAULT_MAX_HELD_PER_CLIENT = 8;
+
+	/**
+	 * Where a slow-lane request's context waits for its dispatch: set at {@link #parkThenServe}, claimed (and removed)
+	 * by the engine through {@link #released} when the container dispatches the request again.
+	 */
+	public static final String RELEASED_ATTRIBUTE = "org.frontcache.guard.released";
 
 	/** Added to the hold for the container's own timeout - a backstop that answers if the timer never fires. */
 	static final long CONTAINER_BACKSTOP_MILLIS = 5000L;
@@ -108,6 +125,9 @@ public final class GuardHold {
 	private final ConcurrentHashMap<String, LongAdder> heldMillis = new ConcurrentHashMap<String, LongAdder>();
 	private final ConcurrentHashMap<String, LongAdder> skipped = new ConcurrentHashMap<String, LongAdder>();
 	private final Set<String> warnedNoAsync = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
+
+	// a released slow-lane request came back without reaching the engine: its filter is not mapped for ASYNC
+	private volatile boolean dispatchUnreached;
 
 	GuardHold(boolean enabled, int maxHeld, int maxHeldPerClient, Timer timer) {
 		this.enabled = enabled;
@@ -181,6 +201,37 @@ public final class GuardHold {
 	 */
 	public boolean park(RequestContext context, String rule, long holdMillis, LongConsumer answer)
 	{
+		return hold(context, rule, holdMillis, answer, false);
+	}
+
+	/**
+	 * Holds a request for {@code holdMillis}, then has the container dispatch it again, to be served as usual
+	 * ({@code delay:<d>} alone). The engine claims the request's context on that dispatch with {@link #released}.
+	 *
+	 * @param released given how long the request was held, in milliseconds, just before it is dispatched
+	 * @return true when the request is parked (the caller's thread returns at once); false when it was not - past a
+	 *         bound, with holds off, or in a container that cannot hold - and the caller serves it now
+	 */
+	public boolean parkThenServe(RequestContext context, String rule, long holdMillis, LongConsumer released)
+	{
+		return hold(context, rule, holdMillis, released, true);
+	}
+
+	/**
+	 * The engine's, on every request: the context of a slow-lane request this dispatch is releasing - removed, so it is
+	 * claimed once - or null for any other request.
+	 */
+	public static RequestContext released(ServletRequest request)
+	{
+		Object context = request.getAttribute(RELEASED_ATTRIBUTE);
+		if (!(context instanceof RequestContext))
+			return null;
+		request.removeAttribute(RELEASED_ATTRIBUTE);
+		return (RequestContext) context;
+	}
+
+	private boolean hold(RequestContext context, String rule, long holdMillis, LongConsumer then, boolean serve)
+	{
 		if (!enabled || 0 >= holdMillis)
 			return false;
 
@@ -192,9 +243,16 @@ public final class GuardHold {
 		{
 			skip(rule, Skip.NO_ASYNC);
 			if (warnedNoAsync.add(rule))
-				logger.warn("Guard rule '" + rule + "' holds its answer, but this container cannot hold a request without a"
-						+ " thread - it is answered at once. Declare FrontCacheServlet or FrontCacheFilter, and every filter"
-						+ " in front of it, <async-supported>true</async-supported> in web.xml");
+				logger.warn("Guard rule '" + rule + "' holds " + (serve ? "requests" : "its answer") + ", but this container"
+						+ " cannot hold a request without a thread - it is " + (serve ? "served" : "answered") + " at once."
+						+ " Declare FrontCacheServlet or FrontCacheFilter, and every filter in front of it,"
+						+ " <async-supported>true</async-supported> in web.xml");
+			return false;
+		}
+
+		if (serve && dispatchUnreached)
+		{
+			skip(rule, Skip.NO_ASYNC);
 			return false;
 		}
 
@@ -221,7 +279,10 @@ public final class GuardHold {
 			return false;
 		}
 
-		Held parkedRequest = new Held(async, client, rule, answer);
+		if (serve)
+			request.setAttribute(RELEASED_ATTRIBUTE, context);
+
+		Held parkedRequest = new Held(async, client, rule, then, serve);
 		parked.add(parkedRequest);
 		async.addListener(parkedRequest);
 		parkedRequest.cancel = timer.schedule(parkedRequest::release, holdMillis);
@@ -266,12 +327,20 @@ public final class GuardHold {
 		skipped.computeIfAbsent(rule + '\u0000' + reason.reason(), k -> new LongAdder()).increment();
 	}
 
-	/** Every held request, answered now. */
+	/**
+	 * Every held request, answered now - a held answer is written; a slow-lane request is answered 503 with
+	 * {@code Retry-After}, since the node is stopping and a dispatch would reach an engine that is gone.
+	 */
 	void releaseAll()
 	{
 		for (Held parkedRequest : parked)
-			parkedRequest.release();
+			parkedRequest.releaseStopping();
 		timer.shutdown();
+	}
+
+	/** @return true once a slow-lane release came back without reaching the engine - every later one is served at once */
+	boolean isDispatchUnreached() {
+		return dispatchUnreached;
 	}
 
 	/** @return requests parked now */
@@ -303,28 +372,84 @@ public final class GuardHold {
 		private final AsyncContext async;
 		private final String client;
 		private final String rule;
-		private final LongConsumer answer;
+		private final LongConsumer answer; // a held answer: writes it; the slow lane: stamps the hold before the dispatch
+		private final boolean serve;       // the slow lane: dispatched again, to be served
 		private final long parkedAt = System.nanoTime();
 		private final AtomicBoolean done = new AtomicBoolean();
+		private volatile boolean dispatched;
 		volatile Runnable cancel;
 
-		Held(AsyncContext async, String client, String rule, LongConsumer answer) {
+		Held(AsyncContext async, String client, String rule, LongConsumer answer, boolean serve) {
 			this.async = async;
 			this.client = client;
 			this.rule = rule;
 			this.answer = answer;
+			this.serve = serve;
 		}
 
-		/** The timer's, or the shutdown's: the answer, on a container thread. */
+		/** The timer's: the answer, on a container thread - or, for the slow lane, the request dispatched again. */
 		void release()
 		{
 			if (!end())
 				return;
+			if (serve)
+			{
+				dispatch();
+				return;
+			}
 			try {
 				async.start(this::answer);
 			} catch (RuntimeException e) {
 				// the container would not dispatch (stopping) - write it from here, the response is a few bytes
 				answer();
+			}
+		}
+
+		/** The shutdown's: as {@link #release}, except a slow-lane request is not served by a node that is stopping. */
+		void releaseStopping()
+		{
+			if (!serve)
+			{
+				release();
+				return;
+			}
+			if (end())
+				unavailable();
+		}
+
+		/** The slow lane's release: the container re-enters the servlet or filter, which serves the request. */
+		private void dispatch()
+		{
+			try {
+				answer.accept(heldMillis());
+			} catch (RuntimeException e) {
+				logger.debug("Guard rule '" + rule + "': error releasing a held request: " + e);
+			}
+			try {
+				dispatched = true;
+				async.dispatch();
+			} catch (RuntimeException e) {
+				// the container would not dispatch (stopping, or the request is gone)
+				dispatched = false;
+				unavailable();
+			}
+		}
+
+		/** A slow-lane request that cannot be served: 503, never an empty 200 a cache could keep. */
+		private void unavailable()
+		{
+			try {
+				if (async.getResponse() instanceof HttpServletResponse response && !response.isCommitted())
+				{
+					response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+					response.setHeader("Retry-After", "1");
+					response.setHeader("Cache-Control", "no-store");
+				}
+			} catch (RuntimeException e) { } // the client went away
+			finally {
+				try {
+					async.complete();
+				} catch (RuntimeException e) { } // already completed by the container
 			}
 		}
 
@@ -363,25 +488,58 @@ public final class GuardHold {
 		@Override
 		public void onTimeout(AsyncEvent event)
 		{
-			// the backstop: the timer never fired - answer now, on this container thread
-			if (end())
+			// the backstop: the timer never fired - answer (or serve) now, on this container thread
+			if (!end())
+				return;
+			if (serve)
+				dispatch();
+			else
 				answer();
 		}
 
 		@Override
 		public void onError(AsyncEvent event)
 		{
-			// the client went away while held: the answer is still logged - its writes fail quietly
-			if (end())
+			// the client went away while held. A held answer is still logged - its writes fail quietly; a slow-lane
+			// request is not served to nobody (no origin call for it)
+			if (!end())
+				return;
+			skip(rule, Skip.DISCONNECTED);
+			if (serve)
 			{
-				skip(rule, Skip.DISCONNECTED);
-				answer();
+				try {
+					async.complete();
+				} catch (RuntimeException e) { } // already completed by the container
 			}
+			else
+				answer();
 		}
 
 		@Override
-		public void onComplete(AsyncEvent event) {
+		public void onComplete(AsyncEvent event)
+		{
 			end();
+			if (serve && dispatched && unclaimed(event))
+			{
+				// the dispatch went past the engine - a FrontCacheFilter not mapped for ASYNC, so the request reached
+				// the application unguarded and uncached. Stop holding: served at once is what such a node can do.
+				if (!dispatchUnreached)
+					logger.warn("Guard rule '" + rule + "' held a request, and its release did not come back through"
+							+ " Frontcache - map FrontCacheFilter with <dispatcher>REQUEST</dispatcher> and"
+							+ " <dispatcher>ASYNC</dispatcher> in web.xml. Until the node restarts, every delay: rule"
+							+ " that serves the request serves it at once");
+				dispatchUnreached = true;
+			}
+		}
+
+		private boolean unclaimed(AsyncEvent event)
+		{
+			try {
+				ServletRequest request = (null != event.getSuppliedRequest()) ? event.getSuppliedRequest() : async.getRequest();
+				return null != request.getAttribute(RELEASED_ATTRIBUTE);
+			} catch (RuntimeException e) {
+				return false; // recycled: nothing to tell
+			}
 		}
 
 		@Override

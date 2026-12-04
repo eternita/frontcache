@@ -28,6 +28,11 @@ import java.util.List;
  *
  * An {@code allow} rule that ended evaluation is carried too ({@link #getAllowRule}): it changes nothing about the
  * request, but the request log names it (see {@link #logSummary}).
+ *
+ * So are the slow-lane rules that matched ({@code delay:<d>} alone, 2.15.0, {@link #getDelayedMatches}): they answer
+ * nothing, so evaluation went on past them, and the request is held for the longest delay among them - once - before
+ * whatever the outcome is. A terminal answer is held for the longer of that and its own {@code delay:<d> => ...};
+ * a challenge is never held ({@link #getHoldMillis}).
  */
 public class GuardOutcome {
 
@@ -43,15 +48,19 @@ public class GuardOutcome {
 	private final String challengePlugin; // challenge only: the plugin whose page the visitor is sent to
 	private final List<GuardRule> dryRunMatches;
 	private final GuardRule allowRule;   // the allow rule that ended evaluation; null otherwise
-	private final long holdMillis;       // terminal only: how long the answer is held before it is sent; 0 - at once
+	private final long holdMillis;       // how long the request is held: its answer (terminal), or before it is served; 0 - not
+	private final GuardRule holdRule;    // the rule whose delay decided holdMillis; null when nothing is held
+	private final List<GuardRule> delayedMatches; // the slow-lane rules that matched, in order
+	private final List<GuardRule> passOrder;      // dry-run and slow-lane matches in evaluation order; null - dryRunMatches
 
 	private GuardOutcome(GuardRule rule, GuardAction action, String resolvedTarget, String challengePlugin,
 			List<GuardRule> dryRunMatches, GuardRule allowRule) {
-		this(rule, action, resolvedTarget, challengePlugin, dryRunMatches, allowRule, 0);
+		this(rule, action, resolvedTarget, challengePlugin, dryRunMatches, allowRule, 0, null, null, null);
 	}
 
 	private GuardOutcome(GuardRule rule, GuardAction action, String resolvedTarget, String challengePlugin,
-			List<GuardRule> dryRunMatches, GuardRule allowRule, long holdMillis) {
+			List<GuardRule> dryRunMatches, GuardRule allowRule, long holdMillis, GuardRule holdRule,
+			List<GuardRule> delayedMatches, List<GuardRule> passOrder) {
 		this.rule = rule;
 		this.action = action;
 		this.resolvedTarget = resolvedTarget;
@@ -59,6 +68,9 @@ public class GuardOutcome {
 		this.dryRunMatches = (null != dryRunMatches) ? dryRunMatches : Collections.<GuardRule>emptyList();
 		this.allowRule = allowRule;
 		this.holdMillis = holdMillis;
+		this.holdRule = (0 < holdMillis) ? holdRule : null;
+		this.delayedMatches = (null != delayedMatches) ? delayedMatches : Collections.<GuardRule>emptyList();
+		this.passOrder = passOrder;
 	}
 
 	/**
@@ -69,12 +81,49 @@ public class GuardOutcome {
 	public GuardOutcome holding(long holdMillis) {
 		if (0 >= holdMillis || null == rule)
 			return this;
-		return new GuardOutcome(rule, action, resolvedTarget, challengePlugin, dryRunMatches, allowRule, holdMillis);
+		return new GuardOutcome(rule, action, resolvedTarget, challengePlugin, dryRunMatches, allowRule, holdMillis, rule,
+				delayedMatches, passOrder);
 	}
 
-	/** @return how long the answer is to be held, in milliseconds; 0 - answered at once */
+	/**
+	 * The slow-lane rules that matched ({@code delay:<d>} alone): the request is held for {@code slowLaneMillis}, picked
+	 * from the longest of their delays - unless this outcome's own hold is longer. A challenge rule's outcome drops
+	 * them: a challenge is never held (nor its {@code else}), and a rule that did not act is not named in the log.
+	 *
+	 * @param delayed       the slow-lane rules that matched, in order
+	 * @param passOrder     the dry-run and slow-lane rules that matched, in evaluation order - the log's guard column
+	 * @param slowLaneRule  the one whose delay is {@code slowLaneMillis}
+	 * @param slowLaneMillis the hold they ask for; 0 for a request that cannot be held (an include, a probe)
+	 * @return this outcome with them, or this one itself when there are none
+	 */
+	public GuardOutcome passing(List<GuardRule> delayed, List<GuardRule> passOrder, GuardRule slowLaneRule,
+			long slowLaneMillis) {
+		if (null == delayed || delayed.isEmpty())
+			return this;
+		// a challenge rule's every answer - the page, its else, the 429 to a POST - is sent at once
+		if (null != rule && GuardAction.Type.CHALLENGE == rule.getAction().getType())
+			return this;
+		boolean longer = slowLaneMillis > holdMillis;
+		return new GuardOutcome(rule, action, resolvedTarget, challengePlugin, dryRunMatches, allowRule,
+				longer ? slowLaneMillis : holdMillis, longer ? slowLaneRule : holdRule, delayed, passOrder);
+	}
+
+	/**
+	 * @return how long the request is to be held, in milliseconds - its answer, for a terminal outcome; the request
+	 *         itself before it is served, otherwise (the slow lane); 0 - not held
+	 */
 	public long getHoldMillis() {
 		return holdMillis;
+	}
+
+	/** @return the rule whose delay is {@link #getHoldMillis} - the one its metrics are counted on; null when not held */
+	public GuardRule getHoldRule() {
+		return holdRule;
+	}
+
+	/** @return the slow-lane rules ({@code delay:<d>} alone) that matched, in order; empty when none */
+	public List<GuardRule> getDelayedMatches() {
+		return delayedMatches;
 	}
 
 	public static GuardOutcome terminal(GuardRule rule, String resolvedTarget, List<GuardRule> dryRunMatches) {
@@ -147,8 +196,9 @@ public class GuardOutcome {
 
 	/**
 	 * The request log's guard column: every rule that matched, as {@code <rule>:<disposition>}, in evaluation order,
-	 * comma separated - the dry-run matches, then the allow rule or the terminal rule. {@code presence-gate:dry-run},
-	 * {@code office:allowed}, {@code presence-gate:dry-run,listed:rejected}. The disposition of a terminal rule is
+	 * comma separated - the dry-run and slow-lane matches, then the allow rule or the terminal rule.
+	 * {@code presence-gate:dry-run}, {@code office:allowed}, {@code presence-gate:dry-run,listed:rejected},
+	 * {@code slowed:delayed}, {@code slowed:delayed,listed:rejected}. The disposition of a terminal rule is
 	 * what was done ({@link #getAction}), so a challenge that fell back to its {@code else} reads as that action, as it
 	 * does on the failed-requests log.
 	 *
@@ -156,12 +206,12 @@ public class GuardOutcome {
 	 */
 	public String logSummary() {
 
-		if (null == rule && null == allowRule && dryRunMatches.isEmpty())
+		if (null == rule && null == allowRule && dryRunMatches.isEmpty() && delayedMatches.isEmpty())
 			return null;
 
 		StringBuilder sb = new StringBuilder();
-		for (GuardRule dryRun : dryRunMatches)
-			append(sb, dryRun, GuardAction.DISPOSITION_DRY_RUN);
+		for (GuardRule passed : (null != passOrder) ? passOrder : dryRunMatches)
+			append(sb, passed, isDelayed(passed) ? GuardAction.DISPOSITION_DELAYED : GuardAction.DISPOSITION_DRY_RUN);
 
 		if (null != allowRule)
 			append(sb, allowRule, DISPOSITION_ALLOWED);
@@ -169,6 +219,13 @@ public class GuardOutcome {
 			append(sb, rule, action.getDisposition());
 
 		return sb.toString();
+	}
+
+	private boolean isDelayed(GuardRule passed) {
+		for (GuardRule delayed : delayedMatches)
+			if (delayed == passed)
+				return true;
+		return false;
 	}
 
 	private static void append(StringBuilder sb, GuardRule rule, String disposition) {

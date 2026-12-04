@@ -66,13 +66,21 @@ the steps. Edit at least `front-cache.default-domain` and `front-cache.api-key` 
 <filter-mapping>
     <filter-name>FrontCacheFilter</filter-name>
     <url-pattern>/example/*</url-pattern>
+    <dispatcher>REQUEST</dispatcher>
+    <dispatcher>ASYNC</dispatcher>
 </filter-mapping>
 ```
 
-`<async-supported>` is what lets a guard rule hold an answer without a thread (`delay:`, 2.15.0 —
+`<async-supported>` is what lets a guard rule hold a request without a thread (`delay:`, 2.15.0 —
 [guard-getting-started.md §4.6](guard-getting-started.md)); every filter mapped in front of
-`FrontCacheFilter` needs it too. Without it a `delay:` rule answers at once and the node logs a WARN.
-Spring's `FilterRegistrationBean` is async-supported by default.
+`FrontCacheFilter` needs it too. Without it a `delay:` rule answers (or serves) at once and the node
+logs a WARN. Spring's `FilterRegistrationBean` is async-supported by default.
+
+The `ASYNC` dispatcher is for the slow lane (`delay:<d>` alone): a request held and then served comes
+back through the filter by an async dispatch. Without it the node WARNs on the first such request and
+serves the rest at once. Any other async dispatch — your application's own — passes through the filter
+untouched. Spring's `FilterRegistrationBean` maps `REQUEST` only unless told otherwise:
+`reg.setDispatcherTypes(DispatcherType.REQUEST, DispatcherType.ASYNC)`.
 
 Spring Boot, with no `web.xml` — see
 [the Spring example](https://github.com/eternita/edge-examples/blob/main/frontcache-spring/src/main/java/org/frontcache/example/WebConfig.java):
@@ -82,6 +90,7 @@ Spring Boot, with no `web.xml` — see
 FilterRegistrationBean<FrontCacheFilter> frontcacheFilter() {
     var reg = new FilterRegistrationBean<>(new FrontCacheFilter());
     reg.addUrlPatterns("/example/*");
+    reg.setDispatcherTypes(DispatcherType.REQUEST, DispatcherType.ASYNC);
     reg.setName("FrontCacheFilter");
     reg.setOrder(1);
     return reg;

@@ -114,7 +114,10 @@ your origin, which makes it the cheapest place to shed abuse. Two security-relev
   request in Servlet async rather than sleeping a container thread, so a flood of held requests
   costs connections, not the thread pool. At most `front-cache.guard-rules.delay.max-held` (2000)
   are held on a node and `…max-held-per-client` (8) per address; past either the answer is sent at
-  once — never the page. A hold is at most 20 s, under the 30 s timeouts in front of a node.
+  once — never the page. A hold is at most 20 s, under the 30 s timeouts in front of a node. The
+  slow lane, `delay:<d>` alone, holds a request it then serves, within the same bounds; past one it
+  is served at once (it refuses nobody, so there is nothing to fail closed to), and the guard is not
+  run a second time when it is served.
 
 ## 6. Transport and headers
 

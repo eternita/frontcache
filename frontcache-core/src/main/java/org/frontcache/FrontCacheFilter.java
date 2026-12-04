@@ -17,6 +17,7 @@ package org.frontcache;
 
 import java.io.IOException;
 
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.Filter;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.FilterConfig;
@@ -26,6 +27,7 @@ import jakarta.servlet.ServletResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
+import org.frontcache.guard.GuardHold;
 import org.frontcache.plugin.host.FrontcachePlugins;
 import org.frontcache.plugin.NodeMode;
 
@@ -62,6 +64,16 @@ public class FrontCacheFilter implements Filter {
 	@Override
 	public void doFilter(ServletRequest servletRequest, ServletResponse servletResponse, FilterChain chain)
 			throws IOException, ServletException {
+
+		// Mapped for ASYNC as well as REQUEST (2.15.0) so a request the guard's slow lane held comes back here to be
+		// served. Any other async dispatch is the application's own, of a request this filter already handled: it
+		// passes through, never processed - guarded, cached, logged - a second time.
+		if (DispatcherType.ASYNC == servletRequest.getDispatcherType()
+				&& null == servletRequest.getAttribute(GuardHold.RELEASED_ATTRIBUTE))
+		{
+			chain.doFilter(servletRequest, servletResponse);
+			return;
+		}
 
         try {
             fcEngine.processRequest((HttpServletRequest) servletRequest, (HttpServletResponse) servletResponse, chain);

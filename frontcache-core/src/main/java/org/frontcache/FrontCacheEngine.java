@@ -1131,6 +1131,20 @@ public class FrontCacheEngine {
 
 	public void processRequest(HttpServletRequest servletRequest, HttpServletResponse servletResponse, FilterChain filterChain) throws Exception
 	{
+		// A slow-lane request (delay:<d> alone) coming back from its hold: the container dispatched it again (ASYNC), and
+		// it is served with the context it was decided with - no init(), no guard, so no rule is evaluated and no rate
+		// counter counted twice. The request, response and chain are this dispatch's: a filter chain is per dispatch.
+		RequestContext released = GuardHold.released(servletRequest);
+		if (null != released)
+		{
+			released.setRequest(servletRequest);
+			released.setResponse(servletResponse);
+			if (null != filterChain)
+				released.setFilterChain(filterChain);
+			serve(released);
+			return;
+		}
+
 		RequestContext context = init(servletRequest, servletResponse, filterChain);
 
 		// The warmer is the operator, authenticated twice (the API key that started the run, and the
@@ -1171,7 +1185,7 @@ public class FrontCacheEngine {
 			// delay:<d> => <answer>: parked without a thread, answered by GuardHold when its time is up - or now, past a
 			// bound (never an allow)
 			long hold = guardOutcome.getHoldMillis();
-			if (0 < hold && GuardHold.getInstance().park(context, guardOutcome.getRule().getName(), hold,
+			if (0 < hold && GuardHold.getInstance().park(context, guardOutcome.getHoldRule().getName(), hold,
 					heldMillis -> applyGuardAction(context, guardOutcome, heldMillis)))
 				return;
 
@@ -1179,6 +1193,20 @@ public class FrontCacheEngine {
 			return;
 		}
 
+		// delay:<d> alone, the slow lane: parked without a thread, then dispatched again by GuardHold and served above -
+		// or served now, past a bound (the slow lane is a brake on cheap clients, not worth refusing a person over)
+		long slowLane = guardOutcome.getHoldMillis();
+		if (0 < slowLane && GuardHold.getInstance().parkThenServe(context, guardOutcome.getHoldRule().getName(), slowLane,
+				context::setGuardHeldMillis))
+			return;
+
+		serve(context);
+		return;
+	}
+
+	/** A request the guard let through: a plugin's path, or cache and origin. */
+	private void serve(RequestContext context) throws Exception
+	{
 		// E2: the paths plugins own, /fc-x/<id>/ - after the guard, so a rate: rule protects them like any other
 		// path, and before the cache, so they are never cached, never forwarded and never a key. A path no started
 		// plugin owns answers 404, what a node without the plugin answers.

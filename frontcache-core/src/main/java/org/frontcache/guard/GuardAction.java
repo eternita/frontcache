@@ -32,11 +32,16 @@ import org.frontcache.core.RequestContext;
  * A reject or a redirect may be held before it is sent - {@code delay:<d> => <answer>} (2.15.0, {@link #withDelay}).
  * The delay does not change the action's type: it is still a reject or a redirect, answered later. Whether a request
  * is actually held is the engine's decision ({@code GuardHold}): never an include, never past a bound.
+ *
+ * {@code delay:<d>} alone is the slow lane ({@link #delay}, type {@link Type#DELAY}): the request is held and then
+ * served as usual. It answers nothing, so it is not terminal - evaluation goes on past it, as past a dry run.
  */
 public class GuardAction {
 
 	public enum Type {
-		REJECT, REDIRECT, ALLOW, CHALLENGE
+		REJECT, REDIRECT, ALLOW, CHALLENGE,
+		/** {@code delay:<d>} alone - held, then served; never terminal */
+		DELAY
 	}
 
 	/** disposition written to the failed-requests log (the is_cached column) */
@@ -44,6 +49,8 @@ public class GuardAction {
 	public static final String DISPOSITION_REDIRECTED = "redirected";
 	public static final String DISPOSITION_DRY_RUN = "dry-run";
 	public static final String DISPOSITION_CHALLENGED = "challenged";
+	/** the slow lane's: the request log's guard column ({@code slowed:delayed}); the request itself is served */
+	public static final String DISPOSITION_DELAYED = "delayed";
 
 	private static final GuardAction ALLOW = new GuardAction(Type.ALLOW, 0, null, null, null, null, 0, 0);
 
@@ -80,6 +87,23 @@ public class GuardAction {
 	}
 
 	/**
+	 * {@code delay:<min>[..<max>]} alone, the slow lane: the request is held for a time picked uniformly in
+	 * {@code [min, max]}, then served from cache or origin as usual.
+	 *
+	 * @throws IllegalArgumentException for a range outside {@code 0 < min <= max <= 20 s}
+	 */
+	public static GuardAction delay(long minMillis, long maxMillis) {
+		checkDelay(minMillis, maxMillis);
+		return new GuardAction(Type.DELAY, 0, null, null, null, null, minMillis, maxMillis);
+	}
+
+	private static void checkDelay(long minMillis, long maxMillis) {
+		if (0 >= minMillis || minMillis > maxMillis || MAX_DELAY_MILLIS < maxMillis)
+			throw new IllegalArgumentException("a delay is 0 < min <= max <= " + MAX_DELAY_MILLIS + " ms, got "
+					+ minMillis + ".." + maxMillis);
+	}
+
+	/**
 	 * {@code delay:<min>[..<max>] => <this>}: the same answer, held for a time picked uniformly in {@code [min, max]}
 	 * per request. A reject or a redirect only - a challenge is sent to a person too, and an exemption has nothing to
 	 * hold; the parser refuses both, and so does this.
@@ -89,9 +113,7 @@ public class GuardAction {
 	public GuardAction withDelay(long minMillis, long maxMillis) {
 		if (Type.REJECT != type && Type.REDIRECT != type)
 			throw new IllegalArgumentException("only a reject or a redirect may be held, not " + this);
-		if (0 >= minMillis || minMillis > maxMillis || MAX_DELAY_MILLIS < maxMillis)
-			throw new IllegalArgumentException("a delay is 0 < min <= max <= " + MAX_DELAY_MILLIS + " ms, got "
-					+ minMillis + ".." + maxMillis);
+		checkDelay(minMillis, maxMillis);
 		return new GuardAction(type, status, body, target, provider, otherwise, minMillis, maxMillis);
 	}
 
@@ -141,7 +163,7 @@ public class GuardAction {
 		return otherwise;
 	}
 
-	/** @return true when the answer is held before it is sent ({@code delay:<d> => ...}) */
+	/** @return true when the request is held - its answer ({@code delay:<d> => ...}), or the request itself before it is served ({@code delay:<d>}) */
 	public boolean hasDelay() {
 		return 0 < delayMaxMillis;
 	}
@@ -178,6 +200,8 @@ public class GuardAction {
 			return DISPOSITION_REDIRECTED;
 		case CHALLENGE:
 			return DISPOSITION_CHALLENGED;
+		case DELAY:
+			return DISPOSITION_DELAYED;
 		default:
 			return null;
 		}
@@ -333,11 +357,11 @@ public class GuardAction {
 	@Override
 	public String toString()
 	{
-		if (hasDelay())
-			return "delay:" + formatDuration(delayMinMillis)
-					+ ((delayMinMillis != delayMaxMillis) ? ".." + formatDuration(delayMaxMillis) : "")
-					+ " => " + answerString();
-		return answerString();
+		if (!hasDelay())
+			return answerString();
+		String delay = "delay:" + formatDuration(delayMinMillis)
+				+ ((delayMinMillis != delayMaxMillis) ? ".." + formatDuration(delayMaxMillis) : "");
+		return (Type.DELAY == type) ? delay : delay + " => " + answerString();
 	}
 
 	private String answerString()

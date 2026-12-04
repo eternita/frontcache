@@ -488,6 +488,10 @@ public class GuardRuleEngine {
 		if (outcome.isTerminal())
 			logger.warn("Guard rule '" + outcome.getRule().getName() + "' would " + outcome.getAction()
 					+ " the " + what + " - add an 'allow' rule for it ABOVE that rule in " + GUARD_RULES_CONFIG_FILE);
+		// the slow lane answers nothing, but a held health check or scrape times out all the same
+		for (GuardRule delayed : outcome.getDelayedMatches())
+			logger.warn("Guard rule '" + delayed.getName() + "' would " + delayed.getAction()
+					+ " the " + what + " - add an 'allow' rule for it ABOVE that rule in " + GUARD_RULES_CONFIG_FILE);
 	}
 
 	/**
@@ -560,6 +564,7 @@ public class GuardRuleEngine {
 			return GuardOutcome.CONTINUE;
 
 		List<GuardRule> dryRunMatches = null;
+		SlowLane slowLane = null; // the slow-lane rules that matched (delay:<d> alone) - null until one does
 
 		for (GuardRule rule : rulesNow)
 		{
@@ -576,6 +581,12 @@ public class GuardRuleEngine {
 				continue;
 
 			GuardAction action = rule.getAction();
+
+			// The slow lane only holds, so on a request that is never held - an include - it does nothing at all: no
+			// hit, no dry-run line. A probe is let through, for the exemption warnings.
+			if (GuardAction.Type.DELAY == action.getType() && !isHoldable(context))
+				continue;
+
 			PluginEndpoints.Challenge challenge = null;
 			if (GuardAction.Type.CHALLENGE == action.getType())
 			{
@@ -598,11 +609,22 @@ public class GuardRuleEngine {
 				if (null == dryRunMatches)
 					dryRunMatches = new ArrayList<GuardRule>(2);
 				dryRunMatches.add(rule);
+				if (null != slowLane)
+					slowLane.order.add(rule);
+				continue;
+			}
+
+			// delay:<d> alone answers nothing: noted, and evaluation goes on, as past a dry run
+			if (GuardAction.Type.DELAY == action.getType())
+			{
+				if (null == slowLane)
+					slowLane = new SlowLane(dryRunMatches);
+				slowLane.add(rule, holdMillis(action, context));
 				continue;
 			}
 
 			if (GuardAction.Type.ALLOW == action.getType())
-				return GuardOutcome.allowed(rule, dryRunMatches);
+				return SlowLane.pass(GuardOutcome.allowed(rule, dryRunMatches), slowLane);
 
 			if (GuardAction.Type.CHALLENGE == action.getType())
 			{
@@ -616,6 +638,8 @@ public class GuardRuleEngine {
 						if (null == dryRunMatches)
 							dryRunMatches = new ArrayList<GuardRule>(2);
 						dryRunMatches.add(rule);
+						if (null != slowLane)
+							slowLane.order.add(rule);
 						continue;
 					}
 					action = action.getOtherwise();
@@ -653,15 +677,54 @@ public class GuardRuleEngine {
 				}
 			}
 
-			return GuardOutcome.terminal(rule, action, resolvedTarget, dryRunMatches).holding(holdMillis(action, context));
+			return SlowLane.pass(GuardOutcome.terminal(rule, action, resolvedTarget, dryRunMatches)
+					.holding(holdMillis(action, context)), slowLane);
 		}
 
-		return GuardOutcome.cont(dryRunMatches);
+		return SlowLane.pass(GuardOutcome.cont(dryRunMatches), slowLane);
 	}
 
 	/**
-	 * How long a request's answer is held ({@code delay:<d> => ...}): the action's delay, picked for this request - for
-	 * a client's own request only. An include is the origin's page asking, not the visitor, and a held one would
+	 * The slow-lane rules one request matched: the longest hold among them (a request is held once, for the longest -
+	 * ten overlapping slow rules do not hold it ten times as long), and the order the log's guard column names them in.
+	 */
+	private static final class SlowLane {
+
+		final List<GuardRule> delayed = new ArrayList<GuardRule>(2);
+		final List<GuardRule> order;
+		GuardRule longest;
+		long holdMillis;
+
+		SlowLane(List<GuardRule> dryRunsSoFar) {
+			this.order = (null != dryRunsSoFar) ? new ArrayList<GuardRule>(dryRunsSoFar) : new ArrayList<GuardRule>(2);
+		}
+
+		void add(GuardRule rule, long pickMillis) {
+			delayed.add(rule);
+			order.add(rule);
+			if (null == longest || pickMillis > holdMillis)
+			{
+				longest = rule;
+				holdMillis = pickMillis;
+			}
+		}
+
+		static GuardOutcome pass(GuardOutcome outcome, SlowLane slowLane) {
+			if (null == slowLane)
+				return outcome;
+			return outcome.passing(slowLane.delayed, slowLane.order, slowLane.longest, slowLane.holdMillis);
+		}
+	}
+
+	/** @return true for a request a hold applies to - a client's own (top-level) one - or a load-time probe */
+	private static boolean isHoldable(RequestContext context)
+	{
+		return context.isGuardProbe() || FCHeaders.COMPONENT_TOPLEVEL.equals(context.getRequestType());
+	}
+
+	/**
+	 * How long a request's answer is held ({@code delay:<d> => ...}), or the request itself before it is served
+	 * ({@code delay:<d>}, the slow lane): the action's delay, picked for this request - for a client's own request only. An include is the origin's page asking, not the visitor, and a held one would
 	 * multiply the page's latency by its fragments; a load-time probe is not traffic.
 	 *
 	 * @return the hold in milliseconds, 0 for none

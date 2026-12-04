@@ -89,6 +89,7 @@ same behaviour as `dynamic-urls.conf`. Anchor with `^` when you mean "starts wit
 | `redirect:<301\|302\|303\|307\|308> <target>` | send a `Location` header, plus `Cache-Control: no-store` so nobody caches the decision |
 | `challenge <provider> [else <reject:…\|redirect:…>]` | send the visitor to a challenge provider's page, served by a plugin under `/fc-x/` — and, when no plugin offers the provider, act as a dry run or as the `else` action (§4.2, since 2.13.0) |
 | `delay:<d> => <reject:…\|redirect:…>` | the same answer, held for `<d>` first (`5s`, `500ms`, or a range `2s..8s`, at most `20s`) — a brake on a client that waits for each answer (§4.6, since 2.15.0) |
+| `delay:<d>` | the slow lane: hold the request for `<d>`, then serve it as usual; checking goes on past the rule (§4.6, since 2.15.0) |
 
 A redirect target can be relative (`/login.htm`) or absolute. Absolute targets must
 point at a host you serve — see §8 if a rule is refused.
@@ -433,8 +434,8 @@ login-flood | uri~^/login\.htm$ ; method:POST ; rate:10/1m   | delay:3s => rejec
   which your 5xx alarms count.
 - **Only a `reject:` or a `redirect:` is held.** `delay:<d> => allow` and `delay:<d> => challenge …`
   are refused at load: an exemption has nothing to hold, and a challenge page is for the people a
-  rule catches as much as for the bot — every one of them would wait. A delay with no answer is
-  refused too (a slow lane that serves the request late is planned, not built).
+  rule catches as much as for the bot — every one of them would wait. A `delay:<d>` with no answer
+  is the slow lane, below.
 - **Nothing else changes.** The status, body, `Cache-Control: no-store` and `Retry-After` (counted
   from when the request arrived) are what the rule sends without the delay. `dry-run` and `trap`
   work as on any rule.
@@ -458,6 +459,33 @@ Each held request is also an open connection in every proxy in front of the node
 **In filter mode** the filter must be declared `<async-supported>true</async-supported>`, and so must
 every filter in front of it; without that, a `delay:` rule answers at once and the node WARNs once per
 rule. The standalone server's `web.xml` has it.
+
+#### The slow lane: `delay:<d>` alone
+
+With no `=>`, the request is held and then **served** — from the cache or the origin, as if the rule
+were not there. It is the graduated response: an address you suspect but have not convicted still
+gets its page, late, and a sequential scraper on it gets one page per hold:
+
+```
+slowed  | client-ip:@lists/slow.txt                  | delay:2s..4s
+ai-slow | client-type:bot ; visitor-type:ai-crawler  | delay:1s
+```
+
+- **It answers nothing, so checking goes on past it**, as past a `dry-run` rule. A later rule may
+  still answer — and then that answer is held. An `allow` rule *above* it exempts the request; one
+  below it does not undo the hold.
+- **A request is held once**, for the longest delay among the slow-lane rules that matched it —
+  ten overlapping slow rules do not hold it ten times as long. A later `delay:<d> => reject:…` holds
+  its answer for the longer of the two. A `challenge` rule's answers are never held.
+- **Past a bound the request is served at once**, never refused: the slow lane is a brake on cheap
+  clients, not worth refusing a person over a full parking lot.
+- The request log has the request's one line, as for any served request, with the hold in its
+  runtime and `<rule>:delayed` in the guard column. `trap` is refused on it (a trap answers).
+- **In filter mode** the held request comes back through the filter by an `ASYNC` dispatch, so map
+  `FrontCacheFilter` for it — `<dispatcher>REQUEST</dispatcher>` and `<dispatcher>ASYNC</dispatcher>`
+  in its `<filter-mapping>` ([install-guide.md](install-guide.md)). Without it the node notices the
+  first held request that does not come back, WARNs, and serves every later one at once. The
+  standalone server needs nothing.
 
 What a delay buys, honestly: a client that waits one answer at a time is held to about one request
 per hold. A client with many connections is slowed per connection, and only up to the bounds; a
@@ -791,9 +819,9 @@ re-reads live:
 | `front-cache.guard-rules.rate-limit.enabled` | `true` | emergency off switch for rate limiting only; every `rate:` predicate returns false and the rules stay visible |
 | `front-cache.guard-rules.rate-limit.slots` | `262144` | counter slots per bucket, 8 bytes each — 2 MB. Undersizing costs accuracy, never a wrongly refused visitor |
 | `front-cache.guard-rules.rate-limit.max-total-slots` | `4194304` | ceiling across all buckets; a rule that would exceed it is skipped with an error |
-| `front-cache.guard-rules.delay.max-held` | `2000` | requests `delay:` rules may hold on the node at once; past it the answer is sent at once (§4.6) |
+| `front-cache.guard-rules.delay.max-held` | `2000` | requests `delay:` rules may hold on the node at once; past it the answer is sent at once, and a slow-lane request served at once (§4.6) |
 | `front-cache.guard-rules.delay.max-held-per-client` | `8` | the same, per client address |
-| `front-cache.guard-rules.delay.enabled` | `true` | emergency off switch for holds only; every `delay:` rule answers at once |
+| `front-cache.guard-rules.delay.enabled` | `true` | emergency off switch for holds only; every `delay:` rule answers (or serves) at once |
 | `front-cache.visitor.cookie-secret` | *(empty)* | the key `cookie-hmac:` verifies with and a plugin's passes are signed with — at least 32 characters, the same on every node. Without it `cookie-hmac:` rules are skipped and `challenge` rules act as a dry run (§4.1). Read per request, so a reload is not needed — but `cookie-hmac:` rules refused for its absence load only at the next `reload-guard-rules` |
 | `front-cache.visitor.cookie-secret.previous` | *(empty)* | accepted, never signed with — the overlap while a fleet rotates the secret |
 

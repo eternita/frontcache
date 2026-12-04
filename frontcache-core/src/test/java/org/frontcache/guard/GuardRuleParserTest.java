@@ -288,8 +288,47 @@ public class GuardRuleParserTest {
 	}
 
 	@Test
-	public void aDelayWithNoAnswerIsNotBuiltYet() {
-		assertRejectedSaying("slowed | client-ip:10.0.0.0/8 | delay:2s..4s", "not built yet");
+	public void aDelayWithNoAnswerIsTheSlowLane() {
+		GuardRule slowed = parser.parse("slowed | client-ip:10.0.0.0/8 | delay:2s..4s");
+		GuardAction action = slowed.getAction();
+
+		assertEquals(GuardAction.Type.DELAY, action.getType());
+		assertTrue(action.hasDelay());
+		assertEquals(2000, action.getDelayMinMillis());
+		assertEquals(4000, action.getDelayMaxMillis());
+		assertEquals(GuardAction.DISPOSITION_DELAYED, action.getDisposition());
+		assertEquals("delay:2s..4s", action.toString());
+
+		assertEquals("delay:1s", parser.parse("ai-slow | client-type:bot | DELAY:1000ms").getAction().toString());
+		assertTrue(parser.parse("try | uri~^/x | delay:1s | dry-run").isDryRun());
+	}
+
+	@Test
+	public void theSlowLaneIsWrittenBackAsItReads() {
+		for (String action : new String[] { "delay:5s", "delay:2s..8s", "delay:500ms", "delay:1500ms..20s" })
+		{
+			GuardAction parsed = parser.parse("r | uri~^/x | " + action).getAction();
+			GuardAction again = parser.parse("r | uri~^/x | " + parsed).getAction();
+			assertEquals(GuardAction.Type.DELAY, again.getType());
+			assertEquals(parsed.toString(), again.toString());
+			assertEquals(parsed.getDelayMinMillis(), again.getDelayMinMillis());
+			assertEquals(parsed.getDelayMaxMillis(), again.getDelayMaxMillis());
+		}
+	}
+
+	@Test
+	public void theSlowLaneKeepsTheLimitsOfAHeldAnswer() {
+		assertRejectedSaying("r | uri~^/x | delay:21s", "at most 20s");
+		assertRejected("r | uri~^/x | delay:0s");
+		assertRejected("r | uri~^/x | delay:8s..2s");
+		assertRejected("r | uri~^/x | delay:");
+		assertRejected("r | uri~^/x | delay:5");
+	}
+
+	@Test
+	public void theSlowLaneIsNotATrap() {
+		// a trap identifies the client by answering it; the slow lane answers nothing
+		assertRejectedSaying("r | uri~^/no-crawl/ | delay:3s | trap", "not a delay that serves it");
 	}
 
 	@Test

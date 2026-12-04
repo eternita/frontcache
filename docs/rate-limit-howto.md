@@ -256,6 +256,17 @@ A sequential crawler over the limit now gets one refusal every few seconds inste
 and a crawler that adapts to latency slows itself down. `Retry-After` is unchanged — still counted
 from when the request arrived.
 
+Or slow every bot down without refusing any: `delay:<d>` alone holds the request and then serves it
+(2.15.0, the slow lane), so a sequential crawler is served one page per hold:
+
+```
+bot-slow | client-type:bot | delay:1s..2s
+```
+
+It counts nothing, so it is not a rate — a crawler with many connections is slowed per connection,
+and past `front-cache.guard-rules.delay.max-held-per-client` (8) its extra requests are served at
+once. Keep a `rate:` rule below it for the crawler that does not wait.
+
 ### 4.5 One budget shared across several paths
 
 Two expensive endpoints, one combined allowance — a client cannot dodge the limit by

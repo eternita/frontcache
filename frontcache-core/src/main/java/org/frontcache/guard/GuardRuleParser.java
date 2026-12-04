@@ -39,6 +39,7 @@ import org.frontcache.guard.ratelimit.RateLimitPredicate;
  *   redirect:&lt;301|302|303|307|308&gt; &lt;target&gt;
  *   challenge &lt;provider&gt; [else &lt;reject:...|redirect:...&gt;]
  *   delay:&lt;d&gt;[..&lt;d&gt;] =&gt; &lt;reject:...|redirect:...&gt;   (2.15.0: the answer, held - see {@link #parseDelay})
+ *   delay:&lt;d&gt;[..&lt;d&gt;]                                  (2.15.0: the slow lane - held, then served)
  *
  * Every rejection is reported as a {@link GuardConfigException} so the caller can skip that single
  * line and keep the rest of the file working.
@@ -135,6 +136,10 @@ public class GuardRuleParser {
 		if (trap && GuardAction.Type.ALLOW == action.getType())
 			throw new GuardConfigException("'" + TRAP + "' is for a rule that answers the request - reject, redirect or"
 					+ " challenge, or a dry run of one - not an allow rule, which records nothing, in '" + line + "'");
+		if (trap && GuardAction.Type.DELAY == action.getType())
+			throw new GuardConfigException("'" + TRAP + "' is for a rule that answers the request - reject, redirect or"
+					+ " challenge, or a dry run of one - not a delay that serves it, in '" + line + "' - a held trap is"
+					+ " 'delay:<d> => reject:<status> | " + TRAP + "'");
 
 		return new GuardRule(name, predicates, action, dryRun, onErrorAllow, trap);
 	}
@@ -382,20 +387,16 @@ public class GuardRuleParser {
 	 * {@value GuardAction#MAX_DELAY_MILLIS} ms - under every timeout in front of a node, where a longer hold becomes
 	 * the proxy's 504 - and a range is picked from uniformly per request.
 	 *
-	 * Refused: a delay with no answer (the slow lane, which serves the request after the hold, is not built yet), a
-	 * held {@code allow} (an exemption has nothing to hold), a held {@code challenge} (every person the rule sends to the
-	 * page would wait as long as the bot it is meant for) and a delay of a delay.
+	 * Without {@code =>} it is the slow lane: the request is held, then served ({@link GuardAction#delay}).
+	 *
+	 * Refused: a held {@code allow} (an exemption has nothing to hold), a held {@code challenge} (every person the rule
+	 * sends to the page would wait as long as the bot it is meant for) and a delay of a delay.
 	 */
 	private GuardAction parseDelay(String rest, String line)
 	{
 		int arrow = rest.indexOf(HELD_BY);
-		if (-1 == arrow)
-			throw new GuardConfigException("a delay needs the answer it holds in '" + line + "' - 'delay:<d> => reject:<status>'"
-					+ " or 'delay:<d> => redirect:<status> <target>' (a delay with no answer, which serves the request late,"
-					+ " is not built yet)");
-
-		String duration = rest.substring(0, arrow).trim();
-		String answer = rest.substring(arrow + HELD_BY.length()).trim();
+		String duration = (-1 == arrow) ? rest : rest.substring(0, arrow).trim();
+		String answer = (-1 == arrow) ? null : rest.substring(arrow + HELD_BY.length()).trim();
 
 		long min;
 		long max;
@@ -416,6 +417,9 @@ public class GuardRuleParser {
 					+ ", not '" + duration + "', in '" + line + "' - a longer hold reaches the 30 s timeouts in front of a node"
 					+ " (Jetty's idle timeout, a CDN's origin timeout) and the answer becomes the proxy's 504; 10s or less is"
 					+ " recommended");
+
+		if (null == answer)
+			return GuardAction.delay(min, max);
 
 		if (0 == answer.length())
 			throw new GuardConfigException("'" + HELD_BY + "' needs the answer it holds in '" + line

@@ -255,6 +255,110 @@ public class GuardRuleEngineTest {
 		assertEquals("watch-b:dry-run", GuardOutcome.cont(Arrays.asList(second)).logSummary());
 	}
 
+	// ---- the slow lane: delay:<d> alone ----------------------------------------------------------
+
+	private static RequestContext toplevel(String url) {
+		RequestContext context = requestContext(url, new Cookie[0]);
+		context.setRequestType(FCHeaders.COMPONENT_TOPLEVEL);
+		return context;
+	}
+
+	@Test
+	public void theSlowLaneHoldsTheRequestAndEvaluationGoesOn() {
+		GuardRule slowA = ruleByName("slow-a");
+		long hits = slowA.getHits();
+
+		GuardOutcome outcome = engine.evaluate(toplevel("https://www.example-site.com/slow/x.htm"));
+
+		assertFalse("the slow lane answers nothing", outcome.isTerminal());
+		assertNull(outcome.getAllowRule());
+		assertEquals(1000, outcome.getHoldMillis());
+		assertEquals("slow-a", outcome.getHoldRule().getName());
+		assertEquals(Arrays.asList(slowA), outcome.getDelayedMatches());
+		assertTrue(outcome.getDryRunMatches().isEmpty());
+		assertEquals("slow-a:delayed", outcome.logSummary());
+		assertEquals(hits + 1, slowA.getHits());
+	}
+
+	@Test
+	public void aRequestIsHeldOnceForTheLongestDelay() {
+		GuardOutcome outcome = engine.evaluate(toplevel("https://www.example-site.com/slow/long/x.htm"));
+
+		assertEquals("delays do not add up", 3000, outcome.getHoldMillis());
+		assertEquals("slow-b", outcome.getHoldRule().getName());
+		assertEquals("slow-a:delayed,slow-b:delayed", outcome.logSummary());
+	}
+
+	@Test
+	public void aLaterAnswerIsHeldForTheLongerOfTheTwo() {
+		GuardOutcome outcome = engine.evaluate(toplevel("https://www.example-site.com/slow/long/refused.htm"));
+
+		assertTrue(outcome.isTerminal());
+		assertEquals("slow-refused", outcome.getRule().getName());
+		assertEquals("its own 500ms is shorter than the slow lane's 3s", 3000, outcome.getHoldMillis());
+		assertEquals("slow-b", outcome.getHoldRule().getName());
+		assertEquals("slow-a:delayed,slow-b:delayed,slow-refused:rejected", outcome.logSummary());
+	}
+
+	@Test
+	public void aChallengeRuleAfterTheSlowLaneIsNeverHeld() {
+		// 'pow' has no provider here, so the rule acts as its else - a challenge's every answer is sent at once
+		GuardOutcome outcome = engine.evaluate(toplevel("https://www.example-site.com/slow/gate.htm"));
+
+		assertTrue(outcome.isTerminal());
+		assertEquals("slow-gate", outcome.getRule().getName());
+		assertEquals(0, outcome.getHoldMillis());
+		assertNull(outcome.getHoldRule());
+		assertEquals("slow-gate:rejected", outcome.logSummary());
+	}
+
+	@Test
+	public void anAllowBelowTheSlowLaneKeepsTheHold() {
+		// an exemption is from the rules after it; one above the slow lane would have ended evaluation first
+		GuardOutcome outcome = engine.evaluate(toplevel("https://www.example-site.com/slow/office.htm"));
+
+		assertFalse(outcome.isTerminal());
+		assertEquals("slow-office", outcome.getAllowRule().getName());
+		assertEquals(1000, outcome.getHoldMillis());
+		assertEquals("slow-a:delayed,slow-office:allowed", outcome.logSummary());
+	}
+
+	@Test
+	public void aDryRunSlowLaneHoldsNothingAndIsNamedInOrder() {
+		RequestContext context = toplevel("https://www.example-site.com/slow/x.htm");
+		context.setClientType("bot");
+
+		GuardOutcome outcome = engine.evaluate(context);
+
+		assertEquals("the dry run's 5s is not applied", 1000, outcome.getHoldMillis());
+		assertEquals("slow-dry", outcome.getDryRunMatches().get(0).getName());
+		assertEquals("slow-a:delayed,slow-dry:dry-run", outcome.logSummary());
+	}
+
+	@Test
+	public void anIncludeIsNeverSlowedNorCounted() {
+		GuardRule slowA = ruleByName("slow-a");
+		long hits = slowA.getHits();
+		RequestContext include = probeRequestContext("/slow/x.htm", "203.0.113.7");
+		include.setRequestType(FCHeaders.COMPONENT_INCLUDE);
+
+		GuardOutcome outcome = engine.evaluate(include);
+
+		assertEquals(0, outcome.getHoldMillis());
+		assertTrue(outcome.getDelayedMatches().isEmpty());
+		assertNull(outcome.logSummary());
+		assertEquals(hits, slowA.getHits());
+	}
+
+	@Test
+	public void aProbeSeesTheSlowLaneButHoldsNothing() {
+		// what the exemption warnings read: the rule that would hold /fc-ping.jsp is named, nothing is held at load
+		GuardOutcome outcome = engine.evaluate(GuardRuleEngine.probeContext("https://www.example-site.com/slow/x.htm"));
+
+		assertEquals(0, outcome.getHoldMillis());
+		assertEquals("slow-a", outcome.getDelayedMatches().get(0).getName());
+	}
+
 	/** The column is quoted and comma separated, so a name must not end or split it. */
 	@Test
 	public void aNameTheColumnCannotHoldIsRewrittenThereOnly() {
@@ -290,8 +394,8 @@ public class GuardRuleEngineTest {
 			assertFalse("a negated rate predicate must not load", "negated-rate".equals(name));
 		}
 
-		// 2 built-ins + 3 allow + ip-access + anon-analytics + noisy-bots(dry-run) + own-site + api-flood
-		assertEquals(10, engine.getRules().size());
+		// 2 built-ins + 3 allow + ip-access + anon-analytics + noisy-bots(dry-run) + own-site + api-flood + 6 slow-*
+		assertEquals(16, engine.getRules().size());
 	}
 
 	/**
