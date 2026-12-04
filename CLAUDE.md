@@ -133,7 +133,7 @@ Other key pieces:
   - **`FCUtils.isIncludedHeader` drops an inbound `x-frontcache-edge-token`**, and `stamp` uses `setHeader`, so a client's copy is never relayed.
   - **The predicate is refused on a node with no token.** `!edge-token` would otherwise match every request, and a redirect from a second layer to the public host is a loop through the edge. The refusal also makes the console's Save refuse such a file.
   - **A redirect rule using it needs `method:GET`.** `checkNoSelfRedirect` probes with a token-less, request-less context, so a bare `!edge-token | redirect:…` reads as a self-redirect loop.
-  - **The e2e rule lives on the standalone node**, because the filter node must keep shipping no `guard-rules.conf`. The sending half is proven by `common/edge-token/echo.jsp`, which prints what the app behind the filter node received.
+  - **The e2e rule lives on the standalone node**: the filter node is the standalone node's origin, so a rule there guards the standalone node's origin calls too (its `guard-rules.conf`, added in 2.15.0 for the slow lane, is scoped to `/common/slow-filter/` for that reason, and `FilterClientTests` covers the file-absent branch of `get-guard-config` by moving it aside for one call). The sending half is proven by `common/edge-token/echo.jsp`, which prints what the app behind the filter node received.
 
   The same change fixed `GuardRuleParser.checkRedirectTarget` reading `https://host${uri}` as a host named `host${uri}`. `${` now ends the host, and `sanitizeTarget` still re-checks the expanded host.
 - **`FrontCacheClient`** / `FrontCacheCluster` (`org.frontcache.client`) — in-core client for invalidating one node or a cluster.

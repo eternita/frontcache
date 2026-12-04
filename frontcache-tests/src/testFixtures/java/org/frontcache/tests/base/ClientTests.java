@@ -564,11 +564,20 @@ public abstract class ClientTests extends TestsBase {
 	protected abstract String expectedBotsConfigMarker();
 
 	/**
-	 * Whether this node's FRONTCACHE_HOME ships conf/guard-rules.conf. The two e2e nodes differ on
-	 * purpose - the standalone one carries the rate-limit rule the guard tests exercise, the filter
-	 * one carries nothing - so both branches of the get-guard-config action stay covered.
+	 * Whether this node's FRONTCACHE_HOME ships conf/guard-rules.conf. Both e2e nodes do as of 2.15.0
+	 * - the standalone one carries the rate-limit rule the guard tests exercise, the filter one the
+	 * slow-lane rule FilterGuardSlowLaneTests needs - so the "file absent" branch of the
+	 * get-guard-config action is covered by FilterClientTests moving the filter node's file aside.
 	 */
 	protected abstract boolean nodeShipsGuardRules();
+
+	/**
+	 * A line unique to this node's conf/guard-rules.conf, asked only when {@link #nodeShipsGuardRules()}.
+	 * The default is the standalone node's rate-limit rule.
+	 */
+	protected String expectedGuardConfigMarker() {
+		return "ratelimit-e2e";
+	}
 
 	/**
 	 * conf/guard-rules.conf is optional, so the action has two shapes: the raw file, or a well-formed
@@ -590,7 +599,7 @@ public abstract class ClientTests extends TestsBase {
 			Assert.assertEquals(org.frontcache.io.ActionResponse.RESPONSE_STATUS_OK, response.getResponseStatus());
 			Assert.assertNotNull("the raw file is what the console's guard config screen renders", response.getGuardConfig());
 			Assert.assertTrue("expected the raw file, got: " + response.getGuardConfig(),
-					response.getGuardConfig().contains("ratelimit-e2e"));
+					response.getGuardConfig().contains(expectedGuardConfigMarker()));
 		}
 		else
 		{
