@@ -93,7 +93,13 @@ public interface PluginContext {
 	 * <p>Each line is an address or a CIDR block ({@code 203.0.113.7}, {@code 66.249.64.0/19}, IPv6 alike); blank lines
 	 * and {@code #} comments are kept as written. <b>Written whole or refused whole</b>: one entry that is not an
 	 * address refuses the write, and the list keeps what it had. The file starts with {@code # managed by plugin <id>}:
-	 * a list another plugin manages, or one an operator wrote (a file without the marker), is never overwritten.
+	 * a list another plugin manages, or one an operator wrote (a file whose first non-blank line is not the marker), is
+	 * never overwritten. A file with no non-blank line (empty, or white space only) is claimed, as a missing one is
+	 * (2.15.0): it holds nothing to protect.
+	 *
+	 * <p>A plugin that cannot write a list is reported {@code degraded} (2.15.0) - at once when the file is refused,
+	 * after a minute of failed writes otherwise - and {@code started} again once the list is written. So retry a failed
+	 * write rather than give up on it: the next write is what ends the state.
 	 *
 	 * @param name the list's name - lower case letters, digits, {@code .}, {@code _} and {@code -}, starting with a
 	 *             letter or digit, at most 64 characters; {@code .txt} is added

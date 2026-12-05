@@ -41,7 +41,11 @@ import org.slf4j.LoggerFactory;
  * <li><b>Written whole or refused whole</b>: every entry is checked before anything is written.</li>
  * <li><b>Atomic</b>: a temporary file beside it, then a move - a rule load never reads half a list.</li>
  * <li><b>Owned</b>: the file starts with {@code # managed by plugin <id>}; one without the line (an operator's) or with
- *     another plugin's is never overwritten.</li>
+ *     another plugin's is never overwritten. A file with no non-blank line is claimed, as a missing one is (2.15.0):
+ *     it holds nothing of an operator's to protect, and it is what an install script's {@code : >}, a {@code touch}
+ *     or a copy cut short leaves - refusing it left a plugin's list empty, and its bans unenforced, for good.</li>
+ * <li><b>Watched</b>: each outcome goes to {@link ListHealth}, which reports a plugin that cannot write a list as
+ *     {@code degraded}.</li>
  * </ul>
  */
 final class PluginLists {
@@ -98,6 +102,34 @@ final class PluginLists {
 					+ (badCount > bad.size() ? ", ..." : ""));
 
 		String relative = IpLists.DIRECTORY + name + ".txt";
+		try {
+			replace(plugin, name, relative, content, blocks);
+		} catch (Refused e) {
+			ListHealth.failed(plugin, name, true, e.getMessage());
+			throw e;
+		} catch (IOException | RuntimeException e) {
+			ListHealth.failed(plugin, name, false, String.valueOf(e.getMessage()));
+			throw e;
+		}
+		ListHealth.written(plugin, name);
+
+		logger.info("Plugin '{}' wrote conf/{}: {} address block(s)", plugin, relative, blocks.size());
+		CoreEvents.configReloaded(relative, true, blocks.size(), List.of());
+		return blocks.size();
+	}
+
+	/** The file is not this plugin's to write - retrying will not change that. */
+	static final class Refused extends IOException {
+		private static final long serialVersionUID = 1L;
+
+		Refused(String message) {
+			super(message);
+		}
+	}
+
+	private static void replace(String plugin, String name, String relative, CharSequence content, List<Cidr> blocks)
+			throws IOException {
+
 		File file = FCConfig.getWritableConfigFile(relative);
 		if (null == file)
 			throw new IOException("this node has no FRONTCACHE_HOME/conf directory to write conf/" + relative + " in");
@@ -108,12 +140,15 @@ final class PluginLists {
 				throw new IOException("can't create conf/" + IpLists.DIRECTORY);
 
 			if (file.exists()) {
-				String first = firstLine(file);
-				if (!marker(plugin).equals(first))
-					throw new IOException("conf/" + relative + " is not managed by plugin '" + plugin + "' - its first line is"
+				String first = firstNonBlankLine(file);
+				if (null == first)
+					logger.warn("conf/{} has no non-blank line - plugin '{}' takes it over (an operator's list starts with"
+							+ " an entry or a comment)", relative, plugin);
+				else if (!marker(plugin).equals(first))
+					throw new Refused("conf/" + relative + " is not managed by plugin '" + plugin + "' - its first line is"
 							+ " not '" + marker(plugin) + "', so it is "
-							+ ((null != first && first.startsWith("# managed by plugin ")) ? "another plugin's" : "an operator's")
-							+ " and is never overwritten");
+							+ (first.startsWith("# managed by plugin ") ? "another plugin's" : "an operator's")
+							+ " and is never overwritten (delete the file to hand it to the plugin)");
 			}
 
 			Path tmp = Files.createTempFile(dir.toPath(), "." + name + ".", ".tmp");
@@ -129,16 +164,15 @@ final class PluginLists {
 			}
 			IpLists.publish(relative, blocks, file);
 		}
-
-		logger.info("Plugin '{}' wrote conf/{}: {} address block(s)", plugin, relative, blocks.size());
-		CoreEvents.configReloaded(relative, true, blocks.size(), List.of());
-		return blocks.size();
 	}
 
-	private static String firstLine(File file) throws IOException {
+	/** The file's first line that is not blank, trimmed; null when it has none (empty, or white space only). */
+	static String firstNonBlankLine(File file) throws IOException {
 		try (BufferedReader reader = Files.newBufferedReader(file.toPath(), StandardCharsets.UTF_8)) {
-			String line = reader.readLine();
-			return (null == line) ? null : line.trim();
+			for (String line = reader.readLine(); null != line; line = reader.readLine())
+				if (!line.isBlank())
+					return line.trim();
+			return null;
 		}
 	}
 }

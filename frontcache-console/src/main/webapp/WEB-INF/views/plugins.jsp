@@ -90,7 +90,7 @@
           <c:forEach var="p" items="${edge.plugins}">
             <c:set var="s" value="${p.stats}"/>
             <c:choose>
-              <c:when test="${p.overBudget or s.state == 'failed' or s.state == 'refused'}"><c:set var="panelClass" value="panel-danger"/></c:when>
+              <c:when test="${p.overBudget or s.state == 'failed' or s.state == 'refused' or s.state == 'degraded'}"><c:set var="panelClass" value="panel-danger"/></c:when>
               <c:when test="${s.state == 'started'}"><c:set var="panelClass" value="panel-default"/></c:when>
               <c:otherwise><c:set var="panelClass" value="panel-warning"/></c:otherwise>
             </c:choose>
@@ -101,7 +101,7 @@
                 <c:if test="${not empty s.version}"> <span class="text-muted"><c:out value="${s.version}"/></span></c:if>
                 <c:choose>
                   <c:when test="${s.state == 'started'}"><span class="label label-success fc-state"><c:out value="${s.state}"/></span></c:when>
-                  <c:when test="${s.state == 'failed' or s.state == 'refused'}"><span class="label label-danger fc-state"><c:out value="${s.state}"/></span></c:when>
+                  <c:when test="${s.state == 'failed' or s.state == 'refused' or s.state == 'degraded'}"><span class="label label-danger fc-state"><c:out value="${s.state}"/></span></c:when>
                   <c:otherwise><span class="label label-default fc-state"><c:out value="${s.state}"/></span></c:otherwise>
                 </c:choose>
                 <span class="label label-info"><c:out value="${s.source}"/></span>

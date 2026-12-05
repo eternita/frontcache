@@ -846,6 +846,7 @@ public final class FrontcachePlugins {
 		PluginEndpoints.clear();
 		PluginPredicates.clear();
 		FcEventBus.stopAll();
+		ListHealth.clear();
 
 		for (Slot slot : started)
 			if (stopQuietly(slot, shutdown))
@@ -991,8 +992,10 @@ public final class FrontcachePlugins {
 			stats.setKinds(kinds);
 			stats.setRequestPath(manifest.isRequestPath());
 		}
-		stats.setState(slot.state.label());
-		stats.setReason(slot.reason);
+		// a started plugin whose lists are not reaching their files is reported degraded - the slot stays STARTED
+		String degraded = (State.STARTED == slot.state) ? ListHealth.degradedReason(slot.id) : null;
+		stats.setState((null != degraded) ? ListHealth.DEGRADED : slot.state.label());
+		stats.setReason((null != degraded) ? degraded : slot.reason);
 		stats.setLegacy(slot.legacy);
 		if (slot.isDroppedIn())
 		{

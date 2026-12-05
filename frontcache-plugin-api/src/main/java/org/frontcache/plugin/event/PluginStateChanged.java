@@ -16,11 +16,15 @@
 package org.frontcache.plugin.event;
 
 /**
- * A plugin started, failed, was refused or stopped.
+ * A plugin started, failed, was refused or stopped - or, while started, became {@code degraded} (2.15.0: a list it
+ * writes through {@code PluginContext.writeList} cannot be written) or {@code over-budget} (a {@code decide} plugin's
+ * predicates switched off), and then {@code started} again when that ended.
  *
  * @param plugin the plugin's id
- * @param state  {@code started}, {@code failed}, {@code refused} or {@code stopped}
- * @param reason why, for {@code failed} / {@code refused}; otherwise null
+ * @param state  {@code started}, {@code failed}, {@code refused}, {@code stopped}, {@code degraded} or
+ *               {@code over-budget}
+ * @param reason why, for {@code failed} / {@code refused} / {@code degraded} / {@code over-budget}, and for a
+ *               {@code started} that ends one of the last two; otherwise null
  */
 public record PluginStateChanged(long time, String node, String site, String plugin, String state, String reason)
 		implements FcEvent {

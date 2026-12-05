@@ -150,7 +150,11 @@ public class PluginStats {
 		this.requestPath = requestPath;
 	}
 
-	/** {@code loaded}, {@code started}, {@code failed}, {@code refused}, {@code stopped} or {@value #STATE_NOT_ENABLED}. */
+	/**
+	 * {@code loaded}, {@code started}, {@code failed}, {@code refused}, {@code stopped}, {@value #STATE_NOT_ENABLED}, or
+	 * {@code degraded} (2.15.0): started, but a list it writes ({@code writeList}) cannot be written - {@link #getReason()}
+	 * says which and why.
+	 */
 	public String getState() {
 		return state;
 	}

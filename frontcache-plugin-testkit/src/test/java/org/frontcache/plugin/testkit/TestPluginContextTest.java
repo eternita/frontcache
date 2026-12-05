@@ -166,6 +166,29 @@ public class TestPluginContextTest {
 	}
 
 	@Test
+	public void aListWithNoNonBlankLineIsClaimedAndAnOperatorsFirstLineIsNot() throws IOException {
+		TestPluginContext c = context(MANAGE);
+		c.writeConfFile("lists/empty.txt", "");
+		c.writeConfFile("lists/blank.txt", "\n  \n\t\n");
+		c.writeConfFile("lists/address.txt", "\n203.0.113.7\n");
+		c.writeConfFile("lists/comment.txt", "# my list\n");
+		for (String name : new String[] { "empty", "blank" })
+		{
+			assertEquals(1, c.writeList(name, List.of("192.0.2.0/24")));
+			assertEquals(name, List.of("# managed by plugin feeder", "192.0.2.0/24"), c.readList(name));
+		}
+		for (String name : new String[] { "address", "comment" })
+		{
+			try {
+				c.writeList(name, List.of("192.0.2.0/24"));
+				fail("overwrote " + name);
+			} catch (IOException e) {
+				assertTrue(e.getMessage(), e.getMessage().contains("never overwritten"));
+			}
+		}
+	}
+
+	@Test
 	public void writeListIsAManagePluginsOnly() throws IOException {
 		try {
 			context(OBSERVE).writeList("x", List.of("192.0.2.0/24"));
