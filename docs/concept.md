@@ -149,9 +149,10 @@ Not in the application's own config. The directory is located via `-Dfrontcache.
 
 Alongside `conf/`, the same home holds `cache/` (the L2 Lucene index) and `logs/`.
 
-Two ready-made filter-mode skeletons live in this repository:
-[the JSP example's](https://github.com/eternita/edge-examples/tree/main/frontcache-jsp/FRONTCACHE_HOME) and
-[the Spring example's](https://github.com/eternita/edge-examples/tree/main/frontcache-spring/FRONTCACHE_HOME).
+A fresh home ships as `frontcache-core-<version>-home.zip` ([downloads.md](downloads.md)). For a worked one, the
+[Edge Supply demo store's `frontcache/conf`](https://github.com/eternita/edge-examples/tree/main/shop/frontcache/conf)
+is the shipped config plus the store's changes, each marked; its Java origin runs it as the `FRONTCACHE_HOME/conf` of
+the filter, and the standalone edge in front of the other origins runs the same files.
 
 ## 8. Standard ports
 
@@ -205,7 +206,9 @@ all four into Elasticsearch + Kibana with ready-made dashboards.
   [guard-getting-started.md](guard-getting-started.md)
 - Stop fragmenting from multiplying origin work: [include-combining.md](include-combining.md)
 - Circuit breakers in detail: [resilience-command-flow.md](resilience-command-flow.md)
-- Run something: [JSP](https://github.com/eternita/edge-examples/tree/main/frontcache-jsp) · [Spring Boot](https://github.com/eternita/edge-examples/tree/main/frontcache-spring) · [PHP](https://github.com/eternita/edge-examples/tree/main/frontcache-php)
+- Run something: [Edge Supply](https://github.com/eternita/edge-examples/tree/main/shop), a demo store with a chapter
+  per feature, its origin in any of six languages ([Java](https://github.com/eternita/edge-examples/tree/main/shop/origins/java)
+  also with the filter inside)
 
 ---
 

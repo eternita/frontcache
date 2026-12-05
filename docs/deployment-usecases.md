@@ -23,8 +23,8 @@ passing the request down the filter chain.
    classpath — channel A of the [install guide](install-guide.md) has the Gradle and Maven
    snippets, including the repository to add.
 
-2. **Register the filter** in `WEB-INF/web.xml` (see
-   [the JSP example's `web.xml`](https://github.com/eternita/edge-examples/blob/main/frontcache-jsp/src/main/webapp/WEB-INF/web.xml)):
+2. **Register the filter** in `WEB-INF/web.xml` (the [install guide](install-guide.md), channel A step 3, has the
+   async form a `delay:` guard rule needs, and the Spring Boot one):
 
    ```xml
    <filter>
@@ -42,8 +42,9 @@ passing the request down the filter chain.
    them in `dynamic-urls.conf`).
 
 3. **Provision `FRONTCACHE_HOME`.** Copy a `FRONTCACHE_HOME/conf` skeleton — unpack the
-   published `frontcache-core-<version>-home.zip`, or start from the one in
-   [the JSP example](https://github.com/eternita/edge-examples/tree/main/frontcache-jsp/FRONTCACHE_HOME). In **filter mode you do NOT
+   published `frontcache-core-<version>-home.zip`, or start from the
+   [Edge Supply demo store's](https://github.com/eternita/edge-examples/tree/main/shop/frontcache/conf), which its Java
+   origin runs in filter mode. In **filter mode you do NOT
    set an origin host** — the app itself is the origin. Minimal `frontcache.properties`:
 
    ```properties

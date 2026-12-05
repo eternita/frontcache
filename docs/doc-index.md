@@ -12,7 +12,7 @@
 | **See what changed** | [Release notes](release-notes/) — 2.7.0, 2.8.0, 2.9.0, 2.10.0, 2.11.0, 2.12.0, 2.13.0 and 2.14.0: what breaks, what to do, what kept its old name |
 | **Run it in containers** | [Docker options](docker.md) — server, console, nginx front door, or the ELK stack                            |
 | **Choose a topology** | [Deployment use cases](deployment-usecases.md) — filter, standalone proxy, or multi-region                              |
-| **See it work** | [Java / Spring Boot](https://github.com/eternita/edge-examples/tree/main/frontcache-spring) · [PHP](https://github.com/eternita/edge-examples/tree/main/frontcache-php) — each runs with one command    |
+| **See it work** | [Edge Supply](https://github.com/eternita/edge-examples/tree/main/shop) — a demo store and a tutorial for caching and the guard: one `docker compose up`, the origin in Node, Python, Go, Rust, PHP or Java |
 | **Tell it what to cache** | [HTTP headers](http-headers.md) — the header contract an origin drives caching with, in any language                 |
 | **...from a Java app** | [JSP tags](jsp-tags.md) — `fc:component` and `fc:include`, the tag form of those headers                            |
 | **...for a grid or a list** | [Include combining](include-combining.md) — batch the fragments one page is missing into a single origin call |

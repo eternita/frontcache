@@ -82,8 +82,7 @@ serves the rest at once. Any other async dispatch — your application's own —
 untouched. Spring's `FilterRegistrationBean` maps `REQUEST` only unless told otherwise:
 `reg.setDispatcherTypes(DispatcherType.REQUEST, DispatcherType.ASYNC)`.
 
-Spring Boot, with no `web.xml` — see
-[the Spring example](https://github.com/eternita/edge-examples/blob/main/frontcache-spring/src/main/java/org/frontcache/example/WebConfig.java):
+Spring Boot, with no `web.xml`:
 
 ```java
 @Bean
@@ -104,9 +103,12 @@ FilterRegistrationBean<FrontCacheFilter> frontcacheFilter() {
 -Dlogback.configurationFile=/path/to/FRONTCACHE_HOME/conf/fc-logback.xml
 ```
 
-**Working examples:** [`frontcache-jsp`](https://github.com/eternita/edge-examples/tree/main/frontcache-jsp) (Gradle + JSP) and
-[`frontcache-spring`](https://github.com/eternita/edge-examples/tree/main/frontcache-spring) (Maven + Spring Boot). Both run with one
-command and show cached vs. dynamic fragments in the response headers.
+**Working example:** the [Edge Supply](https://github.com/eternita/edge-examples/tree/main/shop) demo store's
+[Java origin](https://github.com/eternita/edge-examples/tree/main/shop/origins/java), a Spring Boot app that runs with
+the filter inside it (`docker compose -f compose.yaml -f compose.filter.yaml up -d --wait`). Its
+[`FilterMode.java`](https://github.com/eternita/edge-examples/blob/main/shop/origins/java/src/main/java/com/example/shop/FilterMode.java)
+registers the filter beside the management API (`/frontcache-io`) and the console's dashboard stream, and the store's
+tutorial runs against it unchanged.
 
 ---
 

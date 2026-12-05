@@ -374,86 +374,86 @@ without it every fragment counts against the sibling's own address instead of th
 
 ## 5. Try it on your laptop in five minutes
 
-The [JSP example](https://github.com/eternita/edge-examples/tree/main/frontcache-jsp) is a complete node with its own
-`FRONTCACHE_HOME`, so nothing here touches a server. It needs **JDK 25**.
+The [Edge Supply](https://github.com/eternita/edge-examples/tree/main/shop) demo store is a standalone node in front
+of a small shop, and it ships with a rate rule already in its
+[`guard-rules.conf`](https://github.com/eternita/edge-examples/blob/main/shop/frontcache/conf/guard-rules.conf). It
+needs only **Docker**.
 
-**1.** Add one rule to
-[edge-examples/frontcache-jsp/FRONTCACHE_HOME/conf/guard-rules.conf](https://github.com/eternita/edge-examples/blob/main/frontcache-jsp/FRONTCACHE_HOME/conf/guard-rules.conf):
+**1.** The rule:
 
 ```
-demo-flood | uri~^/example/index\.jsp$ ; rate:3/10s | reject:429 Too Many Requests
+search-flood   | uri~^/search$ ; rate:10/1m | reject:429 Too many searches
 ```
 
-Scope it to one URI on purpose: everything from your laptop is the same address, so an
-unscoped rule would refuse your own browser, your curl, and the reload call you are about to
-make.
-
-No `trusted-proxies` needed here — you connect straight to the embedded Jetty, so the socket
-peer *is* the client. That is the one deployment where leaving it empty is right.
+It is scoped to one URI, the one that costs the origin most: search is never cached, and the store's origin takes
+800 ms over each one. An unscoped rule would count every page and fragment your browser asks for as well.
 
 **2.** Start it:
 
 ```bash
 git clone https://github.com/eternita/edge-examples.git
-cd edge-examples/frontcache-jsp && ./gradlew appRun
+cd edge-examples/shop && docker compose up -d --wait
 ```
 
 **3.** Spend the budget:
 
 ```bash
-for i in 1 2 3 4 5; do curl -s -o /dev/null -w "%{http_code} " http://localhost:8080/example/index.jsp; done; echo
+for i in $(seq 1 12); do curl -s -o /dev/null -w "%{http_code} " 'http://localhost:8080/search?q=hammer'; done; echo
 ```
 
 ```
-200 200 200 429 429
+200 200 200 200 200 200 200 200 200 200 429 429
 ```
 
-If you see a fourth `200`, your burst straddled a slot boundary and the count reset
-mid-loop (§4.7) — run it again.
+If you see an eleventh `200`, your burst straddled a slot boundary and the count reset mid-loop (§4.7): run it again.
 
 **4.** Look at the refusal:
 
 ```bash
-curl -sD - -o /dev/null http://localhost:8080/example/index.jsp | grep -iE "^HTTP/|retry-after|cache-control"
+curl -sD - -o /dev/null 'http://localhost:8080/search?q=hammer' | grep -iE "^HTTP/|retry-after|cache-control"
 ```
 
 ```
 HTTP/1.1 429 Too Many Requests
 Cache-Control: no-store, no-cache, max-age=0, must-revalidate
-Retry-After: 6
+Retry-After: 34
 ```
 
 `Retry-After` is whatever is left of the slot, so it counts down as you repeat the command.
 `no-store` is on every guard response: a cached 429 would pin a client to a rejection long
 after its window ended.
 
-**5.** Wait for the slot to roll over:
+**5.** See whom the edge counted, in the failed-requests log (§6):
 
 ```bash
-sleep 10 && curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8080/example/index.jsp
+docker compose exec edge grep search-flood /opt/frontcache-server/FRONTCACHE_HOME/logs/frontcache-failed-requests.log | tail -1
 ```
 
+The reason column reads `search-flood#<address>`, and the address is not yours: it is the Docker host's side of the
+container network (`192.168.65.1` on Docker Desktop), which is the socket peer the edge saw. That is the right answer
+here, because the store trusts `X-Forwarded-For` only from its stand-in CDN's range, and your `curl` is not in it.
+Behind a real proxy with `trusted-proxies` empty, the same column names the proxy for every visitor, which is the
+first thing §8 tells you to look for.
+
+**6.** Notice what did *not* happen. The search page pulls in the greeting, the cart badge and the product cards with
+`<fc:include>`, so each of those ten page views was several passes through the engine, and the client was charged
+one each time. Otherwise the budget would have run out after two or three pages. That is `scope=toplevel` doing its
+job. The origin's own counters agree: `curl -s http://localhost:8000/origin/stats` shows `"GET /search": 10`.
+
+**7.** Change the rule and pick it up without a restart, as on any standalone node (§3, step 4): edit
+`shop/frontcache/conf/guard-rules.conf`, then
+
+```bash
+curl -s -H 'Authorization: Bearer CHANGE_ME' 'http://localhost:8080/frontcache-io?action=reload-guard-rules'
 ```
-200
-```
 
-**6.** Notice what did *not* happen. `index.jsp` stitches in `header.jsp` and `footer.jsp` with
-`<fc:include>`, so each of those three page views was **three** passes through the engine — and
-the visitor was charged one each time. That is `scope=toplevel` doing its job.
+The reply says the hit counters were reset: those are the rules' Hits. The rate counters survive a reload, so a
+tighter limit applies at once to what the current slot has already counted.
 
-**7.** Two things this example does not have, so you do not go looking for them:
-
-- **No management endpoint.** Its filter is mapped to `/example/*` only, so there is no
-  `/frontcache-io` to call — pick up an edited rule by restarting (`Ctrl-C`, `./gradlew
-  appRun`). On a standalone node, that same edit goes live with `reload-guard-rules` and no
-  restart (§3, step 4), which is the path you will use in production.
-- **No failed-requests log.** The bundled `fc-logback.xml` wires the request and fallback logs
-  but not `frontcache.failed-requests`, which is where guard actions are written — so here the
-  status codes above are the evidence. The standalone server's shipped config has that logger,
-  which is the log §6 describes.
-
-The [Spring Boot example](https://github.com/eternita/edge-examples/tree/main/frontcache-spring) behaves the same way, with its own
-`FRONTCACHE_HOME/conf/guard-rules.conf`.
+The store's tutorial takes this further:
+[chapter 13](https://github.com/eternita/edge-examples/blob/main/shop/tutorial/13-one-loud-client.md) runs a search
+flood beside ten shoppers from a traffic simulator, first with the edge trusting no proxy, so every shopper is
+refused with the flood, and then through the CDN. Chapter 14 does the same for sign-ins.
 
 ---
 

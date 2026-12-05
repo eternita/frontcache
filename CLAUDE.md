@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Frontcache is a reverse-proxy / web-filter page-fragment cache for web apps written in any language. It sits in front of an origin app and serves cached page fragments, stitches together `<fc:include url="..."/>` fragments (optionally concurrently), and provides circuit-breaking/fallbacks via Resilience4j.
 
-This repository is **the product source and its public documentation**, Apache-2.0: the Gradle build at the root (`frontcache-core`, `-server`, `-console`, `-agent`, `-tests`), the user-facing docs under `docs/`, the ELK log-analytics stack under `log-analytics/`, and the replay benchmark under `benchmark/`. The runnable examples (JSP, Spring Boot, PHP, the nginx front door) are in their own public repository, `eternita/edge-examples` (`../edge-examples`), as the plugin template and example plugins are in `eternita/edge-plugins`. **Frontcache Pro** (licensing, the cache warmer's orchestration, the console's cluster rate, and the Pro features still to come) is proprietary and lives in a **separate, private repository** that includes this build as a Gradle composite (`includeBuild('../frontcache')`) and plugs in through the two SPIs described under *Core architecture*. Nothing here depends on it, names it in code, or links to it. The design documents behind the invariants below are private too, which is why this file states each invariant in its own words rather than pointing at one.
+This repository is **the product source and its public documentation**, Apache-2.0: the Gradle build at the root (`frontcache-core`, `-server`, `-console`, `-agent`, `-tests`), the user-facing docs under `docs/`, the ELK log-analytics stack under `log-analytics/`, and the replay benchmark under `benchmark/`. The runnable examples (the Edge Supply demo store and its tutorial, the nginx front door) are in their own public repository, `eternita/edge-examples` (`../edge-examples`), as the plugin template and example plugins are in `eternita/edge-plugins`. **Frontcache Pro** (licensing, the cache warmer's orchestration, the console's cluster rate, and the Pro features still to come) is proprietary and lives in a **separate, private repository** that includes this build as a Gradle composite (`includeBuild('../frontcache')`) and plugs in through the two SPIs described under *Core architecture*. Nothing here depends on it, names it in code, or links to it. The design documents behind the invariants below are private too, which is why this file states each invariant in its own words rather than pointing at one.
 
 ## Build & test
 
@@ -202,7 +202,7 @@ not this tree's working state: a doc is right when it matches the release a read
 **#2** standalone proxy in front of an app in any language, **#3** GSLB → N standalone edges → Java
 origin that also runs the filter. Always refer to them by these numbers.
 
-**Ports.** Standalone server 9080/9443, console 7080/7443, the filter examples 8080/8443. The recurring
+**Ports.** Standalone server 9080/9443, console 7080/7443, the edge-examples shop's edge 8080 (→ 9080). The recurring
 trap, called out in five places on purpose: `front-cache.http-port` / `https-port` are the
 **client-facing** ports (80/443 behind a TLS terminator), not the port Frontcache listens on, because
 they drive redirect rewriting.
@@ -210,14 +210,16 @@ they drive redirect rewriting.
 **The origin is in charge of caching**, through the `x-frontcache-component-*` response headers (and the
 `http://frontcache.org/core` taglib for Java/JSP origins). The header contract is owned by
 `docs/concept.md` and echoed in `docs/install-guide.md` (troubleshooting) and edge-examples'
-`frontcache-php/README.md`; when it changes, all three change.
+`shop/SPEC.md`; when it changes, all three change.
 
 ### The examples live in edge-examples
 
-The JSP, Spring Boot and PHP examples, the nginx front door (`front-door/`, with its Docker smoke test) and the
-JSP example's screenshots moved to [eternita/edge-examples](https://github.com/eternita/edge-examples)
-(`../edge-examples`), at its top level. Its own `CLAUDE.md` says how to run each one and what is easy to break
-there (the Jetty pin, the front-door smoke test, the version strings). Docs here link to them by absolute
+The examples are in [eternita/edge-examples](https://github.com/eternita/edge-examples) (`../edge-examples`):
+`shop/`, the **Edge Supply** demo store (one spec, its origin in six languages, the Java one also in filter mode, and a
+tutorial whose every chapter is a test), and `front-door/`, the nginx front door with its Docker smoke test. The old
+JSP, Spring Boot and PHP examples are retired into the shop; until 2.15.0 their directories hold only a README saying
+where each part went, and nothing here links to them. Its own `CLAUDE.md` says how to run each one and what is easy
+to break there (the shop's shared config and chapter tests, the front-door smoke test, the version strings). Docs here link to them by absolute
 `https://github.com/eternita/edge-examples/{tree,blob}/main/...` URLs, never by a relative path - a relative
 path out of this repository resolves to nothing on GitHub. Nothing in this build compiles or runs them.
 
@@ -247,7 +249,7 @@ file and cross-link rather than duplicating.
 **A release touches the docs in three places here, and the examples in edge-examples.** The current version is
 hard-coded in [README.md](README.md), [docs/install-guide.md](docs/install-guide.md) (26 occurrences) and
 [docs/downloads.md](docs/downloads.md) (which lists the *two* current versions — roll the older one out); the
-examples' READMEs, `frontcache-jsp/build.gradle`, `frontcache-spring/pom.xml` and the front-door
+examples' READMEs, the shop's `.env.example`, `compose.yaml` and `origins/java/pom.xml`, and the front-door
 `docker-compose.yml`, `.env.example` and `smoke-test.sh` in edge-examples carry it too (its `CLAUDE.md` lists them).
 Grep for the old version in both repositories and change every hit; `version.properties` drives the build, not the docs. The docs deliberately tell
 users to **pin an exact version**, so keeping `latest` out of examples is part of the message.
@@ -268,8 +270,8 @@ product source repository"), never link them, and a round of such links was remo
 Both repositories are one now, so a relative link from `docs/` into a module is fine — but the older
 docs still use the naming convention, and converting them is a pass of its own, not something to
 half-do in passing. **Examples are the opposite**: they must stay standalone-copyable and consume the
-published `org.frontcache:*` artifacts. `frontcache-jsp` once declared `includeBuild('../..')` to
-compile against the source; the removal is documented in edge-examples' `frontcache-jsp/settings.gradle`.
+published `org.frontcache:*` artifacts. The retired `frontcache-jsp` once declared `includeBuild('../..')` to
+compile against the source, and had to drop it.
 Now that they are a repository of their own, a composite build would have to name `../frontcache` - never
 reintroduce one.
 
