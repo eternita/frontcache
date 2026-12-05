@@ -53,7 +53,11 @@ public class ImpostorRecipesTest {
 		String text = Files.readString(GUIDE.toPath(), StandardCharsets.UTF_8);
 		int from = text.indexOf("### 4.5 ");
 		assertTrue("the guide has section 4.5", -1 < from);
+		// up to the next heading, of either level - §4.5 is not the last subsection of §4 (§4.6, 2.15.0)
 		int to = text.indexOf("\n## ", from);
+		int next = text.indexOf("\n### ", from + 1);
+		if (-1 < next && next < to)
+			to = next;
 		String section = text.substring(from, to);
 		List<List<String>> blocks = new ArrayList<>();
 		int at = 0;

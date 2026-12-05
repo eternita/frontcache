@@ -986,6 +986,24 @@ public class RequestContext extends ConcurrentHashMap<String, Object> {
         return (String) get(GUARD_SUMMARY);
     }
 
+    private static final String GUARD_HELD_MILLIS = "guardHeldMillis";
+
+    /**
+     * How long a {@code delay:<d>} guard rule (the slow lane, 2.15.0) held this request before it was served, stamped
+     * when {@code GuardHold} released it. The request log's runtime column adds it to the line of the request itself
+     * (the top-level one), so the runtime is what the client waited - never to an include logged on a copy
+     * ({@link #forInclude} and {@link #copy} drop it).
+     */
+    public void setGuardHeldMillis(long millis) {
+        set(GUARD_HELD_MILLIS, Long.valueOf(millis));
+    }
+
+    /** @return the slow lane's hold of this request in milliseconds; 0 when it was not held */
+    public long getGuardHeldMillis() {
+        Long millis = (Long) get(GUARD_HELD_MILLIS);
+        return (null != millis) ? millis.longValue() : 0;
+    }
+
     /**
      * The context an include is LOGGED under, by the include processor that resolved it: the page's context - its
      * request id, client, client type and trace buffer, which is the point of copying it - as the given request type,
@@ -1001,6 +1019,7 @@ public class RequestContext extends ConcurrentHashMap<String, Object> {
         RequestContext copy = new RequestContext();
         copy.putAll(this);
         copy.remove(GUARD_SUMMARY);
+        copy.remove(GUARD_HELD_MILLIS);
         copy.setRequestType(requestType);
         return copy;
     }
@@ -1010,6 +1029,7 @@ public class RequestContext extends ConcurrentHashMap<String, Object> {
 		RequestContext copy = new RequestContext();
 
 		copy.putAll(this);
+		copy.remove(GUARD_HELD_MILLIS);
 		copy.setRequestId(UUID.randomUUID().toString());
 
 		return copy;

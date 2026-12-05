@@ -71,9 +71,13 @@ import org.slf4j.LoggerFactory;
  *  requests a dry-run rule would act on, beside how they were served. It is the last token of every line of THIS log
  *  only (see {@link #appendGuard}); the failed-requests log keeps the visitor type last, its guard lines naming the
  *  rule as their reason already. A request a guard rule answered (rejected / redirected / challenged) has a line here
- *  too since 2.14.0 - the disposition in is-cached, runtime 0, length -1 - written by {@link #logGuardedRequest}:
+ *  too since 2.14.0 - the disposition in is-cached, runtime 0 (as of 2.15.0 the time a {@code delay:} rule held the
+ *  answer), length -1 - written by {@link #logGuardedRequest}:
  *
  *  2026-12-02T09:14:02,118-0600 8e1c… www.example.com GET error toplevel direct rejected 0 -1 "www.example.com/en/coins.htm" "203.0.113.7" front-cache-local-1 guest "default" "Mozilla/5.0 …" "guest" "listed:rejected"
+ *
+ *  A request a {@code delay:<d>} rule held and then served (2.15.0, the slow lane) has one line, as any served request,
+ *  with the hold in its runtime - what its client waited - and {@code <rule>:delayed} in the guard column.
  *
  */
 public class RequestLogger {
@@ -141,6 +145,17 @@ public class RequestLogger {
 	public static void logGuardedRequest(String url, String reason, int status, String disposition, boolean toRequestLog,
 			RequestContext context)
 	{
+		logGuardedRequest(url, reason, status, disposition, toRequestLog, context, 0);
+	}
+
+	/**
+	 * @param runtimeMillis the runtime column (2.15.0): how long the answer was held ({@code delay:<d> => ...}), 0 for
+	 *                      one answered at once; on a dry-run line, the hold the rule WOULD have applied - what
+	 *                      enforcing it would cost, seen before it is switched on
+	 */
+	public static void logGuardedRequest(String url, String reason, int status, String disposition, boolean toRequestLog,
+			RequestContext context, long runtimeMillis)
+	{
 		HttpServletRequest request = context.getRequest();
 		String userAgent = header(request, "User-Agent");
 
@@ -153,7 +168,7 @@ public class RequestLogger {
 			.append(SEPARATOR).append(context.getRequestType())
 			.append(SEPARATOR).append("direct")
 			.append(SEPARATOR).append(disposition)
-			.append(SEPARATOR).append(0)   // runtimeMillis
+			.append(SEPARATOR).append(runtimeMillis)
 			.append(SEPARATOR).append(-1)  // lengthBytes
 			.append(SEPARATOR).append("\"").append(url).append("\"")
 			.append(SEPARATOR).append("\"").append(context.getClientIP()).append("\"")
@@ -268,6 +283,15 @@ public class RequestLogger {
 	 * stops matching, before it is ever enforced. Quoted; the names in it are {@code GuardRule.getLogName()}, which
 	 * hold no quote, comma or space.
 	 */
+	/**
+	 * The slow lane's hold of the request this line is for (2.15.0, {@code delay:<d>} alone): a served request's runtime
+	 * is what its client waited, hold included. Only the top-level request's own line - an include logged on a copy of
+	 * its page's context carries none ({@code RequestContext.forInclude}).
+	 */
+	private static long heldMillis(RequestContext context) {
+		return FCHeaders.COMPONENT_TOPLEVEL.equals(context.getRequestType()) ? context.getGuardHeldMillis() : 0;
+	}
+
 	private static void appendGuard(StringBuilder sb, RequestContext context) {
 
 		String guard = context.getGuardSummary();
@@ -284,6 +308,7 @@ public class RequestLogger {
 	 */
 	public static void logRequest(String url, boolean isCacheable, boolean isCached, long runtimeMillis, long lengthBytes, RequestContext context) {
 
+		runtimeMillis += heldMillis(context);
 		StringBuilder sb4file = new StringBuilder();
         HttpServletRequest request = context.getRequest();
         boolean isFallbackError = context.isFallbackUsed();
@@ -345,6 +370,7 @@ public class RequestLogger {
 	public static void logServedRequest(String url, String answeredBy, int status, long runtimeMillis, long lengthBytes,
 			RequestContext context) {
 
+		runtimeMillis += heldMillis(context);
 		HttpServletRequest request = context.getRequest();
 		StringBuilder sb = new StringBuilder();
 		sb.append(formatLogTime(Instant.now()))

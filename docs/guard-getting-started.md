@@ -88,6 +88,9 @@ same behaviour as `dynamic-urls.conf`. Anchor with `^` when you mean "starts wit
 | `reject:<status> [message]` | send the status and a short plain-text body (default body: `"<status> Rejected"`) |
 | `redirect:<301\|302\|303\|307\|308> <target>` | send a `Location` header, plus `Cache-Control: no-store` so nobody caches the decision |
 | `challenge <provider> [else <reject:…\|redirect:…>]` | send the visitor to a challenge provider's page, served by a plugin under `/fc-x/` — and, when no plugin offers the provider, act as a dry run or as the `else` action (§4.2, since 2.13.0) |
+| `delay:<d> => <reject:…\|redirect:…>` | the same answer, held for `<d>` first (`5s`, `500ms`, or a range `2s..8s`, at most `20s`) — a brake on a client that waits for each answer (§4.6, since 2.15.0) |
+| `delay:<d>` | the slow lane: hold the request for `<d>`, then serve it as usual; checking goes on past the rule (§4.6, since 2.15.0) |
+| `pace:<n>/<window> [burst=<n>] [max-wait=<d>] [bucket=<name>] [else <reject:…\|redirect:…>]` | an enforced rate per client address: within it served at once, over it held for its turn, past `max-wait` the `else` (§4.7, since 2.15.0) |
 
 A redirect target can be relative (`/login.htm`) or absolute. Absolute targets must
 point at a host you serve — see §8 if a rule is refused.
@@ -411,6 +414,140 @@ impostor-limit | client-type:impostor ; rate:20/1m | reject:429 Too Many Request
 
 A scraper that copies a browser's headers passes all four; this catches the many that do
 not bother. Rate limits (§5) and a honeypot (§4.4) catch others.
+
+### 4.6 Holding a refusal: `delay:`
+
+A refusal costs a client nothing: a scraper that is refused just gets its 403s at the speed of its
+own loop. Holding the answer for a few seconds changes that for every client that **waits for an
+answer before sending its next request** — most scrapers, and every crawler that slows down when a
+site is slow (since 2.15.0):
+
+```
+listed      | client-ip:@lists/banned.txt                    | delay:3s..8s => reject:403
+scanner     | uri~\.(php|asp|env)$                           | delay:2s..8s => reject:404
+login-flood | uri~^/login\.htm$ ; method:POST ; rate:10/1m   | delay:3s => reject:429 Slow down
+```
+
+- **The duration is required**, `500ms` or `5s`, or a range `2s..8s` picked from per request.
+  Use a range: a fixed hold is a fingerprint, and lets a client set its timeout just past it.
+- **At most `20s`; keep it at `10s` or less.** Jetty's idle timeout and a CDN's origin timeout are
+  30 s, nginx's proxy read timeout 60 s. A hold that reaches one of them becomes that proxy's 504,
+  which your 5xx alarms count.
+- **Only a `reject:` or a `redirect:` is held.** `delay:<d> => allow` and `delay:<d> => challenge …`
+  are refused at load: an exemption has nothing to hold, and a challenge page is for the people a
+  rule catches as much as for the bot — every one of them would wait. A `delay:<d>` with no answer
+  is the slow lane, below.
+- **Nothing else changes.** The status, body, `Cache-Control: no-store` and `Retry-After` (counted
+  from when the request arrived) are what the rule sends without the delay. `dry-run` and `trap`
+  work as on any rule.
+- **An include is never held**, nor is a dry run: its log line's runtime column is the hold it
+  *would* have applied, so you see what enforcing it costs before you switch it on.
+
+**A held request holds no thread.** It is parked (Servlet async) and answered by one timer thread
+when its time is up, so a flood of listed requests costs open connections, not the node's thread
+pool. The parking lot is bounded, and **past a bound the answer is sent at once — a bound never
+lets a request through**:
+
+| Bound | Default |
+| --- | --- |
+| `front-cache.guard-rules.delay.max-held` — requests held on the node | `2000` |
+| `front-cache.guard-rules.delay.max-held-per-client` — per client address (`trusted-proxies` decides which) | `8`, above a browser's 6 connections per host |
+
+Each held request is also an open connection in every proxy in front of the node — two in nginx
+(client and upstream). Keep `max-held` × 2 well inside nginx's `worker_connections` ×
+`worker_processes`.
+
+**In filter mode** the filter must be declared `<async-supported>true</async-supported>`, and so must
+every filter in front of it; without that, a `delay:` rule answers at once and the node WARNs once per
+rule. The standalone server's `web.xml` has it.
+
+#### The slow lane: `delay:<d>` alone
+
+With no `=>`, the request is held and then **served** — from the cache or the origin, as if the rule
+were not there. It is the graduated response: an address you suspect but have not convicted still
+gets its page, late, and a sequential scraper on it gets one page per hold:
+
+```
+slowed  | client-ip:@lists/slow.txt                  | delay:2s..4s
+ai-slow | client-type:bot ; visitor-type:ai-crawler  | delay:1s
+```
+
+- **It answers nothing, so checking goes on past it**, as past a `dry-run` rule. A later rule may
+  still answer — and then that answer is held. An `allow` rule *above* it exempts the request; one
+  below it does not undo the hold.
+- **A request is held once**, for the longest delay among the slow-lane rules that matched it —
+  ten overlapping slow rules do not hold it ten times as long. A later `delay:<d> => reject:…` holds
+  its answer for the longer of the two. A `challenge` rule's answers are never held.
+- **Past a bound the request is served at once**, never refused: the slow lane is a brake on cheap
+  clients, not worth refusing a person over a full parking lot.
+- The request log has the request's one line, as for any served request, with the hold in its
+  runtime and `<rule>:delayed` in the guard column. `trap` is refused on it (a trap answers).
+- **In filter mode** the held request comes back through the filter by an `ASYNC` dispatch, so map
+  `FrontCacheFilter` for it — `<dispatcher>REQUEST</dispatcher>` and `<dispatcher>ASYNC</dispatcher>`
+  in its `<filter-mapping>` ([install-guide.md](install-guide.md)). Without it the node notices the
+  first held request that does not come back, WARNs, and serves every later one at once. The
+  standalone server needs nothing.
+
+What a delay buys, honestly: a client that waits one answer at a time is held to about one request
+per hold. A client with many connections is slowed per connection, and only up to the bounds; a
+botnet rotating addresses hardly notices. Those are what `rate:` (§5), `challenge` (§4.2) and a ban
+list are for.
+
+### 4.7 An enforced crawl rate: `pace:`
+
+A `rate:` rule with `reject:429` *polices*: a crawler over budget gets a burst of 429s and carries
+on. `pace:` *shapes* (since 2.15.0): requests within the rate are served at once, requests over it
+wait for their turn, and only a request whose turn is too far away is refused. It is the guard's
+`Crawl-delay` that cannot be ignored — and nginx's `limit_req … burst= delay=`, with the guard's
+vocabulary (`client-type:`, `visitor-type:`, address lists, `cookie-hmac:`):
+
+```
+bot-pace    | client-type:bot                                               | pace:10/1s burst=30
+search-pace | uri~^/search\.htm ; client-ip:@bot-networks/cloud.txt          | pace:1/3s max-wait=10s else reject:429 Crawl slower
+```
+
+```
+pace:<n>/<window> [burst=<n>] [max-wait=<d>] [bucket=<name>] [else <reject:…|redirect:…>]
+```
+
+| Field | Meaning | Default |
+| --- | --- | --- |
+| `<n>/<window>` | the rate: one request every `window / n` per client address. The window is read as `rate:`'s (`s`, `m`, `h`, at most `1h`); the spacing is at least 1 ms | — |
+| `burst=<n>` | requests that may arrive ahead of the rate without waiting | `0` |
+| `max-wait=<d>` | the longest a request is held for its turn (`500ms`, `5s`, at most `20s` — the reason is §4.6's) | `10s` |
+| `bucket=<name>` | rules naming the same bucket share one schedule | the rule name |
+| `else <answer>` | what a request whose turn is past `max-wait` gets, at once — a `reject:` or a `redirect:`, never held | `reject:429 Too Many Requests` |
+
+- **A sequential client is served at exactly the rate.** Each client address has one number, when
+  its next request is due; a request arriving early waits until then. A crawler 2× over the rate waits
+  a little; one 20× over reaches `max-wait` and gets the `else`. The penalty follows the client's own
+  excess, with nothing to tune. A crawler that adapts to latency settles at the rate by itself.
+- **A refused request takes no turn**, and its `Retry-After` is when its turn would have been — so a
+  client that backs off has its turns back at once.
+- **It is not terminal**: a paced request is held, then checking goes on as past the slow lane, and a
+  later rule may still answer — held for the longer of its own delay and the turn. A request held by
+  slow-lane and pace rules is held once, for the longest. A pace's turn is taken when the request
+  reaches the rule, so put it below the `allow` rules that exempt your own traffic.
+- **Past a bound** (§4.6's `max-held`, `max-held-per-client`) a paced request gets the `else`, not the
+  page: a pace that let the excess through when the node is full would reward the concurrent client it
+  is for. A container that cannot hold at all (filter mode without async) serves it at once and WARNs.
+- **A rule paces or counts, not both**: `pace:` beside a `rate:` predicate is refused. `trap` is
+  refused on it (a trap answers). An include is never paced and takes no turn.
+- **`dry-run` takes turns as if enforcing** — on its own schedule (the bucket is the rule's name) — and
+  holds nothing; its log line's runtime is the turn it would have waited for. A client that is not
+  actually slowed runs ahead of a dry-run schedule, so a dry run overstates what enforcing refuses.
+- The request log has the request's one line, with the wait in its runtime and `<rule>:paced` in the
+  guard column; a request served at once does not name the rule, and a refused one reads
+  `<rule>:rejected` (or `redirected`). `frontcache_guard_pace_refused_total{name}` counts the requests
+  refused past `max-wait`.
+- **Per node**, like `rate:`: a fleet of N nodes behind a load balancer paces a client at N times the
+  rate. Divide `n` and `burst` by the node count (the portal renders it so).
+
+The schedules are fixed slot arrays, like the rate limiter's: `front-cache.guard-rules.pace.slots`
+per bucket (§9), counted against `rate-limit.max-total-slots`. They survive `reload-guard-rules`
+unless the rate (`n` or the window) changed. Two addresses sharing a slot do not share a schedule —
+the arriving one starts from its own arrival — so undersizing lets a client wait less, never more.
+`front-cache.guard-rules.delay.enabled=false` turns every pace off: served at once, never refused.
 
 ---
 
@@ -739,6 +876,10 @@ re-reads live:
 | `front-cache.guard-rules.rate-limit.enabled` | `true` | emergency off switch for rate limiting only; every `rate:` predicate returns false and the rules stay visible |
 | `front-cache.guard-rules.rate-limit.slots` | `262144` | counter slots per bucket, 8 bytes each — 2 MB. Undersizing costs accuracy, never a wrongly refused visitor |
 | `front-cache.guard-rules.rate-limit.max-total-slots` | `4194304` | ceiling across all buckets; a rule that would exceed it is skipped with an error |
+| `front-cache.guard-rules.delay.max-held` | `2000` | requests `delay:` and `pace:` rules may hold on the node at once; past it the answer is sent at once, a slow-lane request served at once, and a paced one gets its `else` (§4.6, §4.7) |
+| `front-cache.guard-rules.delay.max-held-per-client` | `8` | the same, per client address |
+| `front-cache.guard-rules.delay.enabled` | `true` | emergency off switch for holds only; every `delay:` rule answers (or serves) at once, and every `pace:` serves at once |
+| `front-cache.guard-rules.pace.slots` | `262144` | schedule slots per `pace:` bucket, 8 bytes each — 2 MB; counted against `rate-limit.max-total-slots`. Undersizing lets a client wait less, never more (§4.7) |
 | `front-cache.visitor.cookie-secret` | *(empty)* | the key `cookie-hmac:` verifies with and a plugin's passes are signed with — at least 32 characters, the same on every node. Without it `cookie-hmac:` rules are skipped and `challenge` rules act as a dry run (§4.1). Read per request, so a reload is not needed — but `cookie-hmac:` rules refused for its absence load only at the next `reload-guard-rules` |
 | `front-cache.visitor.cookie-secret.previous` | *(empty)* | accepted, never signed with — the overlap while a fleet rotates the secret |
 

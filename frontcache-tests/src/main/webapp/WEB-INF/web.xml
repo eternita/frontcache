@@ -11,11 +11,17 @@
 		<description>Front Cache Filter</description>
 		<filter-name>FrontCacheFilter</filter-name>
 		<filter-class>org.frontcache.FrontCacheFilter</filter-class>
+		<!-- A guard rule's delay: (2.15.0) parks the request in Servlet async; without this it answers at once. -->
+		<async-supported>true</async-supported>
 	</filter>
 
+	<!-- ASYNC as well as REQUEST (2.15.0): a request a delay:<d> rule held (the slow lane) is dispatched again to be
+	     served, and must come back through the filter. Without it the node WARNs and serves such requests at once. -->
 	<filter-mapping>
 		<filter-name>FrontCacheFilter</filter-name>
 		<url-pattern>/*</url-pattern>
+		<dispatcher>REQUEST</dispatcher>
+		<dispatcher>ASYNC</dispatcher>
 	</filter-mapping>
 
 

@@ -521,6 +521,14 @@ public class FCUtils {
 		if (null != headers.get(FCHeaders.X_FRONTCACHE_FALLBACK_IS_USED))
 			context.setFallbackUsed();
 
+		// The app answering 5xx is an origin failure, as it is for the HTTP origin below: thrown, so the
+		// command counts it toward the circuit breaker and the visitor gets the fallback. Without this a
+		// filter relayed the app's error page as it was - no fallback, no breaker - wherever the
+		// standalone server would have served the fallback.
+		int status = originWrappedResponse.getStatus();
+		if (status < 200 || status > 499)
+			throw FrontCacheException.originStatus(status, "Wrong response code " + status + " for " + url);
+
 		return webResponse;
 	}
 

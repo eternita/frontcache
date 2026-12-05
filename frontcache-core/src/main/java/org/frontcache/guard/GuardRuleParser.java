@@ -38,6 +38,10 @@ import org.frontcache.guard.ratelimit.RateLimitPredicate;
  *   reject:&lt;status&gt; [body]
  *   redirect:&lt;301|302|303|307|308&gt; &lt;target&gt;
  *   challenge &lt;provider&gt; [else &lt;reject:...|redirect:...&gt;]
+ *   delay:&lt;d&gt;[..&lt;d&gt;] =&gt; &lt;reject:...|redirect:...&gt;   (2.15.0: the answer, held - see {@link #parseDelay})
+ *   delay:&lt;d&gt;[..&lt;d&gt;]                                  (2.15.0: the slow lane - held, then served)
+ *   pace:&lt;n&gt;/&lt;window&gt; [burst=&lt;n&gt;] [max-wait=&lt;d&gt;] [bucket=&lt;name&gt;] [else &lt;reject:...|redirect:...&gt;]
+ *                                                        (2.15.0: an enforced rate - see {@link #parsePace})
  *
  * Every rejection is reported as a {@link GuardConfigException} so the caller can skip that single
  * line and keep the rest of the file working.
@@ -45,6 +49,16 @@ import org.frontcache.guard.ratelimit.RateLimitPredicate;
 public class GuardRuleParser {
 
 	private static final String CHALLENGE = "challenge";
+
+	private static final String DELAY = "delay:";
+
+	private static final String PACE = "pace:";
+
+	/** {@code delay:<d>[..<d>] => <answer>} - the arrow has no {@code |}, so splitFields and bots.conf are unaffected. */
+	private static final String HELD_BY = "=>";
+
+	/** {@code 500ms}, {@code 5s} - whole numbers, milliseconds or seconds. */
+	private static final java.util.regex.Pattern DURATION = java.util.regex.Pattern.compile("([0-9]{1,6})(ms|s)");
 
 	/**
 	 * The flag an {@code allow} rule naming a plugin's predicate ({@code ext:}) must carry: its author has accepted that
@@ -104,6 +118,8 @@ public class GuardRuleParser {
 		List<GuardPredicate> predicates = parseCondition(parts.get(1), line);
 		bindRateLimit(predicates, name, line);
 		GuardAction action = parseAction(parts.get(2).trim(), line);
+		if (GuardAction.Type.PACE == action.getType())
+			action = resolvePace(action, predicates, name, line);
 
 		boolean dryRun = false;
 		boolean onErrorAllow = false;
@@ -126,6 +142,13 @@ public class GuardRuleParser {
 		if (trap && GuardAction.Type.ALLOW == action.getType())
 			throw new GuardConfigException("'" + TRAP + "' is for a rule that answers the request - reject, redirect or"
 					+ " challenge, or a dry run of one - not an allow rule, which records nothing, in '" + line + "'");
+		if (trap && GuardAction.Type.DELAY == action.getType())
+			throw new GuardConfigException("'" + TRAP + "' is for a rule that answers the request - reject, redirect or"
+					+ " challenge, or a dry run of one - not a delay that serves it, in '" + line + "' - a held trap is"
+					+ " 'delay:<d> => reject:<status> | " + TRAP + "'");
+		if (trap && GuardAction.Type.PACE == action.getType())
+			throw new GuardConfigException("'" + TRAP + "' is for a rule that answers the request - reject, redirect or"
+					+ " challenge, or a dry run of one - not a pace that serves it, in '" + line + "'");
 
 		return new GuardRule(name, predicates, action, dryRun, onErrorAllow, trap);
 	}
@@ -277,6 +300,12 @@ public class GuardRuleParser {
 		if ("allow".equalsIgnoreCase(action))
 			return GuardAction.allow();
 
+		if (action.regionMatches(true, 0, DELAY, 0, DELAY.length()))
+			return parseDelay(action.substring(DELAY.length()).trim(), line);
+
+		if (action.regionMatches(true, 0, PACE, 0, PACE.length()))
+			return parsePace(action.substring(PACE.length()).trim(), line);
+
 		if (action.regionMatches(true, 0, CHALLENGE, 0, CHALLENGE.length())
 				&& (action.length() == CHALLENGE.length() || Character.isWhitespace(action.charAt(CHALLENGE.length()))))
 			return parseChallenge(action.substring(CHALLENGE.length()).trim(), line);
@@ -349,6 +378,9 @@ public class GuardRuleParser {
 			if (0 == elseAction.length())
 				throw new GuardConfigException("'else' needs an action in '" + line + "' - reject:<status> or redirect:<status> <target>");
 			otherwise = parseAction(elseAction, line);
+			if (otherwise.hasDelay())
+				throw new GuardConfigException("a challenge's 'else' is not held, in '" + line + "' - a held answer is a"
+						+ " rule of its own: 'delay:<d> => reject:<status>'");
 			if (GuardAction.Type.REJECT != otherwise.getType() && GuardAction.Type.REDIRECT != otherwise.getType())
 				throw new GuardConfigException("a challenge's 'else' must be reject or redirect, not '" + elseAction + "', in '" + line
 						+ "' - with the provider absent the rule acts as a dry run, which is what leaving 'else' out says");
@@ -359,6 +391,216 @@ public class GuardRuleParser {
 					+ "' - lower case letters, digits and '-', as a plugin's manifest names it in 'challenges'");
 
 		return GuardAction.challenge(provider, otherwise);
+	}
+
+	/**
+	 * {@code delay:<d>[..<d>] => <reject|redirect>}: the answer, held. The duration is required (a default would hide
+	 * the one number that decides the rule's cost, and differ between nodes), at most
+	 * {@value GuardAction#MAX_DELAY_MILLIS} ms - under every timeout in front of a node, where a longer hold becomes
+	 * the proxy's 504 - and a range is picked from uniformly per request.
+	 *
+	 * Without {@code =>} it is the slow lane: the request is held, then served ({@link GuardAction#delay}).
+	 *
+	 * Refused: a held {@code allow} (an exemption has nothing to hold), a held {@code challenge} (every person the rule
+	 * sends to the page would wait as long as the bot it is meant for) and a delay of a delay.
+	 */
+	private GuardAction parseDelay(String rest, String line)
+	{
+		int arrow = rest.indexOf(HELD_BY);
+		String duration = (-1 == arrow) ? rest : rest.substring(0, arrow).trim();
+		String answer = (-1 == arrow) ? null : rest.substring(arrow + HELD_BY.length()).trim();
+
+		long min;
+		long max;
+		int range = duration.indexOf("..");
+		if (-1 < range)
+		{
+			min = parseDuration(duration.substring(0, range).trim(), line);
+			max = parseDuration(duration.substring(range + 2).trim(), line);
+			if (min > max)
+				throw new GuardConfigException("a delay range runs from the shorter to the longer, not '" + duration + "', in '"
+						+ line + "'");
+		}
+		else
+			min = max = parseDuration(duration, line);
+
+		if (GuardAction.MAX_DELAY_MILLIS < max)
+			throw new GuardConfigException("a delay is at most " + GuardAction.formatDuration(GuardAction.MAX_DELAY_MILLIS)
+					+ ", not '" + duration + "', in '" + line + "' - a longer hold reaches the 30 s timeouts in front of a node"
+					+ " (Jetty's idle timeout, a CDN's origin timeout) and the answer becomes the proxy's 504; 10s or less is"
+					+ " recommended");
+
+		if (null == answer)
+			return GuardAction.delay(min, max);
+
+		if (0 == answer.length())
+			throw new GuardConfigException("'" + HELD_BY + "' needs the answer it holds in '" + line
+					+ "' - reject:<status> or redirect:<status> <target>");
+		if (answer.regionMatches(true, 0, DELAY, 0, DELAY.length()))
+			throw new GuardConfigException("a delay holds an answer, not another delay, in '" + line + "'");
+		if (answer.regionMatches(true, 0, PACE, 0, PACE.length()))
+			throw new GuardConfigException("a delay holds an answer, not a pace, in '" + line + "' - a pace holds a request"
+					+ " by its own schedule");
+
+		GuardAction held = parseAction(answer, line);
+		if (GuardAction.Type.ALLOW == held.getType())
+			throw new GuardConfigException("an allow rule is not held, in '" + line + "' - an exemption has nothing to hold");
+		if (GuardAction.Type.CHALLENGE == held.getType())
+			throw new GuardConfigException("a challenge is not held, in '" + line + "' - the page is for the people the rule"
+					+ " catches as much as for the bot, and every one of them would wait; hold a reject or a redirect");
+
+		return held.withDelay(min, max);
+	}
+
+	/**
+	 * {@code pace:<n>/<window> [burst=<n>] [max-wait=<d>] [bucket=<name>] [else <reject|redirect>]}: an enforced rate per
+	 * client address - within it served at once, over it held for the client's turn, past {@code max-wait} (default
+	 * {@code 10s}, at most {@value GuardAction#MAX_DELAY_MILLIS} ms, for the reason a delay is) the {@code else} answer,
+	 * at once ({@code reject:429 Too Many Requests} when there is none).
+	 *
+	 * The window is read as {@code rate:}'s is; the spacing {@code window / n} is at least 1 ms. Refused: an arrow (a
+	 * pace's hold is its own), an {@code else} that is held, an {@code allow}, a challenge or another pace. The bucket
+	 * defaults to the rule name, resolved in {@link #parse}, which also refuses {@code rate:} beside it.
+	 */
+	private GuardAction parsePace(String rest, String line)
+	{
+		String spec = rest;
+		String elseAction = null;
+		java.util.regex.Matcher otherwise = java.util.regex.Pattern.compile("(?i)(^|\\s)else(\\s|$)").matcher(rest);
+		if (otherwise.find())
+		{
+			spec = rest.substring(0, otherwise.start()).trim();
+			elseAction = rest.substring(otherwise.end()).trim();
+			if (0 == elseAction.length())
+				throw new GuardConfigException("'else' needs an action in '" + line + "' - reject:<status> or redirect:<status> <target>");
+		}
+
+		if (-1 < spec.indexOf(HELD_BY))
+			throw new GuardConfigException("a pace holds a request by its own schedule, so it takes no '" + HELD_BY + "', in '"
+					+ line + "' - what it answers past max-wait is 'else <reject|redirect>'");
+
+		String[] tokens = spec.split("\\s+");
+		if (0 == tokens.length || 0 == tokens[0].length())
+			throw new GuardConfigException("pace needs <n>/<window>, e.g. pace:2/1s, in '" + line + "'");
+
+		int slash = tokens[0].indexOf('/');
+		if (-1 == slash)
+			throw new GuardConfigException("pace needs <n>/<window>, e.g. pace:2/1s, in '" + line + "'");
+
+		int count = parseCount(tokens[0].substring(0, slash).trim(), "pace", line);
+		long windowMillis = org.frontcache.guard.ratelimit.RateLimitSpec.parseWindow(tokens[0].substring(slash + 1).trim(),
+				line, "pace");
+		if (count > windowMillis)
+			throw new GuardConfigException("a pace spaces requests window/n apart, at least 1 ms - " + count + " per "
+					+ org.frontcache.guard.ratelimit.PaceSpec.formatWindow(windowMillis) + " is closer, in '" + line + "'");
+
+		int burst = 0;
+		long maxWait = org.frontcache.guard.ratelimit.PaceSpec.DEFAULT_MAX_WAIT_MILLIS;
+		String bucket = null;
+		Set<String> seen = new HashSet<String>();
+		for (int i = 1; i < tokens.length; i++)
+		{
+			String token = tokens[i];
+			int eq = token.indexOf('=');
+			if (-1 == eq)
+				throw new GuardConfigException("unknown pace attribute '" + token + "' in '" + line
+						+ "' (burst=<n>, max-wait=<d>, bucket=<name>, then else <action>)");
+			String attribute = token.substring(0, eq).trim().toLowerCase();
+			String value = token.substring(eq + 1).trim();
+			if (!seen.add(attribute))
+				throw new GuardConfigException("pace attribute '" + attribute + "' is repeated in '" + line + "'");
+			switch (attribute)
+			{
+			case "burst":
+				try {
+					burst = Integer.parseInt(value);
+				} catch (NumberFormatException e) {
+					throw new GuardConfigException("'" + value + "' is not a request count for burst in '" + line + "'");
+				}
+				if (0 > burst || org.frontcache.guard.ratelimit.PaceSpec.MAX_BURST < burst)
+					throw new GuardConfigException("burst is 0 to " + org.frontcache.guard.ratelimit.PaceSpec.MAX_BURST
+							+ " requests, not " + value + ", in '" + line + "'");
+				break;
+			case "max-wait":
+				try {
+					maxWait = parseDuration(value, line);
+				} catch (GuardConfigException e) {
+					throw new GuardConfigException("max-wait is a whole number of ms or s, more than 0, like 5s - not '" + value
+							+ "', in '" + line + "' - a pace that never waits is 'rate:' with reject:429");
+				}
+				if (GuardAction.MAX_DELAY_MILLIS < maxWait)
+					throw new GuardConfigException("max-wait is at most " + GuardAction.formatDuration(GuardAction.MAX_DELAY_MILLIS)
+							+ ", not '" + value + "', in '" + line + "' - a longer hold reaches the 30 s timeouts in front of a"
+							+ " node and the answer becomes the proxy's 504");
+				break;
+			case "bucket":
+				if (0 == value.length())
+					throw new GuardConfigException("bucket needs a name in '" + line + "'");
+				bucket = value;
+				break;
+			default:
+				throw new GuardConfigException("unknown pace attribute '" + attribute + "' in '" + line
+						+ "' (burst=<n>, max-wait=<d>, bucket=<name>, then else <action>)");
+			}
+		}
+
+		GuardAction answer = null;
+		if (null != elseAction)
+		{
+			if (elseAction.regionMatches(true, 0, PACE, 0, PACE.length()))
+				throw new GuardConfigException("a pace's 'else' must be reject or redirect, not another pace, in '" + line + "'");
+			answer = parseAction(elseAction, line);
+			if (answer.hasDelay())
+				throw new GuardConfigException("a pace's 'else' is not held, in '" + line + "' - it answers a request whose turn"
+						+ " is already too far away; a held answer is a rule of its own: 'delay:<d> => reject:<status>'");
+			if (GuardAction.Type.REJECT != answer.getType() && GuardAction.Type.REDIRECT != answer.getType())
+				throw new GuardConfigException("a pace's 'else' must be reject or redirect, not '" + elseAction + "', in '" + line
+						+ "' - leaving it out answers 429 Too Many Requests");
+		}
+
+		return GuardAction.pace(new org.frontcache.guard.ratelimit.PaceSpec(count, windowMillis, burst, maxWait, bucket,
+				null != bucket), answer);
+	}
+
+	/**
+	 * A pace's bucket is the rule's name unless it names one; a rule paces or counts ({@code rate:}), never both - two
+	 * schedules for one request, and the count would decide whether the pace applies.
+	 */
+	private static GuardAction resolvePace(GuardAction action, List<GuardPredicate> predicates, String name, String line)
+	{
+		for (GuardPredicate predicate : predicates)
+			if (predicate instanceof RateLimitPredicate)
+				throw new GuardConfigException("rule '" + name + "' has both rate: and pace: in '" + line + "' - a pace is a"
+						+ " rate already: keep one, 'pace:' to shape the excess, 'rate:' with reject:429 to refuse it");
+		return GuardAction.pace(action.getPace().withDefaultBucket(name), action.getOtherwise());
+	}
+
+	private static int parseCount(String text, String kind, String line)
+	{
+		int count;
+		try {
+			count = Integer.parseInt(text);
+		} catch (NumberFormatException e) {
+			throw new GuardConfigException("'" + text + "' is not a request count in '" + line + "'");
+		}
+		if (1 > count)
+			throw new GuardConfigException(kind + " needs at least 1 request per window in '" + line + "'");
+		return count;
+	}
+
+	/** {@code 500ms} or {@code 5s}, more than 0. */
+	private static long parseDuration(String value, String line)
+	{
+		java.util.regex.Matcher m = DURATION.matcher(value.toLowerCase());
+		if (!m.matches())
+			throw new GuardConfigException("'" + value + "' is not a delay in '" + line + "' - a whole number of ms or s,"
+					+ " like 500ms or 5s, or a range like 2s..8s");
+
+		long amount = Long.parseLong(m.group(1));
+		long millis = "s".equals(m.group(2)) ? amount * 1000L : amount;
+		if (0 == millis)
+			throw new GuardConfigException("a delay of 0 holds nothing, in '" + line + "' - leave the delay out");
+		return millis;
 	}
 
 	private static int indexOfWhitespace(String value)

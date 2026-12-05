@@ -17,21 +17,41 @@ package org.frontcache.guard;
 
 import java.io.UnsupportedEncodingException;
 import java.net.URLEncoder;
+import java.util.concurrent.ThreadLocalRandom;
 
 import jakarta.servlet.http.HttpServletRequest;
 
 import org.frontcache.core.RequestContext;
+import org.frontcache.guard.ratelimit.GuardPaceRegistry;
+import org.frontcache.guard.ratelimit.PaceSchedule;
+import org.frontcache.guard.ratelimit.PaceSpec;
 
 /**
  * What a matching guard rule does with the request: reject it, redirect it, explicitly let it
  * through (an exemption placed above a broader rule), or challenge it - send the visitor to a
  * challenge provider's page under {@code /fc-x/<plugin>/}, which is a redirect that knows which
  * provider it needs (see {@link #challenge}).
+ *
+ * A reject or a redirect may be held before it is sent - {@code delay:<d> => <answer>} (2.15.0, {@link #withDelay}).
+ * The delay does not change the action's type: it is still a reject or a redirect, answered later. Whether a request
+ * is actually held is the engine's decision ({@code GuardHold}): never an include, never past a bound.
+ *
+ * {@code delay:<d>} alone is the slow lane ({@link #delay}, type {@link Type#DELAY}): the request is held and then
+ * served as usual. It answers nothing, so it is not terminal - evaluation goes on past it, as past a dry run.
+ *
+ * {@code pace:<n>/<window> ...} is an enforced crawl rate ({@link #pace}, type {@link Type#PACE}, 2.15.0): a request
+ * within the rate is served at once, one over it waits for its turn on the client's schedule ({@link PaceSchedule}),
+ * and one whose turn is past {@code max-wait} gets the {@code else} answer ({@link #getPaceElse}). It decides when, not
+ * whether, so it is not terminal either, except for that refusal.
  */
 public class GuardAction {
 
 	public enum Type {
-		REJECT, REDIRECT, ALLOW, CHALLENGE
+		REJECT, REDIRECT, ALLOW, CHALLENGE,
+		/** {@code delay:<d>} alone - held, then served; never terminal */
+		DELAY,
+		/** {@code pace:<n>/<window>} - served at once, held for its turn, or refused past max-wait (its else) */
+		PACE
 	}
 
 	/** disposition written to the failed-requests log (the is_cached column) */
@@ -39,31 +59,80 @@ public class GuardAction {
 	public static final String DISPOSITION_REDIRECTED = "redirected";
 	public static final String DISPOSITION_DRY_RUN = "dry-run";
 	public static final String DISPOSITION_CHALLENGED = "challenged";
+	/** the slow lane's: the request log's guard column ({@code slowed:delayed}); the request itself is served */
+	public static final String DISPOSITION_DELAYED = "delayed";
+	/** a pace's: a request that waited for its turn ({@code bot-pace:paced}); one served at once is not named */
+	public static final String DISPOSITION_PACED = "paced";
 
-	private static final GuardAction ALLOW = new GuardAction(Type.ALLOW, 0, null, null, null, null);
+	/** What a pace answers a request whose turn is past max-wait when the rule names no {@code else}. */
+	public static final GuardAction PACE_DEFAULT_ELSE = reject(429, "429 Too Many Requests");
+
+	private static final GuardAction ALLOW = new GuardAction(Type.ALLOW, 0, null, null, null, null, 0, 0, null);
+
+	/** The longest a request may be held, so the answer arrives under every timeout in front of a node (30 s). */
+	public static final long MAX_DELAY_MILLIS = 20_000L;
 
 	private final Type type;
 	private final int status;
 	private final String body;    // REJECT only
 	private final String target;  // REDIRECT only - may contain ${...} placeholders
 	private final String provider;            // CHALLENGE only
-	private final GuardAction otherwise;      // CHALLENGE only, may be null: what to do when the provider is absent
+	private final GuardAction otherwise;      // CHALLENGE / PACE only, may be null: the provider is absent / past max-wait
+	private final long delayMinMillis;        // REJECT / REDIRECT only: 0 - answered at once
+	private final long delayMaxMillis;
+	private final PaceSpec pace;              // PACE only
+	private volatile PaceSchedule paceSchedule; // PACE only: bound by the engine at load; null - paces nothing
 
-	private GuardAction(Type type, int status, String body, String target, String provider, GuardAction otherwise) {
+	private GuardAction(Type type, int status, String body, String target, String provider, GuardAction otherwise,
+			long delayMinMillis, long delayMaxMillis, PaceSpec pace) {
 		this.type = type;
 		this.status = status;
 		this.body = body;
 		this.target = target;
 		this.provider = provider;
 		this.otherwise = otherwise;
+		this.delayMinMillis = delayMinMillis;
+		this.delayMaxMillis = delayMaxMillis;
+		this.pace = pace;
 	}
 
 	public static GuardAction reject(int status, String body) {
-		return new GuardAction(Type.REJECT, status, body, null, null, null);
+		return new GuardAction(Type.REJECT, status, body, null, null, null, 0, 0, null);
 	}
 
 	public static GuardAction redirect(int status, String target) {
-		return new GuardAction(Type.REDIRECT, status, null, target, null, null);
+		return new GuardAction(Type.REDIRECT, status, null, target, null, null, 0, 0, null);
+	}
+
+	/**
+	 * {@code delay:<min>[..<max>]} alone, the slow lane: the request is held for a time picked uniformly in
+	 * {@code [min, max]}, then served from cache or origin as usual.
+	 *
+	 * @throws IllegalArgumentException for a range outside {@code 0 < min <= max <= 20 s}
+	 */
+	public static GuardAction delay(long minMillis, long maxMillis) {
+		checkDelay(minMillis, maxMillis);
+		return new GuardAction(Type.DELAY, 0, null, null, null, null, minMillis, maxMillis, null);
+	}
+
+	private static void checkDelay(long minMillis, long maxMillis) {
+		if (0 >= minMillis || minMillis > maxMillis || MAX_DELAY_MILLIS < maxMillis)
+			throw new IllegalArgumentException("a delay is 0 < min <= max <= " + MAX_DELAY_MILLIS + " ms, got "
+					+ minMillis + ".." + maxMillis);
+	}
+
+	/**
+	 * {@code delay:<min>[..<max>] => <this>}: the same answer, held for a time picked uniformly in {@code [min, max]}
+	 * per request. A reject or a redirect only - a challenge is sent to a person too, and an exemption has nothing to
+	 * hold; the parser refuses both, and so does this.
+	 *
+	 * @throws IllegalArgumentException for another action, or a range outside {@code 0 < min <= max <= 20 s}
+	 */
+	public GuardAction withDelay(long minMillis, long maxMillis) {
+		if (Type.REJECT != type && Type.REDIRECT != type)
+			throw new IllegalArgumentException("only a reject or a redirect may be held, not " + this);
+		checkDelay(minMillis, maxMillis);
+		return new GuardAction(type, status, body, target, provider, otherwise, minMillis, maxMillis, null);
 	}
 
 	/**
@@ -76,7 +145,58 @@ public class GuardAction {
 	 * @param otherwise a reject or redirect action, or null
 	 */
 	public static GuardAction challenge(String provider, GuardAction otherwise) {
-		return new GuardAction(Type.CHALLENGE, 302, null, null, provider, otherwise);
+		return new GuardAction(Type.CHALLENGE, 302, null, null, provider, otherwise, 0, 0, null);
+	}
+
+	/**
+	 * {@code pace:<n>/<window> [burst=] [max-wait=] [bucket=] [else <reject|redirect>]}: an enforced rate, per client
+	 * address. The schedule is bound later, by the engine at load ({@link #bindPaceSchedule}) - a rule parsed to be
+	 * validated allocates nothing.
+	 *
+	 * @param spec      with its bucket resolved (the rule name unless the rule names one)
+	 * @param otherwise a reject or redirect, answered at once, or null for {@link #PACE_DEFAULT_ELSE}
+	 */
+	public static GuardAction pace(PaceSpec spec, GuardAction otherwise) {
+		if (null == spec)
+			throw new IllegalArgumentException("a pace needs its spec");
+		if (null != otherwise && ((Type.REJECT != otherwise.type && Type.REDIRECT != otherwise.type) || otherwise.hasDelay()))
+			throw new IllegalArgumentException("a pace's else is a reject or a redirect, answered at once, not " + otherwise);
+		return new GuardAction(Type.PACE, 0, null, null, null, otherwise, 0, 0, spec);
+	}
+
+	/** @return a pace's spec, or null for any other action */
+	public PaceSpec getPace() {
+		return pace;
+	}
+
+	/** @return what a pace answers past max-wait - its {@code else}, or a 429; null for any other action */
+	public GuardAction getPaceElse() {
+		if (Type.PACE != type)
+			return null;
+		return (null != otherwise) ? otherwise : PACE_DEFAULT_ELSE;
+	}
+
+	/**
+	 * Binds a pace to its bucket's schedule in the process-wide registry - the engine's, at load. Idempotent.
+	 *
+	 * @throws org.frontcache.guard.GuardConfigException when the schedule cannot be allocated (max-total-slots)
+	 */
+	public void bindPaceSchedule() {
+		if (Type.PACE == type)
+			this.paceSchedule = GuardPaceRegistry.schedule(pace);
+	}
+
+	/** @return a pace's schedule, or null before it is bound (or for any other action) */
+	public PaceSchedule getPaceSchedule() {
+		return paceSchedule;
+	}
+
+	/**
+	 * @return true when the rule may hold a request - a delay, of its answer or before it is served, or a pace (its
+	 *         turn): what the hold bounds and metrics are about
+	 */
+	public boolean holdsRequests() {
+		return hasDelay() || Type.PACE == type;
 	}
 
 	public static GuardAction allow() {
@@ -112,6 +232,31 @@ public class GuardAction {
 		return otherwise;
 	}
 
+	/** @return true when the request is held - its answer ({@code delay:<d> => ...}), or the request itself before it is served ({@code delay:<d>}) */
+	public boolean hasDelay() {
+		return 0 < delayMaxMillis;
+	}
+
+	/** @return the shortest hold, in milliseconds; 0 without a delay */
+	public long getDelayMinMillis() {
+		return delayMinMillis;
+	}
+
+	/** @return the longest hold, in milliseconds; 0 without a delay */
+	public long getDelayMaxMillis() {
+		return delayMaxMillis;
+	}
+
+	/**
+	 * @return this request's hold, picked uniformly in {@code [min, max]} - a fixed hold is a fingerprint, and lets a
+	 *         client set its timeout just past it; 0 without a delay
+	 */
+	public long pickDelayMillis() {
+		if (delayMinMillis >= delayMaxMillis)
+			return delayMaxMillis;
+		return ThreadLocalRandom.current().nextLong(delayMinMillis, delayMaxMillis + 1);
+	}
+
 	/**
 	 * @return the disposition string for the log line, or null for ALLOW (not logged)
 	 */
@@ -124,6 +269,10 @@ public class GuardAction {
 			return DISPOSITION_REDIRECTED;
 		case CHALLENGE:
 			return DISPOSITION_CHALLENGED;
+		case DELAY:
+			return DISPOSITION_DELAYED;
+		case PACE:
+			return DISPOSITION_PACED;
 		default:
 			return null;
 		}
@@ -271,8 +420,22 @@ public class GuardAction {
 		return (null != value) ? value : "";
 	}
 
+	/** {@code 500ms}, {@code 5s}, {@code 1500ms} - the parser reads every one of these back. */
+	public static String formatDuration(long millis) {
+		return (0 == millis % 1000) ? (millis / 1000) + "s" : millis + "ms";
+	}
+
 	@Override
 	public String toString()
+	{
+		if (!hasDelay())
+			return answerString();
+		String delay = "delay:" + formatDuration(delayMinMillis)
+				+ ((delayMinMillis != delayMaxMillis) ? ".." + formatDuration(delayMaxMillis) : "");
+		return (Type.DELAY == type) ? delay : delay + " => " + answerString();
+	}
+
+	private String answerString()
 	{
 		switch (type)
 		{
@@ -282,6 +445,8 @@ public class GuardAction {
 			return "redirect:" + status + " " + target;
 		case CHALLENGE:
 			return "challenge " + provider + ((null != otherwise) ? " else " + otherwise : "");
+		case PACE:
+			return pace + ((null != otherwise) ? " else " + otherwise : "");
 		default:
 			return "allow";
 		}

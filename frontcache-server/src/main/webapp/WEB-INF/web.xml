@@ -10,6 +10,9 @@
     <servlet>
         <servlet-name>FrontCacheServlet</servlet-name>
         <servlet-class>org.frontcache.FrontCacheServlet</servlet-class>
+        <!-- Required for a guard rule's delay: (2.15.0): a held answer is parked in Servlet async, never on a
+             sleeping thread. Without this the rule answers at once and the node WARNs. -->
+        <async-supported>true</async-supported>
     </servlet>
 
     <servlet>

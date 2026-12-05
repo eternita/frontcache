@@ -244,6 +244,42 @@ Send **429 with `Retry-After`**, not 403: 429 is the status a well-behaved crawl
 slowing down, and it does not signal "this page is gone". Remember that a big search engine
 crawls from many addresses, so a per-IP limit slows one crawler thread rather than the crawl.
 
+A crawler that does not honour `Retry-After` carries on after a burst of 429s. Holding the 429
+makes it wait whether it reads the header or not (2.15.0,
+[guard-getting-started.md §4.6](guard-getting-started.md)):
+
+```
+bot-flood | client-type:bot ; rate:100/10s | delay:2s..5s => reject:429 Crawl slower
+```
+
+A sequential crawler over the limit now gets one refusal every few seconds instead of hundreds,
+and a crawler that adapts to latency slows itself down. `Retry-After` is unchanged — still counted
+from when the request arrived.
+
+Or slow every bot down without refusing any: `delay:<d>` alone holds the request and then serves it
+(2.15.0, the slow lane), so a sequential crawler is served one page per hold:
+
+```
+bot-slow | client-type:bot | delay:1s..2s
+```
+
+It counts nothing, so it is not a rate — a crawler with many connections is slowed per connection,
+and past `front-cache.guard-rules.delay.max-held-per-client` (8) its extra requests are served at
+once. Keep a `rate:` rule below it for the crawler that does not wait.
+
+Or give bots a rate they cannot exceed: `pace:` serves a request within the rate at once, holds one
+over it until its turn, and refuses only a request whose turn is too far away (2.15.0,
+[guard-getting-started.md §4.7](guard-getting-started.md)):
+
+```
+bot-pace | client-type:bot | pace:10/1s burst=30 max-wait=10s
+```
+
+A sequential crawler is served at exactly 10 pages a second, a polite one never waits, and a
+crawler 20× over the rate gets 429s with `Retry-After` at its next turn — the shaping that
+`reject:429 Crawl slower` was trying to do. Replace the `rate:` rule with it rather than stacking
+the two: a rule may not hold both.
+
 ### 4.5 One budget shared across several paths
 
 Two expensive endpoints, one combined allowance — a client cannot dodge the limit by

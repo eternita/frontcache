@@ -1,0 +1,1 @@
+<%@ taglib uri="http://frontcache.org/core" prefix="fc" %>slow-filter-page<fc:include url="/common/slow-filter/b.jsp" /><fc:component maxage="0" />

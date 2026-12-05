@@ -72,6 +72,7 @@ import org.frontcache.core.ClientIpResolver;
 import org.frontcache.core.EdgeToken;
 import org.frontcache.core.FCHeaders;
 import org.frontcache.guard.GuardAction;
+import org.frontcache.guard.GuardHold;
 import org.frontcache.guard.GuardOutcome;
 import org.frontcache.guard.GuardRule;
 import org.frontcache.guard.GuardRuleEngine;
@@ -846,6 +847,12 @@ public class FrontCacheEngine {
 	 */
 	private void stop(boolean shutdown) {
 
+		// Held guard answers are released at a stop - answered now, while everything they log through still runs, so
+		// they finish in the container's drain instead of becoming a proxy's 502. A reload keeps them: each holds the
+		// answer it was decided with.
+		if (shutdown)
+			GuardHold.shutdown();
+
 		FrontcachePlugins.stop(shutdown);
 
 		// FCConfig is deliberately NOT torn down here. It used to be (FCConfig.destroy() nulled the
@@ -1124,6 +1131,20 @@ public class FrontCacheEngine {
 
 	public void processRequest(HttpServletRequest servletRequest, HttpServletResponse servletResponse, FilterChain filterChain) throws Exception
 	{
+		// A slow-lane request (delay:<d> alone) coming back from its hold: the container dispatched it again (ASYNC), and
+		// it is served with the context it was decided with - no init(), no guard, so no rule is evaluated and no rate
+		// counter counted twice. The request, response and chain are this dispatch's: a filter chain is per dispatch.
+		RequestContext released = GuardHold.released(servletRequest);
+		if (null != released)
+		{
+			released.setRequest(servletRequest);
+			released.setResponse(servletResponse);
+			if (null != filterChain)
+				released.setFilterChain(filterChain);
+			serve(released);
+			return;
+		}
+
 		RequestContext context = init(servletRequest, servletResponse, filterChain);
 
 		// The warmer is the operator, authenticated twice (the API key that started the run, and the
@@ -1153,16 +1174,53 @@ public class FrontCacheEngine {
 		// names them)
 		for (GuardRule dryRunRule : guardOutcome.getDryRunMatches())
 		{
-			logGuardAction(context, dryRunRule.logReason(context, true), 0, GuardAction.DISPOSITION_DRY_RUN, false);
+			// a dry run holds nothing; its line's runtime is the hold enforcing it would add
+			logGuardAction(context, dryRunRule.logReason(context, true), 0, GuardAction.DISPOSITION_DRY_RUN, false,
+					guardOutcome.dryRunHoldMillis(dryRunRule, context));
 			CoreEvents.guardMatched(context, dryRunRule.getName(), GuardAction.DISPOSITION_DRY_RUN, 0);
 		}
 
 		if (guardOutcome.isTerminal())
 		{
-			applyGuardAction(context, guardOutcome);
+			// delay:<d> => <answer>: parked without a thread, answered by GuardHold when its time is up - or now, past a
+			// bound (never an allow)
+			long hold = guardOutcome.getHoldMillis();
+			if (0 < hold && GuardHold.getInstance().park(context, guardOutcome.getHoldRule().getName(), hold,
+					heldMillis -> applyGuardAction(context, guardOutcome, heldMillis)))
+				return;
+
+			applyGuardAction(context, guardOutcome, 0);
 			return;
 		}
 
+		// delay:<d> alone, the slow lane, and a pace's turn: parked without a thread, then dispatched again by GuardHold and
+		// served above - or served now, past a bound (the slow lane is a brake on cheap clients, not worth refusing a
+		// person over). A pace past a full bound is its else instead: a pace that let the excess through when the node
+		// is full would reward the concurrent client it is for.
+		long slowLane = guardOutcome.getHoldMillis();
+		if (0 < slowLane)
+		{
+			GuardHold.Parking parking = GuardHold.getInstance().holdThenServe(context, guardOutcome.getHoldRule().getName(),
+					slowLane, context::setGuardHeldMillis);
+			if (GuardHold.Parking.PARKED == parking)
+				return;
+
+			GuardOutcome refusal = (GuardHold.Parking.FULL == parking) ? guardRuleEngine.paceRefusal(guardOutcome, context) : null;
+			if (null != refusal)
+			{
+				context.setGuardSummary(refusal.logSummary());
+				applyGuardAction(context, refusal, 0);
+				return;
+			}
+		}
+
+		serve(context);
+		return;
+	}
+
+	/** A request the guard let through: a plugin's path, or cache and origin. */
+	private void serve(RequestContext context) throws Exception
+	{
 		// E2: the paths plugins own, /fc-x/<id>/ - after the guard, so a rate: rule protects them like any other
 		// path, and before the cache, so they are never cached, never forwarded and never a key. A path no started
 		// plugin owns answers 404, what a node without the plugin answers.
@@ -1182,8 +1240,10 @@ public class FrontCacheEngine {
 	 * cache or origin, and records it in the failed-requests log (not error.log, to avoid a flood).
 	 *
 	 * @param outcome terminal outcome from the guard engine, carrying the rule that matched
+	 * @param heldMillis how long the answer was held before this call ({@code delay:<d> => ...}); 0 - answered at once.
+	 *                   A held answer is written on a container thread, after the request thread returned
 	 */
-	private void applyGuardAction(RequestContext context, GuardOutcome outcome)
+	private void applyGuardAction(RequestContext context, GuardOutcome outcome, long heldMillis)
 	{
 		GuardRule rule = outcome.getRule();
 		GuardAction action = outcome.getAction();
@@ -1217,9 +1277,9 @@ public class FrontCacheEngine {
 		}
 
 		// the request ends here, so this is its request-log line too
-		logGuardAction(context, rule.logReason(context, false), status, action.getDisposition(), true);
-		// after the response is written: an observing plugin learns of it, it never takes part in it
-		CoreEvents.guardMatched(context, rule.getName(), action.getDisposition(), status);
+		logGuardAction(context, rule.logReason(context, false), status, action.getDisposition(), true, heldMillis);
+		// after the response is written (after the hold, too): an observing plugin learns of it, it never takes part in it
+		CoreEvents.guardMatched(context, rule.getName(), action.getDisposition(), status, heldMillis);
 		if (GuardAction.Type.CHALLENGE == action.getType())
 			CoreEvents.challengeIssued(context, rule.getName(), action.getProvider(), outcome.getChallengePlugin());
 		return;
@@ -1233,7 +1293,8 @@ public class FrontCacheEngine {
 		return guardRuleEngine;
 	}
 
-	private void logGuardAction(RequestContext context, String reason, int status, String disposition, boolean toRequestLog)
+	private void logGuardAction(RequestContext context, String reason, int status, String disposition, boolean toRequestLog,
+			long runtimeMillis)
 	{
 		RequestLogger.logGuardedRequest(
 				context.getFrontCacheHost() + context.getRequestURI() + context.getRequestQueryString(),
@@ -1241,7 +1302,8 @@ public class FrontCacheEngine {
 				status,
 				disposition,
 				toRequestLog,
-				context);
+				context,
+				runtimeMillis);
 		return;
 	}
 
