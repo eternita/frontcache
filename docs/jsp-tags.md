@@ -12,6 +12,40 @@ Tag | Description
 fc:component | sets caching strategy for page / include
 fc:include | defines policy for processing server-side includes
 
+## A page, worked
+
+Each JSP sets its own policy with `fc:component`, and the page pulls the others in with `fc:include`. The edge caches
+each one on its own and stitches them together, so one page can mix a long-lived fragment with a per-visitor one:
+
+        <%-- /example/index.jsp: the page itself, 1 minute for everyone --%>
+        <%@ taglib prefix="fc" uri="http://frontcache.org/core" %>
+        <fc:component maxage="1m" tags="home"/>
+        <html><body>
+          <fc:include url="/example/header.jsp"/>
+          <main>... the page's own content ...</main>
+          <fc:include url="/example/footer.jsp"/>
+        </body></html>
+
+        <%-- /example/header.jsp: 3 minutes, and it includes the visitor's own box --%>
+        <%@ taglib prefix="fc" uri="http://frontcache.org/core" %>
+        <fc:component maxage="3m"/>
+        <header>... navigation ... <fc:include url="/example/user-profile.jsp"/></header>
+
+        <%-- /example/user-profile.jsp: rendered for every visitor, cached 3 minutes for bots --%>
+        <%@ taglib prefix="fc" uri="http://frontcache.org/core" %>
+        <fc:component maxage="bot:3m"/>
+        <div>Signed in as ...</div>
+
+        <%-- /example/footer.jsp: 5 minutes --%>
+        <%@ taglib prefix="fc" uri="http://frontcache.org/core" %>
+        <fc:component maxage="5m"/>
+        <footer>...</footer>
+
+With `front-cache.log-to-headers=true`, the response's `x-frontcache-trace-request.*` headers show, per fragment,
+which came `from-cache` and which was `dynamic`. The taglib ships in `frontcache-core`, so the dependency the
+[install guide](install-guide.md) adds is all it needs. For the same idea in a whole store, any origin language, see
+[Edge Supply](https://github.com/eternita/edge-examples/tree/main/shop) and its chapter 2.
+
 ## fc:component - setting caching strategy for page / include
 
         <fc:component maxage="bot:30d" tags="invalidation|tags" refresh="regular|soft" level="L1|L2" />
