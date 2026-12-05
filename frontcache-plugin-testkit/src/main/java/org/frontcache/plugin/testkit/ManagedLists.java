@@ -30,8 +30,8 @@ import java.util.regex.Pattern;
 
 /**
  * {@code PluginContext.writeList} with the rules its javadoc states - the testkit's copy, so a plugin's test meets
- * every refusal the node would give it: the name, the entries (written whole or refused whole), the marker, the
- * limit, the atomic replace.
+ * every refusal the node would give it: the name, the entries (written whole or refused whole), the marker (a file
+ * with no non-blank line is claimed, as on the node as of 2.15.0), the limit, the atomic replace.
  */
 public final class ManagedLists {
 
@@ -117,18 +117,20 @@ public final class ManagedLists {
 		String marker = MARKER + pluginId;
 		if (Files.exists(file))
 		{
-			String first;
+			// the first non-blank line; a file with none (empty, white space only) is claimed, as a missing one is
+			String first = null;
 			try (BufferedReader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
-				first = reader.readLine();
+				for (String line = reader.readLine(); null != line && null == first; line = reader.readLine())
+					if (!line.isBlank())
+						first = line.strip();
 			}
-			first = (null == first) ? "" : first.strip();
-			if (!marker.equals(first))
+			if (null != first && !marker.equals(first))
 			{
 				if (first.startsWith(MARKER))
 					throw new IOException("conf/lists/" + name + ".txt is managed by plugin '"
 							+ first.substring(MARKER.length()).strip() + "' - never overwritten by another");
-				throw new IOException("conf/lists/" + name + ".txt was not written by a plugin (its first line is not '"
-						+ MARKER + "<id>') - an operator's list is never overwritten");
+				throw new IOException("conf/lists/" + name + ".txt was not written by a plugin (its first non-blank line is"
+						+ " not '" + MARKER + "<id>') - an operator's list is never overwritten");
 			}
 		}
 

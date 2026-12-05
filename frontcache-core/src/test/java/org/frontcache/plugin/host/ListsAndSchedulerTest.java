@@ -17,6 +17,7 @@ package org.frontcache.plugin.host;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -26,7 +27,10 @@ import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -37,6 +41,8 @@ import org.frontcache.guard.GuardRuleEngine;
 import org.frontcache.plugin.FrontcachePlugin;
 import org.frontcache.plugin.PluginContext;
 import org.frontcache.plugin.PluginManifest;
+import org.frontcache.plugin.event.FcEvent;
+import org.frontcache.plugin.event.PluginStateChanged;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
@@ -99,6 +105,7 @@ public class ListsAndSchedulerTest {
 	@After
 	public void tearDown() {
 		FrontcachePlugins.install(List.of());
+		ListHealth.clock(null);
 		org.frontcache.guard.IpListsAccess.clear();
 		if (null == previousHome)
 			System.clearProperty(FCConfig.FRONT_CACHE_HOME_SYSTEM_KEY);
@@ -205,6 +212,109 @@ public class ListsAndSchedulerTest {
 		} catch (UnsupportedOperationException e) {
 			assertTrue(e.getMessage(), e.getMessage().contains("'manage'"));
 		}
+	}
+
+	@Test
+	public void aListWithNoNonBlankLineIsClaimedAndAnOperatorsFirstLineIsNot() throws IOException {
+		installPlugins("banner", Banner.class.getName(), "manage");
+		new File(conf, "lists").mkdirs();
+		Files.writeString(new File(conf, "lists/empty.txt").toPath(), "");
+		Files.writeString(new File(conf, "lists/blank.txt").toPath(), "\n   \n\t\n");
+		Files.writeString(new File(conf, "lists/address.txt").toPath(), "\n203.0.113.7\n");
+		Files.writeString(new File(conf, "lists/comment.txt").toPath(), "# my list\n");
+		Files.writeString(new File(conf, "lists/other.txt").toPath(), "\n# managed by plugin feeder\n");
+
+		for (String name : new String[] { "empty", "blank" })
+		{
+			assertEquals(name, 1, Banner.context.writeList(name, List.of("198.51.100.9")));
+			assertEquals(name, "# managed by plugin banner\n198.51.100.9\n",
+					Files.readString(new File(conf, "lists/" + name + ".txt").toPath()));
+		}
+		assertEquals("a claimed list is the plugin's from then on", 1,
+				Banner.context.writeList("empty", List.of("198.51.100.10")));
+
+		for (String name : new String[] { "address", "comment", "other" })
+		{
+			String before = Files.readString(new File(conf, "lists/" + name + ".txt").toPath());
+			try {
+				Banner.context.writeList(name, List.of("198.51.100.9"));
+				fail("not banner's: " + name);
+			} catch (IOException e) {
+				assertTrue(e.getMessage(), e.getMessage().contains("never overwritten"));
+			}
+			assertEquals(name, before, Files.readString(new File(conf, "lists/" + name + ".txt").toPath()));
+		}
+	}
+
+	@Test
+	public void aRefusedListDegradesThePluginAtOnceAndAGoodWriteEndsIt() throws Exception {
+		installPlugins("banner", Banner.class.getName(), "manage");
+		List<PluginStateChanged> events = stateEvents();
+		new File(conf, "lists").mkdirs();
+		File operators = new File(conf, "lists/banned.txt");
+		Files.writeString(operators.toPath(), "10.0.0.0/8\n");
+
+		for (int i = 0; i < 3; i++)
+			try {
+				Banner.context.writeList("banned", List.of("198.51.100.9"));
+				fail("an operator's list");
+			} catch (IOException expected) {
+			}
+		assertEquals("degraded", FrontcachePlugins.stats("banner").getState());
+		assertTrue(FrontcachePlugins.stats("banner").getReason(),
+				FrontcachePlugins.stats("banner").getReason().startsWith("conf/lists/banned.txt cannot be written since "));
+		FcEventBusTest.waitFor(() -> 1 == events.size());
+		assertEquals("degraded", events.get(0).state());
+		assertEquals("banner", events.get(0).plugin());
+
+		assertTrue(operators.delete());
+		Banner.context.writeList("banned", List.of("198.51.100.9"));
+		assertEquals("started", FrontcachePlugins.stats("banner").getState());
+		assertNull(FrontcachePlugins.stats("banner").getReason());
+		FcEventBusTest.waitFor(() -> 2 == events.size());
+		Thread.sleep(100);
+		assertEquals("one event each way, not one per failed write", 2, events.size());
+		assertEquals("started", events.get(1).state());
+	}
+
+	@Test
+	public void anIoFailureDegradesOnlyOnceItHasLastedAMinute() throws Exception {
+		long[] now = { 1_000_000L };
+		ListHealth.clock(() -> now[0]);
+		installPlugins("banner", Banner.class.getName(), "manage");
+		File stuck = new File(conf, "lists/stuck.txt");
+		assertTrue("a directory where the file should be: unreadable, not refused", stuck.mkdirs());
+
+		failToWrite("stuck");
+		now[0] += ListHealth.DEGRADED_AFTER_MILLIS - 1;
+		failToWrite("stuck");
+		assertEquals("a transient failure does not page", "started", FrontcachePlugins.stats("banner").getState());
+
+		now[0] += 1;
+		failToWrite("stuck");
+		assertEquals("degraded", FrontcachePlugins.stats("banner").getState());
+
+		FrontcachePlugins.stop(false);
+		assertEquals("a stop forgets it - the next start begins clean", 0, ListHealth.failingLists());
+		FrontcachePlugins.start(null, List::of);
+		assertEquals("started", FrontcachePlugins.stats("banner").getState());
+	}
+
+	private static void failToWrite(String list) {
+		try {
+			Banner.context.writeList(list, List.of("198.51.100.9"));
+			fail("conf/lists/" + list + ".txt is not writable");
+		} catch (IOException expected) {
+		}
+	}
+
+	private static List<PluginStateChanged> stateEvents() {
+		List<PluginStateChanged> events = Collections.synchronizedList(new ArrayList<>());
+		FcEventBus.subscribe("test", FcEventBusTest.listener(Set.of(PluginStateChanged.class), batch -> {
+			for (FcEvent e : batch)
+				events.add((PluginStateChanged) e);
+		}), 100, new PluginCounters());
+		return events;
 	}
 
 	@Test
