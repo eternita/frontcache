@@ -127,7 +127,7 @@ public abstract class CacheProcessorBase implements CacheProcessor {
 		boolean isWarmRequest = context.isWarmRequest();
 
 		// @type <name> like <root> no-store - this request reads entries per its resolved TTL and writes none
-		boolean isNoStore = FCUtils.isNoStoreVisitorType(context);
+		boolean isNoStore = FCUtils.isNoStore(context);
 
 		if (null != cachedWebResponse)
 		{

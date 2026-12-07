@@ -93,6 +93,14 @@ public class FrontcacheJettyServer {
 	 * runs outside the war and could only hold a copy). So both headers are switched off here, and
 	 * getRemoteAddr() stays the real socket peer. A blank header name means Jetty installs no handler for it.
 	 * The headers themselves still reach the webapp untouched - the resolver reads them.
+	 *
+	 * {@code X-Forwarded-Proto} is honoured from any peer too, and so cannot be what decides the scheme of
+	 * an origin call: any client could send it to the origin's https port, which a plain-HTTP origin
+	 * fails (an origin error, a circuit-breaker count, a fallback - on demand). It stays on because the
+	 * cache key's scheme and the warmer's default key base are built from it. So before the customizer
+	 * runs, the connection's own scheme is recorded as {@link #CONNECTION_SECURE_ATTRIBUTE}, and the
+	 * engine's {@code front-cache.origin-scheme=match} reads the header only from a trusted proxy, and
+	 * otherwise that.
 	 */
 	public static HttpConfiguration httpConfiguration()
 	{
@@ -101,8 +109,20 @@ public class FrontcacheJettyServer {
 		forwarded.setForwardedHeader(null);      // RFC 7239 Forwarded: its for= sets the remote address too
 
 		HttpConfiguration httpConfig = new HttpConfiguration();
+		// first: customizers run in order, and the forwarded one rewrites isSecure()
+		httpConfig.addCustomizer((request, responseHeaders) -> {
+			request.setAttribute(CONNECTION_SECURE_ATTRIBUTE, Boolean.valueOf(request.isSecure()));
+			return request;
+		});
 		httpConfig.addCustomizer(forwarded);
 		return httpConfig;
 	}
+
+	/**
+	 * Whether the connection was TLS, before {@code X-Forwarded-Proto} - a copy of
+	 * {@code FrontCacheEngine.CONNECTION_SECURE_ATTRIBUTE} (this launcher runs outside the war);
+	 * {@code FrontcacheJettyServerTest} pins the two equal.
+	 */
+	public static final String CONNECTION_SECURE_ATTRIBUTE = "org.frontcache.connection-secure";
 
 }

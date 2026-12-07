@@ -145,6 +145,16 @@ public class FCUtils {
 	}
 
 	/**
+	 * Does this request write nothing to the cache? Asked at every place a request can cause a write (see
+	 * {@link #isNoStoreVisitorType}, the reason it usually says yes): a {@code no-store} visitor type, or a request
+	 * whose cache key and origin call disagree on the scheme ({@link RequestContext#isSchemeMismatch}).
+	 */
+	public static boolean isNoStore(RequestContext context)
+	{
+		return context.isSchemeMismatch() || isNoStoreVisitorType(context);
+	}
+
+	/**
 	 * Is the request's visitor type declared {@code no-store} ({@code @type customer like guest no-store})? Such a
 	 * request <b>never writes an entry</b> - whatever the page's {@code maxage} - and it may still read one per its
 	 * resolved TTL. Asked at every place a request can cause a write: the miss in
