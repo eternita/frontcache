@@ -106,9 +106,14 @@
 
 /* custom left-to-right order of the circuit cards (lower number = further left):
 
-     Input-Request, Include-Request, Warm-Request, Cache-Hit, Cache-Miss, Cache-Bypass
+     Guard, Input-Request, Include-Request, Warm-Request, Cache-Hit, Cache-Miss, Cache-Bypass
 
-   which is the path a request takes - in at the front door, look in cache, go to the origin.
+   which is the path a request takes - the guard first, where a request meets it, then in at the
+   front door, look in cache, go to the origin.
+   The Guard card is pinned by its class, not by data-command: it is the guard's own frame type
+   (FrontcacheGuard, 2.15.0), not a command, so a custom command that happened to be called "Guard"
+   stays a circuit card in its alphabetical place. A node before 2.15.0 sends no guard frame, and its
+   row starts at Input-Request as it always did.
    Include-Request sits beside Input-Request because they are the two front-door circuits and
    an operator reads them together. Warm-Request is the third front-door circuit - the cache
    warmer's own requests, zero except during a warm run - and so sits beside them. Commands not
@@ -121,6 +126,7 @@
    the end of the row - which reads as the dashboard rearranging itself depending on which
    node you picked. A superseded name takes the position of whatever replaced it, so the row
    holds still while the fleet upgrades. */
+.fc-dashboard .fc-circuit.fc-guard                            { order: 0; }
 .fc-dashboard .fc-circuit[data-command="Input-Request"]       { order: 1; }
 .fc-dashboard .fc-circuit[data-command="Input-Requests"]      { order: 1; }
 .fc-dashboard .fc-circuit[data-command="Include-Request"]     { order: 2; }
@@ -155,8 +161,12 @@
 	pointer-events: none;
 }
 
+/* Anything with a tooltip takes the pointer back, or the tooltip never shows: the body's
+   pointer-events:none is inherited, and every counter, rate line and name on a card carries a title
+   that explains it. (It was `span.value` here, a class nothing has, so until 2.15.0 no tooltip on a
+   card was ever shown.) */
 .fc-dashboard .fc-circuit-body a,
-.fc-dashboard .fc-circuit-body span.value {
+.fc-dashboard .fc-circuit-body [title] {
 	pointer-events: auto;
 }
 
@@ -224,6 +234,14 @@
 	margin-top: 6px;
 }
 
+/* One line per cell: "1005 ms" broke into "1005 / ms" at the 200px card floor, which is where the
+   Guard card's hold times (seconds, so four or five digits) live. Measured: "30000 ms" in every cell
+   still fits a 200px card on one line. */
+.fc-dashboard .fc-latency th,
+.fc-dashboard .fc-latency td {
+	white-space: nowrap;
+}
+
 .fc-dashboard .fc-latency th {
 	width: 18%;
 	text-align: right;
@@ -246,6 +264,28 @@
 .fc-dashboard .fc-rejected        { color: purple; }
 .fc-dashboard .fc-bad-request     { color: #20b2aa; }
 
+/* The Guard card's outcomes - also used by the legend's Guard line. Its own classes, not the Hystrix
+   ones above, although some colours are shared: a guard rejection is not a thread-pool rejection,
+   and a stylesheet that said so would one day be edited as if it were. */
+.fc-dashboard .fc-guard-passed     { color: green; }
+.fc-dashboard .fc-guard-slowed     { color: #F90; }
+.fc-dashboard .fc-guard-dry-run    { color: grey; }
+.fc-dashboard .fc-guard-rejected   { color: purple; }
+.fc-dashboard .fc-guard-challenged { color: blue; }
+.fc-dashboard .fc-guard-redirected { color: #20b2aa; }
+
+/* the guard's one real failure, and the only red on its card */
+.fc-dashboard .fc-guard-rule-errors {
+	color: red;
+	font-weight: 700;
+}
+
+/* The legend's second line, under the Hystrix one, when the panel has a Guard card. */
+.fc-dashboard .fc-legend-guard {
+	clear: both;
+	padding-top: 2px;
+}
+
 /* Navy rather than the vendored dashboard's steelblue. The chart sits BEHIND the card's
    numbers, and .fc-circuit-body carries an rgba(255,255,255,.8) background, so everything
    drawn on the chart is seen through 80% white: an #rrggbb comes out at 204 + 0.2*c. That put
@@ -257,6 +297,15 @@
 	stroke: navy;
 	stroke-width: 1;
 	fill: none;
+}
+
+/* The Guard card's second line: refusals per second, on the arrivals line's scale, drawn over it.
+   A wave reads as this line rising toward the navy one. Purple keeps green at 0 under the veil, as
+   navy does (see above), so it stays visible over the green bubble; the extra width is because
+   purple comes out lighter than navy through 80% white. */
+.fc-dashboard .fc-sparkline-refused {
+	stroke: purple;
+	stroke-width: 1.5;
 }
 
 /* The realtime page is a dashboard, not a page of text: bootstrap's .container caps

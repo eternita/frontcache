@@ -30,6 +30,52 @@ Two things have to line up or every page is empty:
 > whole fleet. Loopback, internal network, ssh tunnel, or an authenticating proxy in front.
 > Never public.
 
+### The realtime monitor's Guard card
+
+The realtime monitor shows one row of cards per node, in the order a request travels:
+`Guard | Input-Request | Include-Request | Warm-Request | Cache-Hit | Cache-Miss | Cache-Bypass`.
+The **Guard** card (2.15.0 on both the node and the console) is the only place that shows what the
+guard refused: a request a guard rule answers never reaches `Input-Request` or any other card, so
+during a scraper wave the rest of the row can look quiet.
+
+- **Its rate is arrivals**: every top-level request that reached the guard. Includes and the cache
+  warmer's requests are not counted; the node sends them to itself.
+- **Each arrival is counted once, as what became of it**: *Passed* (no rule acted), *Slowed*
+  (held by `delay:` or a `pace:` turn, then served), *Rejected*, *Challenged*, *Redirected*. *Dry-run*
+  is what a `| dry-run` rule would have acted on with the flag removed. It is not an outcome and
+  adds to nothing.
+- **The percentage is the refused share**: rejected, challenged and redirected over arrivals.
+  Slowed requests were served, so they are not refusals.
+- **The bubble** is drawn on the same scale as the circuit cards' bubbles, so the gap between the
+  Guard and `Input-Request` bubbles is what the guard refused. It goes from green to amber as the
+  refused share rises, and **it is never red for refusals**: a guard turning away half of an attack
+  is working. It is red only when a rule errored. The guard skips a rule whose predicate fails (it
+  fails open, rule by rule), and the card names that in red: `1 rule error`.
+- **The sparkline has two lines**: arrivals per second in navy and refusals per second in purple,
+  on one scale. A wave shows as the purple line rising toward the navy one.
+- **The status line** says how many rules the node loaded, how many are dry-run, and how many
+  requests are held right now.
+- **The latency table is hold time**: how long slowed requests and held answers (`delay:2s =>
+  reject:403`) waited, over the holds that ended in the window. With nothing held it reads `-`.
+  The guard's own decision takes microseconds and is not shown.
+
+The Guard card and `Input-Request` should agree, over the same window:
+
+```
+Passed + Slowed + Rejected + Challenged + Redirected  =  Guard arrivals   (the Guard card's rate)
+Passed + Slowed                                       ≈  Input-Request + /fc-x/ requests
+```
+
+The second line is close but not exact. A slowed request is counted when the guard decides it,
+and it reaches `Input-Request` only when it is released, up to its `max-wait` later. Plugin paths
+(`/fc-x/<id>/`, such as a challenge page) pass the guard but never reach `Input-Request`. A
+difference between the two cards is therefore not a bug in either one.
+
+A console and its nodes may upgrade in either order. A node before 2.15.0 sends no guard data, so
+its row starts at `Input-Request` as before. A console before 2.15.0 ignores the guard data. The
+same numbers are in Prometheus as `frontcache_guard_requests_total{outcome}` and
+`frontcache_guard_rule_errors_total` (§2).
+
 ---
 
 ## 2. Prometheus + Grafana — `/fc-metrics`
@@ -122,6 +168,9 @@ The node streams the same resilience numbers as Server-Sent Events at
 **`/fc-dashboard.stream`**, and at the pre-2.7 **`/hystrix.stream`**, which is kept
 indefinitely. The JSON is unchanged and pinned — including the `"type":"HystrixCommand"`
 literal — precisely so an external Hystrix Dashboard or Turbine can keep reading it.
+As of 2.15.0 the stream also carries one frame of a type of its own, `"type":"FrontcacheGuard"`
+(the console's Guard card, §1). A Hystrix Dashboard or Turbine skips a type it does not know, so it
+reads the stream as before.
 
 - Requires the node's api key; a missing or wrong one is a `401`.
 - Management-port rule applies, as above.
