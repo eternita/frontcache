@@ -479,7 +479,7 @@ public abstract class IncludeProcessorBase implements IncludeProcessor {
 
 				String refreshType = webResponse.getRefreshType();
 				if (FCHeaders.COMPONENT_REFRESH_TYPE_SOFT.equalsIgnoreCase(refreshType)
-						&& (context.isWarmRequest() || FCUtils.isNoStoreVisitorType(context)))
+						&& (context.isWarmRequest() || FCUtils.isNoStore(context)))
 				{
 					// A no-store visitor type takes this branch too: a soft refresh is a write, made with this
 					// page's request headers - the customer's cookie - so it must not be queued; the fragment
@@ -722,7 +722,7 @@ public abstract class IncludeProcessorBase implements IncludeProcessor {
 
 		// @type <name> like <root> no-store: the fragment may have been rendered for this visitor - it is never
 		// stored, whatever its maxage. The page's own write has the same check in CacheProcessorBase.processRequest.
-		if (FCUtils.isNoStoreVisitorType(context))
+		if (FCUtils.isNoStore(context))
 			return false;
 
 		if (!FCUtils.isWebComponentCacheableForClientType(webResponse.getExpireTimeMap(), context.getVisitorType(), context.getClientType()))

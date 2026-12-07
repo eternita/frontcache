@@ -67,6 +67,7 @@ public class FrontcacheJettyServerTest {
 			out.append("secure=").append(req.isSecure()).append('\n');
 			out.append("port=").append(req.getServerPort()).append('\n');
 			out.append("host=").append(req.getServerName()).append('\n');
+			out.append("connectionSecure=").append(req.getAttribute(FrontcacheJettyServer.CONNECTION_SECURE_ATTRIBUTE)).append('\n');
 			out.append("xff=").append(req.getHeader("X-Forwarded-For")).append('\n');
 			// the node's own resolver, as a node behind a loopback nginx configures it - and as one with no list
 			out.append("resolved=").append(new ClientIpResolver("127.0.0.1/32,::1/128", null).resolve(req)).append('\n');
@@ -134,6 +135,26 @@ public class FrontcacheJettyServerTest {
 		assertEquals("443", seen.get("port"));
 		assertEquals("www.example.com", seen.get("host"));
 		assertEquals("127.0.0.1", seen.get("remote"));
+	}
+
+	/**
+	 * Bug: X-Forwarded-Proto from any client sent the origin call to https. The customizer still rewrites
+	 * isSecure() (the cache key's scheme is built from it), so the connection's own scheme is recorded first,
+	 * and the engine's origin-scheme=match believes the header only from a trusted proxy.
+	 */
+	@Test
+	public void theConnectionsOwnSchemeIsRecordedBeforeXForwardedProtoRewritesIt() throws Exception {
+		Map<String, String> forged = get("X-Forwarded-Proto: https");
+		assertEquals("the customizer still rewrites it", "true", forged.get("secure"));
+		assertEquals("the connection was plain HTTP", "false", forged.get("connectionSecure"));
+
+		assertEquals("false", get().get("connectionSecure"));
+	}
+
+	/** the launcher runs outside the war, so it holds a copy of the engine's name */
+	@Test
+	public void theAttributeNameIsTheEnginesOwn() {
+		assertEquals(org.frontcache.FrontCacheEngine.CONNECTION_SECURE_ATTRIBUTE, FrontcacheJettyServer.CONNECTION_SECURE_ATTRIBUTE);
 	}
 
 	/** a raw HTTP/1.1 GET from loopback - an HTTP client library would choose some headers for us */

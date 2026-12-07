@@ -902,6 +902,22 @@ public class RequestContext extends ConcurrentHashMap<String, Object> {
             set(CLIENT_TYPE_RULE, ruleName);
     }
 
+    private static final String SCHEME_MISMATCH = "schemeMismatch";
+
+    /**
+     * This request's cache key names one scheme and its origin call uses the other, because a client wrote its own
+     * {@code X-Forwarded-Proto} (see {@code FrontCacheEngine.isSchemeMismatch}). It reads the cache like any request
+     * and writes nothing: an http render stored under the https key - absolute URLs and all - would be what every
+     * https visitor then gets. Carried to the page's include contexts (a copy).
+     */
+    public void setSchemeMismatch() {
+        set(SCHEME_MISMATCH, Boolean.TRUE);
+    }
+
+    public boolean isSchemeMismatch() {
+        return null != get(SCHEME_MISMATCH);
+    }
+
     private static final String WARM_MODE = "warmMode";
     private static final String WARM_RESULT = "warmResult";
 

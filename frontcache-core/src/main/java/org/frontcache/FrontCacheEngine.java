@@ -199,6 +199,28 @@ public class FrontCacheEngine {
 	private static final String PUBLIC_SCHEME_KEY = "front-cache.public-scheme";
 
 	/**
+	 * The scheme origin calls use: {@code match} (the default), {@code http} or {@code https}.
+	 *
+	 * {@code match} calls the origin over the scheme the visitor used, as far as this node can trust
+	 * it - see {@link #isVisitorSecureForOrigin}. {@code http} is the one for a TLS-terminating front
+	 * door in front of a plain-HTTP origin, the usual case; {@code https} for an origin that serves
+	 * nothing else, whatever the visitor used.
+	 */
+	public static final String ORIGIN_SCHEME_KEY = "front-cache.origin-scheme";
+	public static final String ORIGIN_SCHEME_MATCH = "match";
+	private String originScheme = ORIGIN_SCHEME_MATCH;
+
+	/**
+	 * The request attribute the bundled launcher ({@code FrontcacheJettyServer}) sets to a
+	 * {@code Boolean}: whether the CONNECTION it accepted was TLS - recorded before Jetty's
+	 * {@code ForwardedRequestCustomizer} rewrites {@code isSecure()} from {@code X-Forwarded-Proto},
+	 * which it does for any peer. The launcher holds its own copy of the name (it runs outside the
+	 * war); {@code FrontcacheJettyServerTest} pins the two equal. Absent in any other container, whose
+	 * own forwarding configuration then decides {@code isSecure()}, as before.
+	 */
+	public static final String CONNECTION_SECURE_ATTRIBUTE = "org.frontcache.connection-secure";
+
+	/**
 	 * Whether origin calls carry X-Forwarded-Host / X-Forwarded-Proto naming the public site.
 	 *
 	 * Off by default and deliberately so: an origin app with Spring's ForwardedHeaderFilter (or any
@@ -520,19 +542,44 @@ public class FrontCacheEngine {
 		originHost      = FCConfig.getProperty("front-cache.origin-host", "localhost");
 		originHttpPort  = FCConfig.getProperty("front-cache.origin-http-port", "80");
 		originHttpsPort = FCConfig.getProperty("front-cache.origin-https-port", "443");
+		String configuredOriginScheme = FCConfig.getProperty(ORIGIN_SCHEME_KEY, ORIGIN_SCHEME_MATCH);
+		originScheme    = parseOriginScheme(configuredOriginScheme);
+		if (null == originScheme)
+		{
+			logger.error(ORIGIN_SCHEME_KEY + "=" + configuredOriginScheme + " is not 'match', 'http' or 'https' - using 'match'.");
+			originScheme = ORIGIN_SCHEME_MATCH;
+		}
 
 		// Built here, immediately after the values they depend on - so a bad origin-host fails at
 		// startup with a clear message rather than on the first request.
 		buildOriginUrls();
 
 		logger.info("Serving domain " + domain + " from origin " + originHost
-				+ " (http " + originHttpPort + " / https " + originHttpsPort + ")");
+				+ " (http " + originHttpPort + " / https " + originHttpsPort + ", " + ORIGIN_SCHEME_KEY + "=" + originScheme
+				+ (ORIGIN_SCHEME_MATCH.equals(originScheme)
+						? ": the visitor's scheme - X-Forwarded-Proto from a trusted proxy, else the connection)"
+						: ")"));
 
 		loadPublicIdentityConfig();
 
 		EdgeToken.logConfiguration(logger);
 
 		return;
+	}
+
+	/**
+	 * @return {@code match}, {@code http} or {@code https} - blank is {@code match} - or null for anything else
+	 */
+	static String parseOriginScheme(String configured)
+	{
+		String value = (null == configured) ? "" : configured.trim().toLowerCase();
+		if (0 == value.length())
+			return ORIGIN_SCHEME_MATCH;
+
+		if (ORIGIN_SCHEME_MATCH.equals(value) || "http".equals(value) || "https".equals(value))
+			return value;
+
+		return null;
 	}
 
 	/**
@@ -749,8 +796,8 @@ public class FrontCacheEngine {
 	/**
 	 * The origin's base URL, one per scheme, built once at startup.
 	 *
-	 * This depends on exactly one property of a request - {@code isSecure()} - and otherwise only on
-	 * config that cannot change without a reload (which rebuilds the engine). It used to be rebuilt per
+	 * Which one a request gets is {@code front-cache.origin-scheme} - see {@link #getOriginUrl} - and
+	 * otherwise they depend only on config that cannot change without a reload (which rebuilds the engine). It used to be rebuilt per
 	 * call: a StringBuilder, then {@code new URL(...)}, which is a string parse plus a
 	 * URLStreamHandler lookup. And it was called TWICE per request - init() stored it on the context
 	 * and processRequestInternal() computed it again and discarded the stored one.
@@ -773,7 +820,121 @@ public class FrontCacheEngine {
 	}
 
 	private URL getOriginUrl(RequestContext context) {
-		return context.getRequest().isSecure() ? originUrlHttps : originUrlHttp;
+		return isOriginSecure(originScheme, context.getRequest(), context.isWarmRequest(), ClientIpResolver.getInstance())
+				? originUrlHttps : originUrlHttp;
+	}
+
+	/**
+	 * Does this request's origin call go to https? {@code front-cache.origin-scheme}: {@code https} and
+	 * {@code http} say so; {@code match} asks {@link #isVisitorSecureForOrigin}.
+	 */
+	static boolean isOriginSecure(String originScheme, HttpServletRequest servletRequest, boolean warmRequest,
+			ClientIpResolver resolver)
+	{
+		if ("https".equals(originScheme))
+			return true;
+
+		if ("http".equals(originScheme))
+			return false;
+
+		return isVisitorSecureForOrigin(servletRequest, warmRequest, resolver);
+	}
+
+	/**
+	 * {@code front-cache.origin-scheme=match}: did the visitor use https, as far as this node can trust it?
+	 *
+	 * Under the bundled launcher {@code isSecure()} is NOT the answer: Jetty's
+	 * {@code ForwardedRequestCustomizer} sets it from {@code X-Forwarded-Proto} for any peer, so any
+	 * client could send the origin call to the https port - an origin that speaks plain http (the usual
+	 * one behind a TLS-terminating proxy) then fails it, which logs origin errors, counts toward the
+	 * circuit breaker and serves fallbacks on demand. So there {@code X-Forwarded-Proto} counts only from
+	 * a trusted proxy (the rule {@link #resolvePublicProtocol} applies) or on a warm request (loopback
+	 * plus the in-memory token: the warmer sends the key's scheme in it), and otherwise the connection
+	 * the launcher recorded decides. The customizer still sets the scheme the cache key is built from
+	 * ({@code getScheme()}), so a client's header can make the two disagree - {@link #isSchemeMismatch}, and
+	 * such a request writes nothing.
+	 *
+	 * In any other container (filter mode, or the war deployed elsewhere) the attribute is absent and
+	 * {@code isSecure()} is the container's own decision, under its own forwarding configuration -
+	 * unchanged.
+	 */
+	private static boolean isVisitorSecureForOrigin(HttpServletRequest servletRequest, boolean warmRequest,
+			ClientIpResolver resolver)
+	{
+		if (null == servletRequest)
+			return false;
+
+		try {
+			Object connectionSecure = servletRequest.getAttribute(CONNECTION_SECURE_ATTRIBUTE);
+			if (!(connectionSecure instanceof Boolean))
+				return servletRequest.isSecure();
+
+			if (warmRequest || resolver.isTrustedPeer(servletRequest))
+			{
+				String forwarded = forwardedProto(servletRequest);
+				if (null != forwarded)
+					return "https".equals(forwarded);
+			}
+
+			return ((Boolean) connectionSecure).booleanValue();
+		} catch (Exception e) {
+			return false; // recycled request - plain http, the scheme an origin behind a proxy speaks
+		}
+	}
+
+	/**
+	 * Under {@code match}, does this request's cache key name one scheme while its origin call uses the other?
+	 *
+	 * The key's scheme is still the launcher's rewritten {@code getScheme()} - whatever {@code X-Forwarded-Proto}
+	 * any peer sent - while the origin call believes the header only from a trusted proxy. On a node with a trust
+	 * list, a client reaching the node directly with {@code X-Forwarded-Proto: https} therefore gets the https key
+	 * and an http origin call. Stored, that http render (absolute URLs built from the origin's own scheme) would be
+	 * what every https visitor gets. Such a request reads the cache and writes nothing
+	 * ({@link FCUtils#isNoStore}).
+	 *
+	 * Not a mismatch without a trust list: nothing is trusted there, so every request with the https key - the
+	 * front door's and a client's alike - fetches over the connection's scheme, and the entries agree. Nor under
+	 * {@code http} / {@code https}: every key's fetch uses the one scheme. Nor outside the bundled launcher, where
+	 * the container's {@code isSecure()} decides both.
+	 *
+	 * @param keySecure the scheme the cache key is built from is https
+	 */
+	static boolean isSchemeMismatch(String originScheme, HttpServletRequest servletRequest, boolean warmRequest,
+			ClientIpResolver resolver, boolean keySecure)
+	{
+		if (!ORIGIN_SCHEME_MATCH.equals(originScheme) || null == servletRequest || !resolver.hasTrustedProxies())
+			return false;
+
+		try {
+			if (!(servletRequest.getAttribute(CONNECTION_SECURE_ATTRIBUTE) instanceof Boolean))
+				return false;
+		} catch (Exception e) {
+			return false;
+		}
+
+		return keySecure != isVisitorSecureForOrigin(servletRequest, warmRequest, resolver);
+	}
+
+	/**
+	 * @return {@code http} / {@code https} from the leftmost {@code X-Forwarded-Proto} entry, or null when
+	 *         the header is absent or names neither. The caller decides whether the peer may say so.
+	 */
+	private static String forwardedProto(HttpServletRequest servletRequest)
+	{
+		String forwarded = servletRequest.getHeader(FCHeaders.X_FORWARDED_PROTO);
+		if (null == forwarded)
+			return null;
+
+		// "X-Forwarded-Proto: https, http" - the leftmost entry is what the client used
+		int comma = forwarded.indexOf(',');
+		if (-1 < comma)
+			forwarded = forwarded.substring(0, comma);
+
+		forwarded = forwarded.trim();
+		if ("https".equalsIgnoreCase(forwarded) || "http".equalsIgnoreCase(forwarded))
+			return forwarded.toLowerCase();
+
+		return null;
 	}
 
 	/**
@@ -799,18 +960,9 @@ public class FrontCacheEngine {
 		try {
 			if (ClientIpResolver.getInstance().isTrustedPeer(servletRequest))
 			{
-				String forwarded = servletRequest.getHeader(FCHeaders.X_FORWARDED_PROTO);
+				String forwarded = forwardedProto(servletRequest);
 				if (null != forwarded)
-				{
-					// "X-Forwarded-Proto: https, http" - the leftmost entry is what the client used
-					int comma = forwarded.indexOf(',');
-					if (-1 < comma)
-						forwarded = forwarded.substring(0, comma);
-
-					forwarded = forwarded.trim();
-					if ("https".equalsIgnoreCase(forwarded) || "http".equalsIgnoreCase(forwarded))
-						return forwarded.toLowerCase();
-				}
+					return forwarded;
 			}
 		} catch (Exception e) {
 			// recycled request, or a resolver that cannot be built - the connection's own scheme is
@@ -1013,8 +1165,6 @@ public class FrontCacheEngine {
 		context.setPublicHost(getPublicDomain());
 		context.setPublicProtocol(resolvePublicProtocol(servletRequest, protocol));
 
-        context.setOriginURL(getOriginUrl(context));
-
         if (logToHeadersConfig || "true".equalsIgnoreCase(servletRequest.getHeader(FCHeaders.X_FRONTCACHE_TRACE)))
         {
             context.setLogToHTTPHeaders();
@@ -1068,6 +1218,13 @@ public class FrontCacheEngine {
         // otherwise classify the loopback peer, 127.0.0.1. Before setClientType, which leaves a warm
         // request's type alone, and before the guard rules, which a warm request skips.
         WarmRequest.resolve(servletRequest, context);
+
+        // After WarmRequest.resolve: a warm request's X-Forwarded-Proto names the scheme of the key it
+        // warms, and the origin call follows it under origin-scheme=match - see isVisitorSecureForOrigin.
+        context.setOriginURL(getOriginUrl(context));
+        if (isSchemeMismatch(originScheme, servletRequest, context.isWarmRequest(), ClientIpResolver.getInstance(),
+        		"https".equals(protocol)))
+        	context.setSchemeMismatch();
 
         // client type = bot | guest, from conf/bots.conf. After setRequest/setRequestURI above and
         // after the client IP: a rule may read any of them, and the servlet request is still live here.

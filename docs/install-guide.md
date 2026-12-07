@@ -157,6 +157,10 @@ Edit `/opt/frontcache/FRONTCACHE_HOME/conf/frontcache.properties`:
 front-cache.origin-host=app.internal.example.com    # where cache misses go
 front-cache.origin-http-port=8080
 front-cache.origin-https-port=8443
+# match (default): the visitor's scheme - X-Forwarded-Proto from a trusted proxy, else the
+# connection. http: a TLS-terminating front door in front of a plain-HTTP origin. https: an
+# origin that serves only https.
+#front-cache.origin-scheme=http
 
 front-cache.default-domain=www.example.com
 front-cache.api-key=CHANGE_ME                      # guards the management API
@@ -197,6 +201,10 @@ api key — that is expected, and is exactly why this works as a health check wi
    (or its permanent legacy alias `/hystrix.stream`); it is a Server-Sent-Events stream. Set
    `front-cache.http-port` / `front-cache.https-port` to the ports **clients** see (80/443), not
    9080, or redirects will send users to `:9080`.
+   List the proxy in `front-cache.client-ip.trusted-proxies` (`127.0.0.1/32,::1/128` for an nginx on
+   the node): `X-Forwarded-Proto` counts only from a trusted peer, both for the scheme of a redirect
+   and for which of the origin's two ports a cache miss is fetched from. An origin that speaks
+   plain http whatever the visitor used wants `front-cache.origin-scheme=http`.
    A worked nginx front door — a two-container compose stack, or a script for a VM — is in
    [edge-examples/front-door](https://github.com/eternita/edge-examples/tree/main/front-door).
 2. Move DNS to the Frontcache host, and restrict the origin so only Frontcache can reach it.
