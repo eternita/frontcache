@@ -114,6 +114,42 @@ public class StandaloneDashboardStreamTests extends TestsBase {
 			webClient.getPage(TestConfig.FRONTCACHE_STANDALONE_TEST_BASE_URI_LOCALHOST + "common/jsp-read/a.jsp");
 	}
 
+	/**
+	 * The Guard card's frame (2.15.0): requests a guard rule refuses never reach a command, so no command frame counts
+	 * them - the FrontcacheGuard frame does. The standalone node's ratelimit-e2e rule (3 per 2 s on /common/rate-limit/)
+	 * refuses some of a burst of 8; each arrival is counted as exactly one outcome.
+	 */
+	@Test
+	public void streamEmitsAGuardFrameCountingWhatTheGuardRefused() throws Exception
+	{
+		webClient.getOptions().setThrowExceptionOnFailingStatusCode(false);
+		for (int i = 0; i < 8; i++)
+			webClient.getPage(TestConfig.FRONTCACHE_STANDALONE_TEST_BASE_URI_LOCALHOST + "common/rate-limit/a.jsp");
+
+		List<String> frames = readFrames(STREAM_URL, ApiKeys.TEST_API_KEY_LOCALHOST);
+
+		String guardFrame = null;
+		for (String frame : frames)
+			if (frame.contains("\"type\":\"FrontcacheGuard\""))
+				guardFrame = frame;
+		assertTrue("no FrontcacheGuard frame among " + frames.size() + " frames", null != guardFrame);
+		assertFalse("the guard frame must not be a Hystrix frame: " + guardFrame, guardFrame.contains("HystrixCommand"));
+
+		long rejected = number(guardFrame, "rollingCountRejected");
+		assertTrue("the rate rule's 429s are not counted as rejected: " + guardFrame, 1 <= rejected);
+		assertTrue("8 arrivals at least: " + guardFrame, 8 <= number(guardFrame, "requestCount"));
+		assertEquals("the outcomes add up to arrivals: " + guardFrame, number(guardFrame, "requestCount"),
+				number(guardFrame, "rollingCountPassed") + number(guardFrame, "rollingCountSlowed") + rejected
+						+ number(guardFrame, "rollingCountChallenged") + number(guardFrame, "rollingCountRedirected"));
+	}
+
+	private static long number(String frame, String key)
+	{
+		java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"" + key + "\":(-?\\d+)").matcher(frame);
+		assertTrue("no " + key + " in " + frame, m.find());
+		return Long.parseLong(m.group(1));
+	}
+
 	@Test
 	public void streamEmitsCommandAndThreadPoolFrames() throws Exception
 	{

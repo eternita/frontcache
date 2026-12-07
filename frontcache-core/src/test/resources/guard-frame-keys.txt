@@ -1,0 +1,25 @@
+# The FrontcacheGuard frame's keys, in the order FcDashboardJson.guardFrame writes them (2.15.0).
+# The console's Guard card reads these; requestCount, the window key and reportingHosts are the
+# command frame's names on purpose (the console's rate arithmetic and a console plugin's cluster line read them).
+# A key removed or renamed here blanks a figure on the card of every console that reads it - add, never rename.
+type
+name
+group
+currentTime
+requestCount
+refusedPercentage
+rollingCountPassed
+rollingCountSlowed
+rollingCountRejected
+rollingCountChallenged
+rollingCountRedirected
+rollingCountDryRun
+rollingCountRuleErrors
+rules
+rulesDryRun
+heldNow
+latencyHeldCount
+latencyHeld_mean
+latencyHeld
+propertyValue_metricsRollingStatisticalWindowInMilliseconds
+reportingHosts

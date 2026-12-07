@@ -603,6 +603,8 @@ public class GuardRuleEngine {
 			} catch (Throwable e) {
 				// fail open: a broken predicate degrades to "Frontcache as usual", never to a 500
 				logger.error("Guard rule '" + rule.getName() + "' failed to evaluate - ignoring it for this request", e);
+				if (countHits)
+					GuardTraffic.ruleError(context); // the Guard card's one red
 				continue;
 			}
 

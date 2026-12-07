@@ -88,7 +88,10 @@ public class GuardRule {
 				if (!predicate.test(context))
 					return false;
 		} catch (PredicateUndecided e) {
-			return false; // a plugin's predicate had no answer: the rule does not match, negated or not
+			// a plugin's predicate had no answer: the rule does not match, negated or not - and the Guard card counts a
+			// rule error (GuardTraffic ignores a probe)
+			GuardTraffic.ruleError(context);
+			return false;
 		}
 
 		return true;

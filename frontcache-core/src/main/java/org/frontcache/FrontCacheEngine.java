@@ -76,6 +76,7 @@ import org.frontcache.guard.GuardHold;
 import org.frontcache.guard.GuardOutcome;
 import org.frontcache.guard.GuardRule;
 import org.frontcache.guard.GuardRuleEngine;
+import org.frontcache.guard.GuardStep;
 import org.frontcache.core.FCUtils;
 import org.frontcache.core.ApacheFcHttpClient;
 import org.frontcache.core.FcHttpClient;
@@ -1337,41 +1338,12 @@ public class FrontCacheEngine {
 			CoreEvents.guardMatched(context, dryRunRule.getName(), GuardAction.DISPOSITION_DRY_RUN, 0);
 		}
 
-		if (guardOutcome.isTerminal())
-		{
-			// delay:<d> => <answer>: parked without a thread, answered by GuardHold when its time is up - or now, past a
-			// bound (never an allow)
-			long hold = guardOutcome.getHoldMillis();
-			if (0 < hold && GuardHold.getInstance().park(context, guardOutcome.getHoldRule().getName(), hold,
-					heldMillis -> applyGuardAction(context, guardOutcome, heldMillis)))
-				return;
-
-			applyGuardAction(context, guardOutcome, 0);
-			return;
-		}
-
-		// delay:<d> alone, the slow lane, and a pace's turn: parked without a thread, then dispatched again by GuardHold and
-		// served above - or served now, past a bound (the slow lane is a brake on cheap clients, not worth refusing a
-		// person over). A pace past a full bound is its else instead: a pace that let the excess through when the node
-		// is full would reward the concurrent client it is for.
-		long slowLane = guardOutcome.getHoldMillis();
-		if (0 < slowLane)
-		{
-			GuardHold.Parking parking = GuardHold.getInstance().holdThenServe(context, guardOutcome.getHoldRule().getName(),
-					slowLane, context::setGuardHeldMillis);
-			if (GuardHold.Parking.PARKED == parking)
-				return;
-
-			GuardOutcome refusal = (GuardHold.Parking.FULL == parking) ? guardRuleEngine.paceRefusal(guardOutcome, context) : null;
-			if (null != refusal)
-			{
-				context.setGuardSummary(refusal.logSummary());
-				applyGuardAction(context, refusal, 0);
-				return;
-			}
-		}
-
-		serve(context);
+		// answered now, its answer held, held then served (released into the top of this method), or served now - and,
+		// on each path, the request's one Guard-card outcome (GuardTraffic)
+		if (GuardStep.settle(context, guardOutcome, GuardHold::getInstance,
+				passed -> guardRuleEngine.paceRefusal(passed, context),
+				(outcome, heldMillis) -> applyGuardAction(context, outcome, heldMillis)))
+			serve(context);
 		return;
 	}
 

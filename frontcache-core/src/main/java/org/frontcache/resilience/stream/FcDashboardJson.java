@@ -20,6 +20,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ThreadPoolExecutor;
 
+import org.frontcache.FrontCacheEngine;
+import org.frontcache.guard.GuardHold;
+import org.frontcache.guard.GuardRule;
+import org.frontcache.guard.GuardRuleEngine;
+import org.frontcache.guard.GuardTraffic;
 import org.frontcache.resilience.FcCommandConfig;
 import org.frontcache.resilience.FcCommandMetrics;
 import org.frontcache.resilience.FcEventType;
@@ -51,8 +56,17 @@ public class FcDashboardJson {
 
 	private FcDashboardJson() { }
 
+	/** The guard frame's {@code type} - not a Hystrix type, so a consumer that does not know it drops it. */
+	public static final String GUARD_FRAME_TYPE = "FrontcacheGuard";
+
+	/** The guard frame's {@code name}, and the Guard card's {@code data-command}. */
+	public static final String GUARD_FRAME_NAME = "Guard";
+
 	/**
-	 * One frame per command plus one per thread pool.
+	 * The guard frame (when a request has reached the guard), then one frame per command, then one per thread pool.
+	 *
+	 * The guard frame is first so that a diff of two frames reads in the order a request takes; the console places
+	 * the card by CSS, not by the order on the wire.
 	 *
 	 * Thread-pool frames are NOT filtered by anything. A pool is a node-level resource shared by every
 	 * THREAD-isolated command, so there is no per-domain answer to give - the old code compared the pool
@@ -62,6 +76,10 @@ public class FcDashboardJson {
 	public static List<String> frames()
 	{
 		List<String> frames = new ArrayList<String>();
+
+		GuardTraffic guard = GuardTraffic.existingInstance();
+		if (null != guard)
+			frames.add(guardFrame(guard));
 
 		for (FcCommandMetrics metrics : FcCommandMetrics.all())
 			frames.add(commandFrame(metrics));
@@ -163,6 +181,84 @@ public class FcDashboardJson {
 		// presence and ignores anything it does not know.
 		lastField(json, "rollingCountBudgetOverrunObserved",
 				metrics.getRollingCount(FcEventType.BUDGET_OVERRUN_OBSERVED));
+
+		json.append('}');
+		return json.toString();
+	}
+
+	/**
+	 * The Guard card's frame (2.15.0): what arrived at the guard in the window and what became of it.
+	 *
+	 * NOT a {@code HystrixCommand}: the guard is not a command (no breaker, no command events - see
+	 * {@link GuardTraffic}), and a Hystrix consumer must not merge it as one. Its own type is the compatible change -
+	 * an older console, a Turbine or a vendored Hystrix dashboard dispatches on {@code type} and drops it. Its key set
+	 * is frozen by {@code guard-frame-keys.txt}.
+	 *
+	 * {@code requestCount}, the window key and {@code reportingHosts} carry the command frame's names on purpose: the
+	 * rate arithmetic in the console's {@code Circuit.update} and a console plugin's cluster line read exactly those three. Here
+	 * {@code requestCount} is arrivals - the five outcomes, which add up.
+	 */
+	public static String guardFrame(GuardTraffic guard)
+	{
+		long passed = guard.getRolling(GuardTraffic.Count.PASSED);
+		long slowed = guard.getRolling(GuardTraffic.Count.SLOWED);
+		long rejected = guard.getRolling(GuardTraffic.Count.REJECTED);
+		long challenged = guard.getRolling(GuardTraffic.Count.CHALLENGED);
+		long redirected = guard.getRolling(GuardTraffic.Count.REDIRECTED);
+		long arrivals = passed + slowed + rejected + challenged + redirected;
+		long refused = rejected + challenged + redirected;
+
+		int rules = 0;
+		int rulesDryRun = 0;
+		// existingInstance(): a frame must never be what starts the node
+		FrontCacheEngine engine = FrontCacheEngine.existingInstance();
+		GuardRuleEngine guardRules = (null == engine) ? null : engine.getGuardRuleEngine();
+		if (null != guardRules)
+			for (GuardRule rule : guardRules.getRules())
+			{
+				rules++;
+				if (rule.isDryRun())
+					rulesDryRun++;
+			}
+
+		// never builds the parking lot: a node with no delay: rule has none
+		GuardHold hold = GuardHold.existingInstance();
+
+		FcCommandMetrics.LatencySnapshot held = guard.heldSnapshot();
+
+		StringBuilder json = new StringBuilder(1024);
+		json.append('{');
+
+		field(json, "type", GUARD_FRAME_TYPE);
+		field(json, "name", GUARD_FRAME_NAME);
+		field(json, "group", guard.getGroup());
+		field(json, "currentTime", System.currentTimeMillis());
+
+		field(json, "requestCount", arrivals);
+		// slowed requests were served - not refusals
+		field(json, "refusedPercentage", (0 == arrivals) ? 0 : (refused * 100) / arrivals);
+
+		field(json, "rollingCountPassed", passed);
+		field(json, "rollingCountSlowed", slowed);
+		field(json, "rollingCountRejected", rejected);
+		field(json, "rollingCountChallenged", challenged);
+		field(json, "rollingCountRedirected", redirected);
+		field(json, "rollingCountDryRun", guard.getRolling(GuardTraffic.Count.DRY_RUN));
+		field(json, "rollingCountRuleErrors", guard.getRolling(GuardTraffic.Count.RULE_ERROR));
+
+		field(json, "rules", rules);
+		field(json, "rulesDryRun", rulesDryRun);
+		field(json, "heldNow", (null == hold) ? 0 : hold.getHeld());
+
+		// how long slowed requests and held answers waited - the guard's own decision time is microseconds and is not
+		// here. latencyHeldCount says whether anything was held: 0 is "nothing held", which a 0 mean cannot tell apart
+		field(json, "latencyHeldCount", held.getCount());
+		field(json, "latencyHeld_mean", held.getMean());
+		percentiles(json, "latencyHeld", held.getPercentiles());
+
+		// the ring's own window - Input-Request's when it was built - which the console divides by for the rate
+		field(json, "propertyValue_metricsRollingStatisticalWindowInMilliseconds", guard.getRollingStatsMs());
+		lastField(json, "reportingHosts", 1);
 
 		json.append('}');
 		return json.toString();
