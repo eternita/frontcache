@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="580" viewBox="0 0 1040 580" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <style>
+      .box   { stroke: #6b6b6b; stroke-width: 1.5; }
+      .title { font-size: 28px; fill: #2b2b2b; text-anchor: middle; }
+      .sub   { font-size: 13px; fill: #555; text-anchor: middle; font-style: italic; }
+      .col   { font-size: 13px; font-weight: bold; fill: #2b2b2b; text-anchor: middle; }
+      .colsub{ font-size: 12px; fill: #444; text-anchor: middle; }
+      .lbl   { font-size: 13px; font-weight: bold; text-anchor: middle; }
+      .small { font-size: 11px; fill: #444; text-anchor: middle; }
+      .mono  { font-family: Menlo, Consolas, monospace; font-size: 11px; fill: #444; text-anchor: middle; }
+      .pill  { fill: #fff; stroke: #c07a36; stroke-width: 1.5; }
+      .pillt { font-size: 14px; font-weight: bold; fill: #2b2b2b; text-anchor: middle; }
+      .chip  { font-size: 11px; font-weight: bold; fill: #fff; text-anchor: middle; }
+    </style>
+  </defs>
+
+  <rect width="1040" height="580" fill="#fff"/>
+
+  <!-- Edge container -->
+  <rect x="226" y="12" width="598" height="545" rx="10" fill="#f6f8fa" stroke="#8a8a8a" stroke-width="1.5" stroke-dasharray="7 5"/>
+  <text x="525" y="47" font-size="22" fill="#2b2b2b" text-anchor="middle"><tspan font-weight="bold">Edge</tspan> = Guard + Frontcache</text>
+
+  <!-- Browser -->
+  <rect class="box" x="20" y="55" width="95" height="485" rx="3" fill="#d4edbc"/>
+  <text class="col" x="67.5" y="292">BROWSER</text>
+  <text class="colsub" x="67.5" y="310">people</text>
+  <text class="colsub" x="67.5" y="325">&amp; bots</text>
+
+  <!-- Origin -->
+  <rect class="box" x="925" y="55" width="95" height="485" rx="3" fill="#5bbaa7"/>
+  <text class="col" x="972.5" y="292">ORIGIN</text>
+  <text class="colsub" x="972.5" y="310" fill="#1f3f39">web app</text>
+
+  <!-- Guard -->
+  <rect class="box" x="240" y="75" width="250" height="370" rx="4" fill="#fbd3a8"/>
+  <text class="title" x="365" y="113">Guard</text>
+  <text class="sub" x="365" y="135">bot management</text>
+
+  <rect class="pill" x="256" y="152" width="218" height="50" rx="6"/>
+  <text class="pillt" x="365" y="173">classify the client</text>
+  <text class="mono" x="365" y="191">bots.conf → client type</text>
+
+  <path d="M365 204 v12 m-5 -5 l5 6 l5 -6" fill="none" stroke="#c07a36" stroke-width="1.5"/>
+
+  <rect class="pill" x="256" y="220" width="218" height="50" rx="6"/>
+  <text class="pillt" x="365" y="241">guard rules</text>
+  <text class="mono" x="365" y="259">first match wins</text>
+
+  <path d="M365 272 v12 m-5 -5 l5 6 l5 -6" fill="none" stroke="#c07a36" stroke-width="1.5"/>
+
+  <rect class="pill" x="256" y="288" width="218" height="50" rx="6"/>
+  <text class="pillt" x="365" y="309">rates · lists · cookies</text>
+  <text class="mono" x="365" y="327">rate:30/1m  @lists/banned.txt</text>
+
+  <path d="M365 340 v12 m-5 -5 l5 6 l5 -6" fill="none" stroke="#c07a36" stroke-width="1.5"/>
+
+  <rect class="pill" x="256" y="356" width="218" height="72" rx="6"/>
+  <text class="pillt" x="365" y="377">one verdict</text>
+  <rect x="263" y="389" width="38" height="20" rx="10" fill="#6aa83b"/><text class="chip" x="282"   y="403">allow</text>
+  <rect x="305" y="389" width="44" height="20" rx="10" fill="#7d5fb2"/><text class="chip" x="327"   y="403">delay</text>
+  <rect x="353" y="389" width="66" height="20" rx="10" fill="#e8892a"/><text class="chip" x="386"   y="403">challenge</text>
+  <rect x="423" y="389" width="44" height="20" rx="10" fill="#cf2f2f"/><text class="chip" x="445"   y="403">reject</text>
+  <text class="small" x="365" y="422">+ trap: a honeypot lists the bot</text>
+
+  <!-- Front Cache -->
+  <rect class="box" x="570" y="75" width="240" height="370" rx="4" fill="#9dd4f3"/>
+  <text class="title" x="690" y="113">Front Cache</text>
+  <text class="sub" x="690" y="135">fragment cache</text>
+
+  <!-- green double arrow -->
+  <polygon points="690,160 722,192 704,192 704,250 722,250 690,282 658,250 676,250 676,192 658,192"
+           fill="#7ab648" stroke="#5a8a33" stroke-width="1.2"/>
+
+  <!-- cache cylinder -->
+  <path d="M598 306 v80 a92 16 0 0 0 184 0 v-80" fill="#7ab648" stroke="#5a8a33" stroke-width="1.2"/>
+  <ellipse cx="690" cy="306" rx="92" ry="16" fill="#8cc75a" stroke="#5a8a33" stroke-width="1.2"/>
+  <text x="690" y="360" font-size="18" font-weight="bold" fill="#1f3312" text-anchor="middle">cache</text>
+  <text class="small" x="690" y="378" fill="#1f3312">pages + includes</text>
+
+  <!-- HTTP Request: browser -> guard -->
+  <text class="lbl" x="177" y="91" fill="#2b2b2b">HTTP Request</text>
+  <polygon points="117,109 204,109 204,95 238,125 204,155 204,141 117,141" fill="#fcc63f" stroke="#a08030" stroke-width="1.2"/>
+
+  <!-- reject -->
+  <text class="lbl" x="177" y="186" fill="#a82222">reject</text>
+  <text class="mono" x="177" y="200">403 · 429</text>
+  <polygon points="238,213 139,213 139,203 117,221 139,239 139,229 238,229" fill="#cf2f2f" stroke="#8c1f1f" stroke-width="1.2"/>
+
+  <!-- challenge -->
+  <text class="lbl" x="177" y="266" fill="#b2610f">challenge</text>
+  <text class="mono" x="177" y="280">proof of work</text>
+  <polygon points="238,293 139,293 139,283 117,301 139,319 139,309 238,309" fill="#e8892a" stroke="#a35d17" stroke-width="1.2"/>
+
+  <!-- slow down -->
+  <text class="lbl" x="177" y="346" fill="#5a3f8c">slow down</text>
+  <text class="mono" x="177" y="360">delay · pace</text>
+  <polygon points="238,373 139,373 139,363 117,381 139,399 139,389 238,389" fill="#7d5fb2" stroke="#55407d" stroke-width="1.2"/>
+
+  <!-- allow: guard -> front cache -->
+  <text class="lbl" x="530" y="186" fill="#3f6e1f">allow</text>
+  <polygon points="492,209 542,209 542,197 568,221 542,245 542,233 492,233" fill="#7ab648" stroke="#5a8a33" stroke-width="1.2"/>
+  <text class="small" x="530" y="262">+ client type</text>
+
+  <!-- front cache -> origin -->
+  <text class="small" x="872" y="232">cache miss,</text>
+  <text class="small" x="872" y="246">dynamic include</text>
+  <polygon points="812,258 897,258 897,248 921,266 897,284 897,274 812,274" fill="#cf2f2f" stroke="#8c1f1f" stroke-width="1.2"/>
+
+  <!-- HTTP Response: front cache -> browser, under the guard -->
+  <polygon points="704,447 704,519 151,519 151,533 117,505 151,477 151,491 676,491 676,447" fill="#fcc63f" stroke="#a08030" stroke-width="1.2"/>
+  <text class="lbl" x="177" y="469" fill="#2b2b2b">HTTP Response</text>
+</svg>

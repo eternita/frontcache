@@ -6,7 +6,7 @@
 |-----------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------|
 | **See it on YouTube** | [Concept Intro (5min)](https://www.youtube.com/watch?v=Kjyeih0d9qY),  [Demo with www.hobbyray.com (13min)](https://www.youtube.com/watch?v=5RcZPcZgwFI) |
 | **See the payoff**    | [Value proposition](docs/value.md) — measured A/B on 100k real requests                                                                                 |
-| **Bot Management**    | [Guard rules](guard-getting-started.md) — reject junk traffic and rate-limit one loud client before either costs anything                               |
+| **Bot Management**    | [Guard rules](docs/guard-getting-started.md) — reject junk traffic and rate-limit one loud client before either costs anything                               |
 | **Understand it**     | [Concepts](docs/concept.md) — fragment caching, request lifecycle, ...                                                                                  |
 | **Install it**        | [Downloads](docs/downloads.md) — [Install guide](docs/install-guide.md) — library, archive, installer script, or container                              |
 | **Choose a topology** | [Deployment use cases](docs/deployment-usecases.md) — filter, standalone proxy, or multi-region                                                         |
@@ -39,6 +39,8 @@ challenge-verify | uri~^/fc-x/challenge/verify ; rate:10/1m | reject:429
 search-challenge | uri~^/search ; client-type:guest ; !cookie-hmac:fc_pass ; rate:30/1m | challenge pow
 ```
 
+
+![Alt](docs/images/edge-how-it-works.png "Edge = Guard + Frontcache")
 
 ![Alt](docs/images/how-it-works-details.png "Frontcache overview")
 
