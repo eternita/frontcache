@@ -484,10 +484,15 @@ var FcDashboard = (function () {
 	/**
 	 * Where a circuit card has its error percentage and counters: how many arrived in the window, and the share
 	 * of them passed on to Input-Request. The rest is in the table below.
+	 *
+	 * Two columns at the card's right edge - the labels aligned left, the figures right (fc-guard-grid); each
+	 * line's element is display:contents, so its label and figure are the grid's cells.
 	 */
 	function guardHeadline(frame) {
 
 		var node = el("div", "fc-counters fc-guard-headline");
+		var grid = el("div", "fc-guard-grid");
+		node.appendChild(grid);
 
 		var arrivals = integer(frame, "requestCount");
 		var passed = integer(frame, "rollingCountPassed");
@@ -495,15 +500,18 @@ var FcDashboard = (function () {
 
 		var line = function (className, label, value, suffix, title) {
 			var div = el("div", className);
-			div.title = title;
-			div.appendChild(el("span", "fc-smaller", label));
-			div.appendChild(el("span", "fc-value", show(value) + suffix));
-			node.appendChild(div);
+			// on the cells too: an element with display:contents has no box to hover
+			var labelNode = el("span", "fc-smaller", label);
+			var valueNode = el("span", "fc-value", show(value) + suffix);
+			div.title = labelNode.title = valueNode.title = title;
+			div.appendChild(labelNode);
+			div.appendChild(valueNode);
+			grid.appendChild(div);
 		};
 
-		line("fc-guard-arrived", "Arrived: ", arrivals, "",
+		line("fc-guard-arrived", "Arrived:", arrivals, "",
 				"Requests that reached the guard in the window: Passed + Plugin + Rejected + Challenged + Redirected");
-		line("fc-guard-passed-share", "Passed: ", passedShare, " %",
+		line("fc-guard-passed-share", "Passed:", passedShare, " %",
 				"Passed / Arrived - the share passed on to the cache and the origin, Input-Request");
 
 		return node;

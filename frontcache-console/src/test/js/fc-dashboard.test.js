@@ -215,8 +215,8 @@ test("the Guard card shows what became of each arrival", () => {
 	assert.match(card.find("fc-name").title, /Passed ≈ Input-Request/);
 
 	// where a circuit card has its error percentage: how many arrived, and the share passed on (301 / 412)
-	assert.strictEqual(card.find("fc-guard-arrived").textContent, "Arrived: 412");
-	assert.strictEqual(card.find("fc-guard-passed-share").textContent, "Passed: 73 %");
+	assert.strictEqual(card.find("fc-guard-arrived").textContent, "Arrived:412");
+	assert.strictEqual(card.find("fc-guard-passed-share").textContent, "Passed:73 %");
 	assert.strictEqual(card.find("fc-error-percentage"), null, "no refused percentage");
 	assert.deepStrictEqual(
 		["fc-guard-passed", "fc-guard-plugin", "fc-guard-slowed", "fc-guard-rejected", "fc-guard-challenged", "fc-guard-errors"].map(counter),
@@ -283,8 +283,8 @@ test("a guard frame missing every number still draws a card, of dashes", () => {
 	send(panel, { type: "FrontcacheGuard", name: "Guard" });
 
 	const card = guardCardOf(panel);
-	assert.strictEqual(card.find("fc-guard-arrived").textContent, "Arrived: -");
-	assert.strictEqual(card.find("fc-guard-passed-share").textContent, "Passed: - %");
+	assert.strictEqual(card.find("fc-guard-arrived").textContent, "Arrived:-");
+	assert.strictEqual(card.find("fc-guard-passed-share").textContent, "Passed:- %");
 	assert.strictEqual(card.find("fc-guard-passed").textContent, "-");
 	assert.strictEqual(card.find("fc-rate").textContent, "Host: 0.0/s");
 	assert.deepStrictEqual(bubblesOf(card).map((bubble) => bubble.getAttribute("r")), ["5", "5"]);
@@ -297,12 +297,12 @@ test("a guard frame missing every number still draws a card, of dashes", () => {
 test("Passed % is of Arrived, and nothing arrived is a dash, not 0 %", () => {
 	const panel = newPanel();
 	send(panel, guardFrame({ requestCount: 141, rollingCountPassed: 47 }));
-	assert.strictEqual(guardCardOf(panel).find("fc-guard-passed-share").textContent, "Passed: 33 %");
+	assert.strictEqual(guardCardOf(panel).find("fc-guard-passed-share").textContent, "Passed:33 %");
 
 	send(panel, guardFrame({ requestCount: 0, rollingCountPassed: 0, rollingCountPlugin: 0, rollingCountRejected: 0,
 		rollingCountChallenged: 0, rollingCountRedirected: 0 }));
-	assert.strictEqual(guardCardOf(panel).find("fc-guard-arrived").textContent, "Arrived: 0");
-	assert.strictEqual(guardCardOf(panel).find("fc-guard-passed-share").textContent, "Passed: - %");
+	assert.strictEqual(guardCardOf(panel).find("fc-guard-arrived").textContent, "Arrived:0");
+	assert.strictEqual(guardCardOf(panel).find("fc-guard-passed-share").textContent, "Passed:- %");
 });
 
 test("two sparklines to match the bubbles, on one scale: arrivals dashed, what was passed solid over it", () => {

@@ -203,6 +203,9 @@
    line as the cards beside it; a blank status line then puts its table where theirs are. */
 .fc-dashboard .fc-guard .fc-counters {
 	min-height: 3lh;
+	/* Bootstrap's global border-box would count the 10px padding-bottom inside the 3lh, and the card's rate line
+	   and table sat 10px above the cards beside it on the console (a page without Bootstrap measured level) */
+	box-sizing: content-box;
 }
 
 .fc-dashboard .fc-error-percentage {
@@ -276,6 +279,26 @@
    is the latency table's (.fc-latency): black figures, the only red a rule error (set by the script). */
 .fc-dashboard .fc-guard-headline {
 	cursor: default;
+}
+
+/* Labels left, figures right, as two columns kept to the card's right edge. */
+.fc-dashboard .fc-guard-grid {
+	display: inline-grid;
+	grid-template-columns: auto auto;
+	column-gap: 8px;
+	align-items: baseline;
+}
+
+.fc-dashboard .fc-guard-grid > div {
+	display: contents;
+}
+
+.fc-dashboard .fc-guard-grid .fc-smaller {
+	justify-self: start;
+}
+
+.fc-dashboard .fc-guard-grid .fc-value {
+	justify-self: end;
 }
 
 .fc-dashboard .fc-guard-headline .fc-smaller {
