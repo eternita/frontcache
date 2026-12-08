@@ -30,6 +30,56 @@ Two things have to line up or every page is empty:
 > whole fleet. Loopback, internal network, ssh tunnel, or an authenticating proxy in front.
 > Never public.
 
+### The realtime monitor's Guard card
+
+The realtime monitor shows one row of cards per node, in the order a request travels:
+`Guard | Cache-Input | Cache-Include | Warm-Request | Cache-Hit | Cache-Miss | Cache-Bypass`.
+`Cache-Input` and `Cache-Include` were `Input-Request` and `Include-Request` before 2.15.0; a 2.15.0
+console puts an older node's cards in the same places.
+The **Guard** card (2.15.0 on both the node and the console) is the only place that shows what the
+guard refused: a request a guard rule answers never reaches `Cache-Input` or any other card, so
+during a scraper wave the rest of the row can look quiet.
+
+- **Its rate is arrivals**: every top-level request that reached the guard. Includes and the cache
+  warmer's requests are not counted; the node sends them to itself. Above the rate, where a circuit
+  card has its error percentage, **Arrived** is how many arrived in the window and **Passed** the
+  share of them passed on to `Cache-Input`.
+- **Each arrival is counted once, as what became of it**: *Passed* (on to the cache and the origin,
+  which is `Cache-Input`), *Plugin* (a plugin's own path, `/fc-x/<id>/`: the challenge page, its
+  scripts, the presence beacon), *Rejected*, *Challenged* and *Redirected*. The table at the foot of
+  the card, where a circuit card has its latency table, shows all but *Redirected*, which is in
+  *Arrived* and in Prometheus.
+- **Two counts in the table are not outcomes** and add to nothing. *Slowed* is every request a rule
+  held: `delay:`, a `pace:` turn, or a held answer such as `delay:2s => reject:403`, whatever the
+  answer was, so a held reject is both *Rejected* and *Slowed*. *Errors* are rule evaluations the
+  guard skipped because a predicate failed (it fails open, rule by rule), the only figure on the
+  card ever drawn red. Dry-run matches are in the stream but not on the card.
+- **Two bubbles**, one inside the other, on the same scale as the circuit cards' bubbles. The outer,
+  yellow one is every arrival. The inner, green one is *Passed*, so it is the size of
+  `Cache-Input`'s bubble. The yellow ring around it is what never reached `Cache-Input`:
+  refused, or handed to a plugin. **No bubble is ever red for refusals**: a guard turning away
+  half of an attack is working. The outer bubble is red only when a rule errored.
+- **Two sparklines, matching the bubbles**, on one scale: arrivals per second dashed, passed per
+  second solid. A wave shows as the dashed line pulling away above the solid one.
+
+The Guard card and `Cache-Input` should agree, over the same window:
+
+```
+Passed + Plugin + Rejected + Challenged + Redirected  =  Guard arrivals   (the Guard card's rate)
+Passed                                                ≈  Cache-Input
+```
+
+The second line is close but not exact. A request held by `delay:` alone or a `pace:` turn is
+counted as *Passed* when the guard decides it, and it reaches `Cache-Input` only when it is
+released, up to its `max-wait` later. A difference between the two cards is therefore not a bug in
+either one. On a node running the challenge plugin, *Plugin* can be as large as *Passed*.
+
+A console and its nodes may upgrade in either order. A node before 2.15.0 sends no guard data, so
+its row starts at `Input-Request` as before. A console before 2.15.0 ignores the guard data. The
+same numbers are in Prometheus as `frontcache_guard_requests_total{outcome}` (`passed`, `plugin`,
+`rejected`, `challenged`, `redirected`), `frontcache_guard_slowed_total` and
+`frontcache_guard_rule_errors_total` (§2).
+
 ---
 
 ## 2. Prometheus + Grafana — `/fc-metrics`
@@ -122,6 +172,9 @@ The node streams the same resilience numbers as Server-Sent Events at
 **`/fc-dashboard.stream`**, and at the pre-2.7 **`/hystrix.stream`**, which is kept
 indefinitely. The JSON is unchanged and pinned — including the `"type":"HystrixCommand"`
 literal — precisely so an external Hystrix Dashboard or Turbine can keep reading it.
+As of 2.15.0 the stream also carries one frame of a type of its own, `"type":"FrontcacheGuard"`
+(the console's Guard card, §1). A Hystrix Dashboard or Turbine skips a type it does not know, so it
+reads the stream as before.
 
 - Requires the node's api key; a missing or wrong one is a `401`.
 - Management-port rule applies, as above.

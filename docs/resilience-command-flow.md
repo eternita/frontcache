@@ -20,13 +20,13 @@ dashboard and `/fc-metrics` show the new names. See [the renames](#renamed-comma
 The outer wrapper. `FrontCacheEngine.processRequest` runs every request through it.
 
 - Group key = the request domain; command key is **one of two**, chosen per request:
-  `Input-Request` for client traffic, `Include-Request` for an `<fc:include>` arriving back
+  `Cache-Input` for client traffic, `Cache-Include` for an `<fc:include>` arriving back
   through this node's own front door. `FC_Total.commandKeyFor` reads the request type `init()`
   already computed — the same `toplevel` / `include` / `include-async` the request log prints,
   derived from whether the caller sent `x-frontcache-request-id`. No new header.
 - **Each key owns its own breaker, bulkhead and time limiter**, so includes no longer consume
   the permits meant for client traffic, and the headline traffic number is client traffic alone.
-  On a standalone node fetching includes from the origin, `Include-Request` reads ~0 — that is
+  On a standalone node fetching includes from the origin, `Cache-Include` reads ~0 — that is
   the intended reading, not a broken counter.
 - Runs under a **semaphore** (`execution.isolation.strategy=SEMAPHORE`, a
   Resilience4j `Bulkhead` permit), so it executes on the caller thread, then
@@ -85,7 +85,7 @@ skips the cache entirely, via `FrontCacheEngine`.
 `execution.isolation.strategy` selects which one a command takes, and the two
 behave differently on timeout.
 
-- **Semaphore path** (`Input-Request`, `Include-Request`, `Cache-Hit`) — a circuit breaker wrapping
+- **Semaphore path** (`Cache-Input`, `Cache-Include`, `Cache-Hit`) — a circuit breaker wrapping
   a `Bulkhead` permit, run inline on the request thread. `FC_Total` writes the
   servlet response from its fallback, so it has to stay on that thread. There is no
   `TimeLimiter` here and there cannot be: Resilience4j's takes a `Future`, and
@@ -124,8 +124,8 @@ When a command's `run()` throws or its circuit is open, `FcCommand.execute()` ca
 
 | Command | Group key | Command key | Isolation | Timeout |
 |---|---|---|---|---|
-| `FC_Total` (client request) | request domain | `Input-Request` | semaphore | 20000 ms (observed) |
-| `FC_Total` (include at the front door) | request domain | `Include-Request` | semaphore | inherits `Input-Request` |
+| `FC_Total` (client request) | request domain | `Cache-Input` | semaphore | 20000 ms (observed) |
+| `FC_Total` (include at the front door) | request domain | `Cache-Include` | semaphore | inherits `Cache-Input` |
 | `FC_ThroughCache` | request domain (`front-cache.default-domain` if no context) | `Cache-Hit` | semaphore | 1500 ms (observed) |
 | `FC_ThroughCache_WebFilter` | request domain | `Cache-Miss` | `OriginPool` | 10000 ms |
 | `FC_ThroughCache_HttpClient` | request domain | `Cache-Miss` | `OriginPool` | 10000 ms |
@@ -137,20 +137,25 @@ resources.
 
 ## Renamed command keys
 
-| Through 2.8.0 | 2.9.0 | |
-|---|---|---|
-| `Input-Requests` | `Input-Request` | and it no longer counts this node's own includes |
-| `Include-Requests` | `Include-Request` | split out of the above; a key of its own since 2.9.0 |
-| `Cache-Hits` | `Cache-Hit` | spelling only — still every cache lookup, hit or miss |
-| `Origin-Hits` | `Cache-Bypass` | says what it is: the origin call for a request that never consults the cache |
-| `Cache-Origin-http`<br>`Cache-Origin-filter` | `Cache-Miss` | **two keys combined into one** |
-| `OriginHitsPool` | `OriginPool` | the thread pool, shared by `Cache-Miss` and `Cache-Bypass` |
+| Through 2.8.0 | 2.9.0 - 2.14.x | 2.15.0 | |
+|---|---|---|---|
+| `Input-Requests` | `Input-Request` | `Cache-Input` | and it no longer counts this node's own includes (2.9.0); spelling only (2.15.0) |
+| `Include-Requests` | `Include-Request` | `Cache-Include` | split out of the above, a key of its own since 2.9.0; spelling only (2.15.0) |
+| `Cache-Hits` | `Cache-Hit` | | spelling only — still every cache lookup, hit or miss |
+| `Origin-Hits` | `Cache-Bypass` | | says what it is: the origin call for a request that never consults the cache |
+| `Cache-Origin-http`<br>`Cache-Origin-filter` | `Cache-Miss` | | **two keys combined into one** |
+| `OriginHitsPool` | `OriginPool` | | the thread pool, shared by `Cache-Miss` and `Cache-Bypass` |
+
+2.15.0 renamed the two front-door keys; nothing about either command moved. A 2.15.0 node
+exports `command="Cache-Input"` and `command="Cache-Include"` on its `frontcache_*` series: a
+Prometheus query, recording rule or alert naming `Input-Request` or `Include-Request` needs the
+new name.
 
 **An un-edited `resilience.properties` keeps working.** Each new key inherits its old name's
 settings property by property, the legacy `hystrix.*` prefix included, and so does the pool key.
-The fallback is walked as a **chain**, because the renames stack: on a pre-2.9.0 file
-`Include-Request` falls back to `Input-Request`, which falls back to `Input-Requests` — and only
-the last of those is in the file.
+The fallback is walked as a **chain**, because the split and the renames stack: `Cache-Include`
+falls back to `Include-Request`, then to `Cache-Input`, `Input-Request` and `Input-Requests` — and
+on a pre-2.9.0 file only the last of those is in the file, on a 2.9.0 - 2.14.x one `Input-Request`.
 
 Without that, a renamed key would land on the built-in defaults — `timeout=1000`,
 `maxConcurrentRequests=10`. For an origin call tuned to ten or twenty seconds that is not a

@@ -63,7 +63,7 @@
 /* The circuit boxes: a wrapping row of cards.
    Grid rather than flex, because the number of cards per row has to follow the width
    of the column. A flex row wraps on the cards' base size, so a 4-command circuit
-   (Input-Request / Cache-Hit / Cache-Miss / Cache-Bypass) dropped the last card
+   (Cache-Input / Cache-Hit / Cache-Miss / Cache-Bypass) dropped the last card
    onto a second row as soon as the column was under 4x250px - flex-shrink does not
    help, since wrapping is decided before shrinking. auto-fill + minmax lets the tracks
    give up width so the whole circuit stays on one row; the 200px floor is where the
@@ -100,29 +100,38 @@
 
 	/* Anything the block below does not pin sorts AFTER the known commands, not before them.
 	   The initial value is 0, which put an unrecognised key - a custom command, or one from a
-	   Frontcache newer than this console - at the head of the row, ahead of Input-Request. */
+	   Frontcache newer than this console - at the head of the row, ahead of Cache-Input. */
 	order: 9;
 }
 
 /* custom left-to-right order of the circuit cards (lower number = further left):
 
-     Input-Request, Include-Request, Warm-Request, Cache-Hit, Cache-Miss, Cache-Bypass
+     Guard, Cache-Input, Cache-Include, Warm-Request, Cache-Hit, Cache-Miss, Cache-Bypass
 
-   which is the path a request takes - in at the front door, look in cache, go to the origin.
-   Include-Request sits beside Input-Request because they are the two front-door circuits and
+   which is the path a request takes - the guard first, where a request meets it, then in at the
+   front door, look in cache, go to the origin.
+   The Guard card is pinned by its class, not by data-command: it is the guard's own frame type
+   (FrontcacheGuard, 2.15.0), not a command, so a custom command that happened to be called "Guard"
+   stays a circuit card in its alphabetical place. A node before 2.15.0 sends no guard frame, and its
+   row starts at Input-Request as it always did.
+   Cache-Include sits beside Cache-Input because they are the two front-door circuits and
    an operator reads them together. Warm-Request is the third front-door circuit - the cache
    warmer's own requests, zero except during a warm run - and so sits beside them. Commands not
    listed here keep .fc-circuit's order:9 and follow the six, in the alphabetical order
    fc-dashboard.js inserts them in.
 
-   Every superseded spelling is listed beside the name that replaced it. The console is
-   deployed separately from the fleet and reads a MIXED one, so a node that has not upgraded
-   still emits the old key names, and a command that falls through to order:9 would drift to
-   the end of the row - which reads as the dashboard rearranging itself depending on which
-   node you picked. A superseded name takes the position of whatever replaced it, so the row
-   holds still while the fleet upgrades. */
+   Every superseded spelling is listed beside the name that replaced it (Input-Request and
+   Include-Request are 2.9.0-2.14.x's names for Cache-Input and Cache-Include, the plurals
+   older still). The console is deployed separately from the fleet and reads a MIXED one, so a
+   node that has not upgraded still emits the old key names, and a command that falls through to
+   order:9 would drift to the end of the row - which reads as the dashboard rearranging itself
+   depending on which node you picked. A superseded name takes the position of whatever replaced
+   it, so the row holds still while the fleet upgrades. */
+.fc-dashboard .fc-circuit.fc-guard                            { order: 0; }
+.fc-dashboard .fc-circuit[data-command="Cache-Input"]         { order: 1; }
 .fc-dashboard .fc-circuit[data-command="Input-Request"]       { order: 1; }
 .fc-dashboard .fc-circuit[data-command="Input-Requests"]      { order: 1; }
+.fc-dashboard .fc-circuit[data-command="Cache-Include"]       { order: 2; }
 .fc-dashboard .fc-circuit[data-command="Include-Request"]     { order: 2; }
 .fc-dashboard .fc-circuit[data-command="Include-Requests"]    { order: 2; }
 .fc-dashboard .fc-circuit[data-command="Warm-Request"]        { order: 3; }
@@ -155,8 +164,12 @@
 	pointer-events: none;
 }
 
+/* Anything with a tooltip takes the pointer back, or the tooltip never shows: the body's
+   pointer-events:none is inherited, and every counter, rate line and name on a card carries a title
+   that explains it. (It was `span.value` here, a class nothing has, so until 2.15.0 no tooltip on a
+   card was ever shown.) */
 .fc-dashboard .fc-circuit-body a,
-.fc-dashboard .fc-circuit-body span.value {
+.fc-dashboard .fc-circuit-body [title] {
 	pointer-events: auto;
 }
 
@@ -186,6 +199,16 @@
 	display: block;
 	font-weight: 700;
 	cursor: default;
+}
+
+/* The Guard card has two lines (Arrived, Passed %) where a circuit card has three rows of counters (its
+   outcomes are named in its table instead). It keeps their height, so its rate line sits on the same
+   line as the cards beside it; a blank status line then puts its table where theirs are. */
+.fc-dashboard .fc-guard .fc-counters {
+	min-height: 3lh;
+	/* Bootstrap's global border-box would count the 10px padding-bottom inside the 3lh, and the card's rate line
+	   and table sat 10px above the cards beside it on the console (a page without Bootstrap measured level) */
+	box-sizing: content-box;
 }
 
 .fc-dashboard .fc-error-percentage {
@@ -224,6 +247,14 @@
 	margin-top: 6px;
 }
 
+/* One line per cell: "1005 ms" broke into "1005 / ms" at the 200px card floor. Measured: "30000 ms" in
+   every cell still fits a 200px card on one line, and so does the Guard card's outcome table
+   ("Challenged" beside a five-digit count). */
+.fc-dashboard .fc-latency th,
+.fc-dashboard .fc-latency td {
+	white-space: nowrap;
+}
+
 .fc-dashboard .fc-latency th {
 	width: 18%;
 	text-align: right;
@@ -246,6 +277,44 @@
 .fc-dashboard .fc-rejected        { color: purple; }
 .fc-dashboard .fc-bad-request     { color: #20b2aa; }
 
+/* The Guard card's headline, where a circuit card has its error percentage: Arrived and Passed %, each
+   labelled like the Host line below them, the figures the size of that percentage. Its outcome table
+   is the latency table's (.fc-latency): black figures, the only red a rule error (set by the script). */
+.fc-dashboard .fc-guard-headline {
+	cursor: default;
+}
+
+/* Labels left, figures right, as two columns kept to the card's right edge. */
+.fc-dashboard .fc-guard-grid {
+	display: inline-grid;
+	grid-template-columns: auto auto;
+	column-gap: 8px;
+	align-items: baseline;
+}
+
+.fc-dashboard .fc-guard-grid > div {
+	display: contents;
+}
+
+.fc-dashboard .fc-guard-grid .fc-smaller {
+	justify-self: start;
+}
+
+.fc-dashboard .fc-guard-grid .fc-value {
+	justify-self: end;
+}
+
+.fc-dashboard .fc-guard-headline .fc-smaller {
+	font-size: 8pt;
+	color: grey;
+}
+
+/* 12pt on the figures only: the block's own size is what its min-height (3lh, below) is measured in */
+.fc-dashboard .fc-guard-headline .fc-value {
+	font-size: 12pt;
+	font-weight: 700;
+}
+
 /* Navy rather than the vendored dashboard's steelblue. The chart sits BEHIND the card's
    numbers, and .fc-circuit-body carries an rgba(255,255,255,.8) background, so everything
    drawn on the chart is seen through 80% white: an #rrggbb comes out at 204 + 0.2*c. That put
@@ -257,6 +326,13 @@
 	stroke: navy;
 	stroke-width: 1;
 	fill: none;
+}
+
+/* The Guard card's two lines, on one scale, matching its two bubbles: arrivals (the outer, yellow
+   bubble) dashed, what it passed on to Cache-Input (the inner, green one) solid, drawn over it. Both navy, for the reason above; the dash is what tells them apart, and a wave reads
+   as the dashed line pulling away above the solid one. */
+.fc-dashboard .fc-sparkline-arrivals {
+	stroke-dasharray: 4 3;
 }
 
 /* The realtime page is a dashboard, not a page of text: bootstrap's .container caps

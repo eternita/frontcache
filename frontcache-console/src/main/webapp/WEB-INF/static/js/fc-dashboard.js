@@ -170,6 +170,17 @@ var FcDashboard = (function () {
 	var circuitColor = ramp([10, 25, 40, 50], ["green", "#FFCC00", "#FF9900", "red"]);
 	var errorPercentageColor = ramp([0, 10, 35, 50], ["grey", "black", "#FF9900", "red"]);
 
+	/** The Guard card's inner bubble: what it passed on to Cache-Input, in the colour that bubble has when healthy. */
+	var GUARD_PASSED_COLOR = "green";
+
+	/**
+	 * The Guard card's outer bubble: every arrival. Yellow whatever share was refused - the ring of it left
+	 * around the green bubble is what the guard turned away - and red for a rule error only.
+	 */
+	function guardBubbleColor(ruleErrors) {
+		return ruleErrors !== null && ruleErrors > 0 ? "red" : "#FFCC00";
+	}
+
 	/** Bubble radius by request rate: sqrt-scaled over 0..400/s onto 5..125px, as the vendored one was. */
 	function bubbleRadius(rate) {
 		return 5 + 120 * Math.sqrt(clamp(rate, 0, 400) / 400);
@@ -205,38 +216,157 @@ var FcDashboard = (function () {
 		return node;
 	}
 
+	// ---- the frame types this page renders -----------------------------------------------------
+
+	var COMMAND_FRAME = "HystrixCommand";
+
+	/**
+	 * The guard's frame (2.15.0): what arrived at the guard and what became of it. Shaped like a command frame
+	 * where the rate arithmetic reads it - requestCount, the window key, reportingHosts - and nothing else: it
+	 * is not a circuit, and its counters are the guard's outcomes, not Hystrix events. A node before 2.15.0
+	 * sends none, and a console before 2.15.0 drops it as it drops any type it does not know.
+	 */
+	var GUARD_FRAME = "FrontcacheGuard";
+
+	/**
+	 * What a card is keyed by in its row. A command by its name, as always; the guard card by its type as
+	 * well, so a custom command that happened to be called "Guard" would still be a circuit card of its own.
+	 */
+	function cardKey(frame) {
+		return GUARD_FRAME === frame.type ? GUARD_FRAME + "/" + frame.name : frame.name;
+	}
+
+	// ---- the parts every card has --------------------------------------------------------------
+
+	/**
+	 * The chart behind the numbers (one or more bubbles + one sparkline path per series), the name, and the
+	 * data block every frame redraws.
+	 *
+	 * @param lineClasses   one class per sparkline series, in drawing order - the later one is drawn on top
+	 * @param bubbleClasses one class per bubble, in drawing order (null for none), or absent for one bubble.
+	 *                      The first is card.bubble; all of them are card.bubbles.
+	 */
+	function cardShell(card, name, nameTitle, lineClasses, bubbleClasses) {
+
+		card.name = name;
+		card.points = [];
+
+		card.root = el("div", "fc-circuit");
+		card.root.setAttribute("data-command", name);
+
+		var chart = svg("svg", { "class": "fc-circuit-chart" });
+		card.bubbles = (bubbleClasses || [null]).map(function (bubbleClass) {
+			var attributes = { cx: "30%", cy: "30%", r: "5", fill: "green" };
+			if (bubbleClass)
+				attributes["class"] = bubbleClass;
+			var bubble = svg("circle", attributes);
+			chart.appendChild(bubble);
+			return bubble;
+		});
+		card.bubble = card.bubbles[0];
+
+		card.lines = lineClasses.map(function (lineClass) {
+			var line = svg("path", { "class": lineClass, transform: "translate(0,30)" });
+			chart.appendChild(line);
+			return line;
+		});
+		card.root.appendChild(chart);
+
+		card.body = el("div", "fc-circuit-body");
+		card.root.appendChild(card.body);
+
+		// the name never changes, so it is written once rather than on every 500 ms frame
+		var displayName = name.length > 32
+				? name.substring(0, 4) + "..." + name.substring(name.length - 20)
+				: name;
+		var nameNode = el("p", "fc-name", displayName);
+		nameNode.title = nameTitle;
+		card.body.appendChild(nameNode);
+
+		card.data = el("div", "fc-circuit-data");
+		card.body.appendChild(card.data);
+	}
+
+	/**
+	 * The "Cluster:" line, where there is a cluster to add up - see Circuit.update. Keeps the handle
+	 * setClusterRate writes through on the card.
+	 */
+	function appendClusterLine(card, frame, cluster) {
+
+		var clusterRate = cluster ? cluster.ratePerSecond(frame.name) : null;
+
+		// Rebuilt with the rest of the card, so the handle setClusterRate writes through is replaced
+		// here on every frame rather than kept across renders.
+		card.clusterValue = null;
+
+		if (clusterRate !== null) {
+			var line = clusterRateLine(clusterRate, cluster, frame.name);
+			card.clusterValue = line.value;
+			card.data.appendChild(line.node);
+		}
+	}
+
+	/**
+	 * Writes a new cluster total into a card that already has the line, between full renders.
+	 *
+	 * Only the number is touched - not the card, not its own rate, not the sparkline, which stay on
+	 * this node's own 500 ms frame. A null (every member of the cluster now silent) is left alone: the
+	 * line goes when the card is next drawn, which is at most one tick away.
+	 */
+	function setClusterRate(value) {
+
+		if (this.clusterValue && value !== null)
+			this.clusterValue.textContent = round1(value);
+	}
+
+	/**
+	 * Rolls the sparkline window forward one frame and redraws its paths.
+	 *
+	 * Every series of a card shares ONE scale, so two lines on one card can be compared - the gap between the
+	 * Guard card's arrivals and what it passed on is what never reached Cache-Input. A card with one series draws
+	 * exactly what it drew before it had a second.
+	 *
+	 * @param values one per path in card.lines
+	 */
+	function pushSample(card, values) {
+
+		var now = Date.now();
+
+		card.points.push({ v: values, t: now });
+
+		while (card.points.length > SPARKLINE_MAX_POINTS || (card.points.length > 0 && now - card.points[0].t > SPARKLINE_WINDOW_MS))
+			card.points.shift();
+
+		// a lone zero is not a line worth drawing
+		if (card.points.length < 2) {
+			card.lines.forEach(function (line) { line.setAttribute("d", ""); });
+			return;
+		}
+
+		var min = card.points[0].v[0], max = min;
+		card.points.forEach(function (point) {
+			point.v.forEach(function (value) {
+				min = Math.min(min, value);
+				max = Math.max(max, value);
+			});
+		});
+		var span = (max - min) || 1;
+
+		card.lines.forEach(function (line, series) {
+			var d = "";
+			for (var j = 0; j < card.points.length; j++) {
+				var x = SPARKLINE_WIDTH * (1 - (now - card.points[j].t) / SPARKLINE_WINDOW_MS);
+				var y = SPARKLINE_HEIGHT * (1 - (card.points[j].v[series] - min) / span);
+				d += (j === 0 ? "M" : "L") + round1(clamp(x, 0, SPARKLINE_WIDTH)) + "," + round1(y);
+			}
+			line.setAttribute("d", d);
+		});
+	}
+
 	// ---- one circuit card ----------------------------------------------------------------------
 
 	function Circuit(commandName) {
-
-		var self = this;
-
-		self.name = commandName;
-		self.points = [];
-
-		self.root = el("div", "fc-circuit");
-		self.root.setAttribute("data-command", commandName);
-
-		var chart = svg("svg", { "class": "fc-circuit-chart" });
-		self.bubble = svg("circle", { cx: "30%", cy: "30%", r: "5", fill: "green" });
-		self.sparkline = svg("path", { "class": "fc-sparkline", transform: "translate(0,30)" });
-		chart.appendChild(self.bubble);
-		chart.appendChild(self.sparkline);
-		self.root.appendChild(chart);
-
-		self.body = el("div", "fc-circuit-body");
-		self.root.appendChild(self.body);
-
-		// the name never changes, so it is written once rather than on every 500 ms frame
-		var displayName = commandName.length > 32
-				? commandName.substring(0, 4) + "..." + commandName.substring(commandName.length - 20)
-				: commandName;
-		var nameNode = el("p", "fc-name", displayName);
-		nameNode.title = commandName;
-		self.body.appendChild(nameNode);
-
-		self.data = el("div", "fc-circuit-data");
-		self.body.appendChild(self.data);
+		cardShell(this, commandName, commandName, ["fc-sparkline"]);
 	}
 
 	/**
@@ -259,8 +389,6 @@ var FcDashboard = (function () {
 		if (errorPercentage !== null)
 			errorPercentage = Math.round(errorPercentage / reportingHosts * 10) / 10;
 
-		self.rate = ratePerSecond;
-
 		self.data.textContent = "";
 		self.data.appendChild(counters(frame, errorPercentage));
 		self.data.appendChild(rateLine("Host: ", ratePerSecondPerHost, "Total Request Rate per Second per Reporting Host"));
@@ -269,17 +397,7 @@ var FcDashboard = (function () {
 		// on a node's own frame - reportingHosts:1, which is every frame a node sends - it printed the
 		// Host number a second time. It is now rendered only where there is a cluster to add up, and
 		// it is the sum of the members' own rates rather than anything derived from this one frame.
-		var clusterRate = cluster ? cluster.ratePerSecond(frame.name) : null;
-
-		// Rebuilt with the rest of the card, so the handle setClusterRate writes through is replaced
-		// here on every frame rather than kept across renders.
-		self.clusterValue = null;
-
-		if (clusterRate !== null) {
-			var line = clusterRateLine(clusterRate, cluster, frame.name);
-			self.clusterValue = line.value;
-			self.data.appendChild(line.node);
-		}
+		appendClusterLine(self, frame, cluster);
 
 		self.data.appendChild(circuitStatus(frame, reportingHosts));
 		self.data.appendChild(latencyTable(frame, reportingHosts));
@@ -289,55 +407,165 @@ var FcDashboard = (function () {
 		self.bubble.setAttribute("cy", bubbleCentre(ratePerSecondPerHost));
 		self.bubble.setAttribute("fill", circuitColor(errorPercentage));
 
-		self.pushPoint(ratePerSecond);
+		pushSample(self, [ratePerSecond]);
 	};
 
-	/**
-	 * Writes a new cluster total into a card that already has the line, between full renders.
-	 *
-	 * Only the number is touched - not the card, not its own rate, not the sparkline, which stay on
-	 * this node's own 500 ms frame. A null (every member of the cluster now silent) is left alone: the
-	 * line goes when the card is next drawn, which is at most one tick away.
-	 */
-	Circuit.prototype.setClusterRate = function (value) {
+	Circuit.prototype.setClusterRate = setClusterRate;
 
-		if (this.clusterValue && value !== null)
-			this.clusterValue.textContent = round1(value);
-	};
+	// ---- the Guard card ------------------------------------------------------------------------
+	//
+	// Shaped like a circuit card - same size, bubble, sparkline, place in the row (first, by CSS) - but it is
+	// not one: the guard has no breaker, and its counters are what became of each arrival, not Hystrix events.
+	// Every arrival lands in exactly one of passed / plugin / rejected / challenged / redirected; slowed (held,
+	// whatever the answer), dry-run and rule errors are not outcomes and add to nothing.
+	//
+	// Two of everything a circuit card has one of: an outer bubble and a dashed sparkline for what ARRIVED,
+	// an inner bubble and a solid sparkline for what was PASSED - on to Cache-Input; a plugin's /fc-x/ path
+	// never gets there. Both on the circuits' scale, so the inner bubble is the size Cache-Input's is, and
+	// what lies between the two is what the guard turned away, and what it handed to a plugin.
 
-	/** Rolls the sparkline window forward one frame and redraws the path. */
-	Circuit.prototype.pushPoint = function (value) {
+	var GUARD_IDENTITY = "Every top-level request that reached the guard (not a warm request, not an include). "
+			+ "Passed + Plugin + Rejected + Challenged + Redirected = Arrived, this card's rate and its outer bubble (dashed line); "
+			+ "Passed ≈ Cache-Input, its inner bubble (solid line) - a request held by the slow lane reaches Cache-Input when it is released. "
+			+ "Slowed is every request held, whatever its answer, and adds to nothing.";
+
+	function GuardCard(name) {
+		cardShell(this, name, GUARD_IDENTITY,
+				["fc-sparkline fc-sparkline-arrivals", "fc-sparkline fc-sparkline-passed"],
+				["fc-bubble-arrivals", "fc-bubble-passed"]);
+		this.passedBubble = this.bubbles[1];
+		this.root.className += " fc-guard";
+		this.root.setAttribute("data-kind", "guard");
+	}
+
+	GuardCard.prototype.update = function (frame, cluster) {
 
 		var self = this;
-		var now = Date.now();
 
-		self.points.push({ v: value, t: now });
+		var reportingHosts = num(frame, "reportingHosts") || 1;
+		var windowSeconds = (num(frame, "propertyValue_metricsRollingStatisticalWindowInMilliseconds") || 10000) / 1000;
+		var arrivals = Math.max(0, num(frame, "requestCount") || 0);
 
-		while (self.points.length > SPARKLINE_MAX_POINTS || (self.points.length > 0 && now - self.points[0].t > SPARKLINE_WINDOW_MS))
-			self.points.shift();
+		var ratePerSecond = arrivals / windowSeconds;
+		var ratePerSecondPerHost = ratePerSecond / reportingHosts;
 
-		// a lone zero is not a line worth drawing
-		if (self.points.length < 2) {
-			self.sparkline.setAttribute("d", "");
-			return;
-		}
+		var passedPerSecond = Math.max(0, num(frame, "rollingCountPassed") || 0) / windowSeconds;
+		var passedPerSecondPerHost = passedPerSecond / reportingHosts;
 
-		var min = self.points[0].v, max = self.points[0].v;
-		for (var i = 1; i < self.points.length; i++) {
-			min = Math.min(min, self.points[i].v);
-			max = Math.max(max, self.points[i].v);
-		}
-		var span = (max - min) || 1;
+		var ruleErrors = integer(frame, "rollingCountRuleErrors");
 
-		var d = "";
-		for (var j = 0; j < self.points.length; j++) {
-			var x = SPARKLINE_WIDTH * (1 - (now - self.points[j].t) / SPARKLINE_WINDOW_MS);
-			var y = SPARKLINE_HEIGHT * (1 - (self.points[j].v - min) / span);
-			d += (j === 0 ? "M" : "L") + round1(clamp(x, 0, SPARKLINE_WIDTH)) + "," + round1(y);
-		}
+		self.data.textContent = "";
+		self.data.appendChild(guardHeadline(frame));
+		self.data.appendChild(rateLine("Host: ", ratePerSecondPerHost, "Requests arriving at the guard per second per reporting host"));
+		appendClusterLine(self, frame, cluster);
+		// where a circuit card says "Circuit Closed": blank, so the table below sits where theirs do
+		self.data.appendChild(el("div", "fc-circuit-status", "\u00a0"));
+		self.data.appendChild(outcomesTable(frame, ruleErrors));
 
-		self.sparkline.setAttribute("d", d);
+		// Both on the same scale as a circuit's bubble, and concentric (the arrivals' centre): the inner one
+		// is the size Cache-Input's is, and the ring left around it is what never got there.
+		var centre = bubbleCentre(ratePerSecondPerHost);
+
+		self.bubble.setAttribute("r", String(bubbleRadius(ratePerSecondPerHost)));
+		self.bubble.setAttribute("cx", centre);
+		self.bubble.setAttribute("cy", centre);
+		self.bubble.setAttribute("fill", guardBubbleColor(ruleErrors));
+
+		self.passedBubble.setAttribute("r", String(bubbleRadius(passedPerSecondPerHost)));
+		self.passedBubble.setAttribute("cx", centre);
+		self.passedBubble.setAttribute("cy", centre);
+		self.passedBubble.setAttribute("fill", GUARD_PASSED_COLOR);
+
+		pushSample(self, [ratePerSecond, passedPerSecond]);
 	};
+
+	GuardCard.prototype.setClusterRate = setClusterRate;
+
+	/**
+	 * Where a circuit card has its error percentage and counters: how many arrived in the window, and the share
+	 * of them passed on to Cache-Input. The rest is in the table below.
+	 *
+	 * Two columns at the card's right edge - the labels aligned left, the figures right (fc-guard-grid); each
+	 * line's element is display:contents, so its label and figure are the grid's cells.
+	 */
+	function guardHeadline(frame) {
+
+		var node = el("div", "fc-counters fc-guard-headline");
+		var grid = el("div", "fc-guard-grid");
+		node.appendChild(grid);
+
+		var arrivals = integer(frame, "requestCount");
+		var passed = integer(frame, "rollingCountPassed");
+		var passedShare = (arrivals === null || passed === null || arrivals <= 0) ? null : Math.round(passed * 100 / arrivals);
+
+		var line = function (className, label, value, suffix, title) {
+			var div = el("div", className);
+			// on the cells too: an element with display:contents has no box to hover
+			var labelNode = el("span", "fc-smaller", label);
+			var valueNode = el("span", "fc-value", show(value) + suffix);
+			div.title = labelNode.title = valueNode.title = title;
+			div.appendChild(labelNode);
+			div.appendChild(valueNode);
+			grid.appendChild(div);
+		};
+
+		line("fc-guard-arrived", "Arrived:", arrivals, "",
+				"Requests that reached the guard in the window: Passed + Plugin + Rejected + Challenged + Redirected");
+		line("fc-guard-passed-share", "Passed:", passedShare, " %",
+				"Passed / Arrived - the share passed on to the cache and the origin, Cache-Input");
+
+		return node;
+	}
+
+	/**
+	 * What became of each arrival in the window, named - where a circuit card has its latency table, in its
+	 * three rows and its black figures. Let through on the left (on to Cache-Input, or to a plugin), refused
+	 * on the right; the last row is not outcomes: Slowed (held, whatever the answer) and rule errors - the
+	 * guard's one real failure, the only figure ever red. Named on the card, so the panel's legend, which is
+	 * in Hystrix terms, needs no line for it.
+	 *
+	 * Redirected and Dry-run, the rule count, the held-now count and the hold durations stay in the frame (and
+	 * Redirected in the Arrived total); the card does not show them.
+	 */
+	function outcomesTable(frame, ruleErrors) {
+
+		var table = el("table", "fc-latency fc-guard-outcomes");
+		var body = document.createElement("tbody");
+
+		var half = function (tr, className, label, title, value) {
+			var th = el("th", "", label);
+			var td = el("td", className, show(value));
+			if ("fc-guard-errors" === className && value !== null && value > 0)
+				td.style.color = "red";
+			th.title = title;
+			td.title = title;
+			tr.appendChild(th);
+			tr.appendChild(td);
+		};
+
+		var row = function (left, right) {
+			var tr = document.createElement("tr");
+			half.apply(null, [tr].concat(left));
+			half.apply(null, [tr].concat(right));
+			body.appendChild(tr);
+		};
+
+		row(["fc-guard-passed", "Passed", "Passed: on to the cache and the origin - Cache-Input. No enforcing rule acted (no match, an allow, a pace within its rate), or held by delay: or a pace: turn, then served",
+				integer(frame, "rollingCountPassed")],
+			["fc-guard-rejected", "Rejected", "Rejected: a reject:, held or not, or a pace's else past max-wait or a full bound",
+				integer(frame, "rollingCountRejected")]);
+		row(["fc-guard-plugin", "Plugin", "Plugin: let through to a plugin's path, /fc-x/<id>/ - the challenge page, its scripts, the presence beacon. Never reaches Cache-Input",
+				integer(frame, "rollingCountPlugin")],
+			["fc-guard-challenged", "Challenged", "Challenged: sent to a challenge page",
+				integer(frame, "rollingCountChallenged")]);
+		row(["fc-guard-slowed", "Slowed", "Slowed: held by delay:, a pace: turn or a held answer (delay: => reject), whatever its answer - a held reject is Rejected and Slowed. Not an outcome: not in the total",
+				integer(frame, "rollingCountSlowed")],
+			["fc-guard-errors", "Errors", "Rule errors: rule evaluations that threw and were skipped (the guard fails open per rule), and plugin predicates with no answer, in the window. Not an outcome",
+				ruleErrors]);
+
+		table.appendChild(body);
+		return table;
+	}
 
 	function counters(frame, errorPercentage) {
 
@@ -448,15 +676,19 @@ var FcDashboard = (function () {
 
 	function latencyTable(frame, reportingHosts) {
 
-		var percentiles = frame.latencyExecute || {};
+		return latencyRows(reportingHosts > 1 ? "Hosts" : "Host",
+				reportingHosts > 1 ? String(reportingHosts) : "Single",
+				frame.latencyExecute || {}, num(frame, "latencyExecute_mean"), reportingHosts);
+	}
+
+	/** The latency table's three rows; the first cell pair is the card's own (how many hosts). */
+	function latencyRows(firstHeader, firstValue, percentiles, mean, reportingHosts) {
 
 		var perHost = function (value) {
 			if (value === undefined || value === null || isNaN(Number(value)))
 				return "-";
 			return String(Math.floor(Number(value) / reportingHosts));
 		};
-
-		var mean = num(frame, "latencyExecute_mean");
 
 		var table = el("table", "fc-latency");
 		var body = document.createElement("tbody");
@@ -472,9 +704,7 @@ var FcDashboard = (function () {
 
 		var ms = function (value) { return value + " ms"; };
 
-		body.appendChild(row(reportingHosts > 1 ? "Hosts" : "Host",
-				reportingHosts > 1 ? String(reportingHosts) : "Single",
-				"90th", ms(perHost(percentiles["90"]))));
+		body.appendChild(row(firstHeader, firstValue, "90th", ms(perHost(percentiles["90"]))));
 		body.appendChild(row("Median", ms(perHost(percentiles["50"])), "99th", ms(perHost(percentiles["99"]))));
 		body.appendChild(row("Mean", ms(mean === null ? "-" : Math.floor(mean / reportingHosts)),
 				"99.5th", ms(perHost(percentiles["99.5"]))));
@@ -508,18 +738,20 @@ var FcDashboard = (function () {
 
 		var self = this;
 
-		for (var commandName in self.circuits)
-			if (self.circuits.hasOwnProperty(commandName))
-				self.circuits[commandName].setClusterRate(self.cluster.ratePerSecond(commandName));
+		for (var key in self.circuits)
+			if (self.circuits.hasOwnProperty(key))
+				self.circuits[key].setClusterRate(self.cluster.ratePerSecond(self.circuits[key].name));
 	};
 
-	CircuitBoard.prototype.update = function (commandName, frame) {
+	/** Draws a frame on its card - a GuardCard for the guard's frame, a Circuit for a command's. */
+	CircuitBoard.prototype.update = function (frame) {
 
-		var circuit = this.circuits[commandName];
+		var key = cardKey(frame);
+		var circuit = this.circuits[key];
 
 		if (!circuit) {
-			circuit = new Circuit(commandName);
-			this.circuits[commandName] = circuit;
+			circuit = GUARD_FRAME === frame.type ? new GuardCard(frame.name) : new Circuit(frame.name);
+			this.circuits[key] = circuit;
 			this.insertSorted(circuit);
 		}
 
@@ -535,13 +767,27 @@ var FcDashboard = (function () {
 		this.node.style.setProperty("--fc-cards", this.node.children.length);
 	};
 
-	/** Alphabetical, which was the vendored panel's default sort. CSS `order` then pins the known commands. */
+	/**
+	 * Alphabetical, which was the vendored panel's default sort. CSS `order` then pins the known commands.
+	 *
+	 * The guard card goes first in the document too, not only on screen (its CSS order is 0), so the order
+	 * a screen reader or a copy of the page gives is the one the eye gets - the path a request takes.
+	 */
 	CircuitBoard.prototype.insertSorted = function (circuit) {
 
 		var existing = this.node.children;
 
+		if (circuit instanceof GuardCard) {
+			if (existing.length > 0)
+				this.node.insertBefore(circuit.root, existing[0]);
+			else
+				this.node.appendChild(circuit.root);
+			this.syncCardCount();
+			return;
+		}
+
 		for (var i = 0; i < existing.length; i++)
-			if (existing[i].getAttribute("data-command") > circuit.name) {
+			if ("guard" !== existing[i].getAttribute("data-kind") && existing[i].getAttribute("data-command") > circuit.name) {
 				this.node.insertBefore(circuit.root, existing[i]);
 				this.syncCardCount();
 				return;
@@ -551,28 +797,32 @@ var FcDashboard = (function () {
 		this.syncCardCount();
 	};
 
-	CircuitBoard.prototype.remove = function (commandName) {
+	/** @param key the card's key in this row - cardKey(frame) */
+	CircuitBoard.prototype.remove = function (key) {
 
-		var circuit = this.circuits[commandName];
+		var circuit = this.circuits[key];
 		if (!circuit)
 			return;
 
 		this.node.removeChild(circuit.root);
-		delete this.circuits[commandName];
+		delete this.circuits[key];
 		this.syncCardCount();
 	};
+
+	function legendEntries(parent, entries) {
+		entries.forEach(function (entry, index) {
+			if (index > 0)
+				parent.appendChild(document.createTextNode(" | "));
+			parent.appendChild(el("span", entry[0], entry[1]));
+		});
+	}
 
 	function legendNode() {
 
 		var legend = el("div", "fc-legend");
 		legend.appendChild(el("span", "fc-legend-title", "Circuits"));
-		[["fc-success", "Success"], ["fc-short-circuited", "Short-Circuited"], ["fc-bad-request", "Bad Request"],
-		 ["fc-timeout", "Timeout"], ["fc-rejected", "Rejected"], ["fc-failure", "Failure"]]
-			.forEach(function (entry, index) {
-				if (index > 0)
-					legend.appendChild(document.createTextNode(" | "));
-				legend.appendChild(el("span", entry[0], entry[1]));
-			});
+		legendEntries(legend, [["fc-success", "Success"], ["fc-short-circuited", "Short-Circuited"], ["fc-bad-request", "Bad Request"],
+			["fc-timeout", "Timeout"], ["fc-rejected", "Rejected"], ["fc-failure", "Failure"]]);
 
 		return legend;
 	}
@@ -593,6 +843,7 @@ var FcDashboard = (function () {
 		self.board = new CircuitBoard(self.cluster);
 
 		self.root = el("div", "fc-dashboard");
+
 		self.root.appendChild(legendNode());
 
 		var name = el("div", "fc-stream-name", stream.name || stream.url);
@@ -696,12 +947,13 @@ var FcDashboard = (function () {
 
 		// Thread-pool frames ride the same stream. The console has not rendered them since the pool
 		// section was commented out; frontcache_threadpool_* in the Prometheus export is where those
-		// numbers live now.
-		if (!frame || "HystrixCommand" !== frame.type || !frame.name)
+		// numbers live now. Any other type - one from a Frontcache newer than this console - is dropped
+		// the same way, which is what lets a node add a frame type without breaking an older console.
+		if (!frame || (COMMAND_FRAME !== frame.type && GUARD_FRAME !== frame.type) || !frame.name)
 			return;
 
 		if ("true" === String(frame.deleteData)) {
-			self.board.remove(frame.name);
+			self.board.remove(cardKey(frame));
 			if (self.cluster)
 				self.cluster.drop(self.url, frame.name);
 			return;
@@ -709,10 +961,12 @@ var FcDashboard = (function () {
 
 		// The cluster is fed BEFORE the card is drawn, so the line this node's own card shows includes
 		// this node's own contribution. The other order lags one frame behind, per member, forever.
+		// The guard's frame too: it carries the rate fields a command frame does, so a clustered edge's
+		// Guard card gets the whole site's arrival rate - the figure a fleet-wide attack is read by.
 		if (self.cluster)
 			self.cluster.accept(self.url, frame);
 
-		self.board.update(frame.name, frame);
+		self.board.update(frame);
 	};
 
 	/**
@@ -767,7 +1021,8 @@ var FcDashboard = (function () {
 		// exposed for the console's own tests, not for page code
 		_internals: {
 			num: num, ramp: ramp, bubbleRadius: bubbleRadius, addCommas: addCommas,
-			clustersOf: clustersOf,
+			clustersOf: clustersOf, guardBubbleColor: guardBubbleColor,
+			StreamPanel: StreamPanel,
 			resetClusterFactory: function () { clusterFactory = null; }
 		}
 	};

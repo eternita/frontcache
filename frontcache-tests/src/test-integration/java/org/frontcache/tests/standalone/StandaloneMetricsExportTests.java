@@ -74,7 +74,7 @@ public class StandaloneMetricsExportTests extends TestsBase {
 				// The command taxonomy - the part Resilience4j's own metrics do not carry, and the reason
 				// FcCommandMetrics is bridged into Micrometer rather than replaced by it.
 				assertTrue("no command event series:\n" + head(body), body.contains("frontcache_command_events"));
-				assertTrue("Input-Request not exported", body.contains("command=\"Input-Request\""));
+				assertTrue("Cache-Input not exported", body.contains("command=\"Cache-Input\""));
 				assertTrue("Cache-Miss not exported", body.contains("command=\"Cache-Miss\""));
 				assertTrue("success events not exported", body.contains("event=\"success\""));
 
@@ -316,6 +316,36 @@ public class StandaloneMetricsExportTests extends TestsBase {
 				delta(before, after, "frontcache_visitor_requests_total{type=\"customer\"}"));
 		assertTrue("a declared type is a series before its first request:\n" + head(after),
 				after.contains("frontcache_visitor_requests_total{type=\"member-e2e\"}"));
+	}
+
+	/**
+	 * frontcache_guard_requests_total{outcome} (2.15.0): the Guard card's counters, lifetime - every top-level request
+	 * that reached the guard, by what became of it. ratelimit-e2e refuses some of a burst of 8.
+	 */
+	@Test
+	public void scrapeCountsGuardArrivalsByOutcome() throws Exception
+	{
+		webClient.getOptions().setThrowExceptionOnFailingStatusCode(false);
+		String before = scrapeBody();
+
+		for (int i = 0; i < 8; i++)
+			webClient.getPage(TestConfig.FRONTCACHE_STANDALONE_TEST_BASE_URI_LOCALHOST + "common/rate-limit/a.jsp");
+
+		String after = scrapeBody();
+		long rejected = delta(before, after, "frontcache_guard_requests_total{outcome=\"rejected\"}");
+		long passed = delta(before, after, "frontcache_guard_requests_total{outcome=\"passed\"}");
+		assertTrue("the rate rule's 429s are not counted:\n" + head(after), 1 <= rejected);
+		assertTrue("8 arrivals at least:\n" + head(after), 8 <= rejected + passed);
+		assertTrue("every outcome is a series:\n" + head(after),
+				after.contains("frontcache_guard_requests_total{outcome=\"plugin\"}")
+						&& after.contains("frontcache_guard_requests_total{outcome=\"challenged\"}")
+						&& after.contains("frontcache_guard_requests_total{outcome=\"redirected\"}"));
+		assertTrue("guard requests must be a counter:\n" + typeLines(after),
+				after.contains("# TYPE frontcache_guard_requests_total counter"));
+		assertTrue("rule errors are a series:\n" + head(after), after.contains("frontcache_guard_rule_errors_total "));
+		assertFalse("slowed is not an outcome - a held reject is rejected AND slowed:\n" + head(after),
+				after.contains("frontcache_guard_requests_total{outcome=\"slowed\"}"));
+		assertTrue("slowed is a series of its own:\n" + head(after), after.contains("frontcache_guard_slowed_total "));
 	}
 
 	@Test

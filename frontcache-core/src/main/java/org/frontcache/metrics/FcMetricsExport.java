@@ -31,6 +31,7 @@ import org.frontcache.guard.GuardHold;
 import org.frontcache.include.combine.FcCombineMetrics;
 import org.frontcache.guard.GuardRule;
 import org.frontcache.guard.GuardRuleEngine;
+import org.frontcache.guard.GuardTraffic;
 import org.frontcache.guard.ratelimit.GuardRateLimiterRegistry;
 import org.frontcache.guard.ratelimit.WindowLimiter;
 import org.frontcache.resilience.FcCommandMetrics;
@@ -453,6 +454,7 @@ public class FcMetricsExport {
 	private final Map<String, Boolean> boundPaceRules = new HashMap<String, Boolean>();
 	private final Map<String, Boolean> boundPaceBuckets = new HashMap<String, Boolean>();
 	private boolean boundHeld;
+	private boolean boundGuardTraffic;
 	private final Map<String, Boolean> boundVisitorTypes = new HashMap<String, Boolean>();
 
 	private boolean combineBound = false;
@@ -642,6 +644,8 @@ public class FcMetricsExport {
 		if (null == engine)
 			return;
 
+		bindGuardTraffic();
+
 		GuardRuleEngine guards = engine.getGuardRuleEngine();
 		if (null != guards)
 			for (GuardRule rule : guards.getRules())
@@ -734,6 +738,50 @@ public class FcMetricsExport {
 			if (bucket.equals(schedule.getBucket()))
 				total += schedule.getTakeovers();
 		return total;
+	}
+
+	/**
+	 * {@code frontcache_guard_requests_total{outcome}}, {@code frontcache_guard_slowed_total} and
+	 * {@code frontcache_guard_rule_errors_total} (2.15.0): the Guard card's counters ({@link GuardTraffic}), lifetime.
+	 * The five outcomes ({@code passed}, {@code plugin}, {@code rejected}, {@code challenged}, {@code redirected}) add
+	 * up to the top-level requests that reached the guard - the arrivals denominator
+	 * {@code frontcache_guard_actions_total} lacks, so a Grafana panel can draw what the card draws. Bound once, with the engine's other guard series (none before an engine exists) and
+	 * before the first request: each reads {@code GuardTraffic.existingInstance()} at scrape time and is 0 until a
+	 * request reaches the guard.
+	 */
+	private void bindGuardTraffic()
+	{
+		if (boundGuardTraffic)
+			return;
+		boundGuardTraffic = true;
+
+		for (final GuardTraffic.Count count : GuardTraffic.Count.values())
+		{
+			if (!count.isOutcome())
+				continue;
+			FunctionCounter.builder("guard.requests", count, c -> guardTraffic(c))
+					.description("Top-level requests that reached the guard, by what became of them - the outcomes add up"
+							+ " to arrivals")
+					.tags(Tags.of("outcome", count.label()))
+					.register(registry);
+		}
+
+		// not an outcome: a held reject is in rejected above AND here
+		FunctionCounter.builder("guard.slowed", GuardTraffic.Count.SLOWED, c -> guardTraffic(c))
+				.description("Top-level requests a guard rule held - delay:, a pace's turn or a held answer - whatever"
+						+ " their answer; not an outcome")
+				.register(registry);
+
+		FunctionCounter.builder("guard.rule.errors", GuardTraffic.Count.RULE_ERROR, c -> guardTraffic(c))
+				.description("Guard rule evaluations skipped for an error - a predicate that threw, or a plugin predicate"
+						+ " with no answer (fail open)")
+				.register(registry);
+	}
+
+	private static double guardTraffic(GuardTraffic.Count count)
+	{
+		GuardTraffic traffic = GuardTraffic.existingInstance();
+		return (null == traffic) ? 0 : traffic.getTotal(count);
 	}
 
 	private void bindHoldMetrics(String rule)

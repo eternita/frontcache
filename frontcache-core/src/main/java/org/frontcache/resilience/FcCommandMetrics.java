@@ -17,20 +17,18 @@ package org.frontcache.resilience;
 
 import java.util.Collection;
 import java.util.Collections;
-import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.LongAdder;
 
-import org.HdrHistogram.ConcurrentHistogram;
-import org.HdrHistogram.Histogram;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -42,7 +40,8 @@ import org.slf4j.LoggerFactory;
  * successful/not-permitted counts - and no per-event-type rolling counters and no latency
  * percentiles. The dashboard asserts 36 keys and throws on the first missing one, so the counter set
  * has to be shaped like the JSON. That is what this class is: a ring of 1-second buckets of LongAdder
- * per {@link FcEventType} plus an HdrHistogram ring, read as a merged snapshot.
+ * per {@link FcEventType} plus an HdrHistogram ring, read as a merged snapshot - the ring itself is
+ * {@link RollingCounters}, which the guard's own counters share (2.15.0).
  *
  * Keyed by command key alone. One Frontcache node serves one site, so there is exactly one group at
  * runtime and nothing to disambiguate - the composite (domain, commandKey) key an earlier design
@@ -63,11 +62,10 @@ public class FcCommandMetrics {
 	/** Watchdog cadence. Fine-grained enough to be useful on a 1.5s budget, coarse enough to be free. */
 	static final long SWEEP_MS = 250;
 
-	private static final long MAX_TRACKED_LATENCY_MS = 300000;
-
-	private static final double[] PERCENTILES = { 0, 25, 50, 75, 90, 95, 99, 99.5, 100 };
-
 	private static final ConcurrentMap<String, FcCommandMetrics> INSTANCES = new ConcurrentHashMap<String, FcCommandMetrics>();
+
+	/** Other rolling windows the scheduler advances with the commands' - see {@link #addRotation}. */
+	private static final List<Runnable> ROTATIONS = new CopyOnWriteArrayList<Runnable>();
 
 	private static volatile ScheduledExecutorService scheduler;
 
@@ -75,18 +73,7 @@ public class FcCommandMetrics {
 	private final String group;
 	private final int bucketCount;
 
-	private final LongAdder[][] buckets;              // [bucket][event ordinal]
-	/**
-	 * Monotonic lifetime totals per event, alongside the rolling ring.
-	 *
-	 * The ring exists because the dashboard wants a 10-second window; Prometheus wants the opposite - a
-	 * counter that only ever goes up, so rate() can be computed over any window the query asks for.
-	 * Exporting the rolling value as a counter would be a lie (it decreases), and exporting it as a gauge
-	 * would make every useful PromQL query wrong. Two cheap counters beat one that fits neither consumer.
-	 */
-	private final LongAdder[] totals;
-	private final ConcurrentHistogram[] latencyBuckets;
-	private volatile int currentBucket = 0;
+	private final RollingCounters<FcEventType> counters;
 
 	private final AtomicInteger concurrentExecutions = new AtomicInteger(0);
 	/** Per-bucket high-water mark of concurrentExecutions, for rollingMaxConcurrentExecutionCount. */
@@ -105,20 +92,8 @@ public class FcCommandMetrics {
 	private FcCommandMetrics(String commandKey, String group, int rollingStatsMs) {
 		this.commandKey = commandKey;
 		this.group = group;
-		this.bucketCount = Math.max(1, rollingStatsMs / (int) BUCKET_MS);
-
-		this.buckets = new LongAdder[bucketCount][];
-		this.latencyBuckets = new ConcurrentHistogram[bucketCount];
-		this.totals = new LongAdder[FcEventType.values().length];
-		for (int e = 0; e < this.totals.length; e++)
-			this.totals[e] = new LongAdder();
-		for (int i = 0; i < bucketCount; i++)
-		{
-			this.buckets[i] = new LongAdder[FcEventType.values().length];
-			for (int e = 0; e < this.buckets[i].length; e++)
-				this.buckets[i][e] = new LongAdder();
-			this.latencyBuckets[i] = new ConcurrentHistogram(MAX_TRACKED_LATENCY_MS, 3);
-		}
+		this.counters = new RollingCounters<FcEventType>(FcEventType.class, rollingStatsMs);
+		this.bucketCount = counters.bucketCount();
 		this.maxConcurrentPerBucket = new int[bucketCount];
 	}
 
@@ -150,7 +125,23 @@ public class FcCommandMetrics {
 		return INSTANCES.get(commandKey);
 	}
 
-	/** Test seam. */
+	/**
+	 * Has the scheduler advance another rolling window once a second, with the commands' - the guard's counters
+	 * ({@code GuardTraffic}), which are not a command. Starts the scheduler if nothing has yet. Never removed: a window
+	 * registered here lives as long as the JVM, as a command's metrics do.
+	 */
+	public static void addRotation(Runnable rotation)
+	{
+		synchronized (FcCommandMetrics.class) {
+			ROTATIONS.add(rotation);
+			startScheduler();
+		}
+	}
+
+	/**
+	 * Test seam. Forgets every command's metrics and stops the scheduler - which starts again at the next command, or
+	 * at once while another window is registered ({@link #addRotation}): those live as long as the JVM.
+	 */
 	static void reset()
 	{
 		synchronized (FcCommandMetrics.class) {
@@ -160,6 +151,8 @@ public class FcCommandMetrics {
 				scheduler.shutdownNow();
 				scheduler = null;
 			}
+			if (!ROTATIONS.isEmpty())
+				startScheduler();
 		}
 	}
 
@@ -171,13 +164,12 @@ public class FcCommandMetrics {
 
 	public void markEvent(FcEventType event)
 	{
-		buckets[currentBucket][event.ordinal()].increment();
-		totals[event.ordinal()].increment();
+		counters.increment(event);
 	}
 
 	public void recordLatency(long millis)
 	{
-		latencyBuckets[currentBucket].recordValue(Math.min(Math.max(millis, 0), MAX_TRACKED_LATENCY_MS));
+		counters.recordLatency(millis);
 	}
 
 	/**
@@ -196,7 +188,7 @@ public class FcCommandMetrics {
 		// Racy by construction - two threads can read the same bucket and both write. The value is a
 		// dashboard high-water mark, not an accounting figure, and a lock on the request path to make it
 		// exact would cost more than the number is worth.
-		int bucket = currentBucket;
+		int bucket = counters.currentBucket();
 		if (concurrent > maxConcurrentPerBucket[bucket])
 			maxConcurrentPerBucket[bucket] = concurrent;
 
@@ -235,15 +227,12 @@ public class FcCommandMetrics {
 	/** Monotonic count since JVM start - what the Prometheus exporter reads. */
 	public long getTotalCount(FcEventType event)
 	{
-		return totals[event.ordinal()].sum();
+		return counters.getTotal(event);
 	}
 
 	public long getRollingCount(FcEventType event)
 	{
-		long sum = 0;
-		for (int i = 0; i < bucketCount; i++)
-			sum += buckets[i][event.ordinal()].sum();
-		return sum;
+		return counters.getRolling(event);
 	}
 
 	/**
@@ -275,8 +264,8 @@ public class FcCommandMetrics {
 	/**
 	 * The mean and the nine percentiles, read from ONE merge of the bucket ring.
 	 *
-	 * The merge is the expensive part - it allocates a {@link Histogram} sized for
-	 * {@link #MAX_TRACKED_LATENCY_MS} at three significant digits (on the order of ten thousand
+	 * The merge is the expensive part - it allocates a Histogram sized for
+	 * {@link RollingCounters#MAX_TRACKED_LATENCY_MS} at three significant digits (on the order of ten thousand
 	 * counters) and folds every bucket into it. Both numbers come from the same merge here because
 	 * every consumer wants both, and taking them through {@link #getLatencyMean()} and
 	 * {@link #getLatencyPercentiles()} separately paid for the merge twice.
@@ -287,14 +276,21 @@ public class FcCommandMetrics {
 
 		private final long mean;
 		private final Map<String, Long> percentiles;
+		private final long count;
 
-		private LatencySnapshot(long mean, Map<String, Long> percentiles) {
+		LatencySnapshot(long mean, Map<String, Long> percentiles, long count) {
 			this.mean = mean;
 			this.percentiles = percentiles;
+			this.count = count;
 		}
 
 		public long getMean() {
 			return mean;
+		}
+
+		/** How many values the window holds - 0 is "nothing measured", which a 0 mean cannot tell from "0 ms". */
+		public long getCount() {
+			return count;
 		}
 
 		/** The percentile map the dashboard expects, with its exact key set and order. */
@@ -313,20 +309,7 @@ public class FcCommandMetrics {
 	 */
 	public LatencySnapshot latencySnapshot()
 	{
-		Histogram merged = new Histogram(MAX_TRACKED_LATENCY_MS, 3);
-		for (int i = 0; i < bucketCount; i++)
-			merged.add(latencyBuckets[i]);
-
-		boolean empty = (0 == merged.getTotalCount());
-
-		Map<String, Long> percentiles = new LinkedHashMap<String, Long>();
-		for (double p : PERCENTILES)
-		{
-			String key = (p == Math.floor(p)) ? String.valueOf((int) p) : String.valueOf(p);
-			percentiles.put(key, Long.valueOf(empty ? 0 : merged.getValueAtPercentile(p)));
-		}
-
-		return new LatencySnapshot(empty ? 0 : (long) merged.getMean(), percentiles);
+		return counters.latencySnapshot();
 	}
 
 	/** Convenience for a caller that wants only the mean. Costs a full merge - see {@link #latencySnapshot()}. */
@@ -353,16 +336,16 @@ public class FcCommandMetrics {
 	{
 		for (FcCommandMetrics metrics : INSTANCES.values())
 			metrics.rotate();
+		for (Runnable rotation : ROTATIONS)
+			rotation.run();
 	}
 
 	void rotate()
 	{
-		int next = (currentBucket + 1) % bucketCount;
-		for (LongAdder adder : buckets[next])
-			adder.reset();
-		latencyBuckets[next].reset();
-		maxConcurrentPerBucket[next] = 0;
-		currentBucket = next;
+		// the high-water mark first, as before the ring was extracted: a markStart reading the new bucket must not
+		// find the old window's maximum in it
+		maxConcurrentPerBucket[(counters.currentBucket() + 1) % bucketCount] = 0;
+		counters.rotate();
 	}
 
 	/**

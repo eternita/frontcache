@@ -39,13 +39,13 @@ public class FC_Total extends FcCommand<Object> {
 	/**
 	 * Requests from a client - what an operator reads as "how much traffic is this node taking".
 	 *
-	 * Kept as an alias of {@link FcCommandKeys#INPUT_REQUEST} rather than replaced by it: this is
+	 * Kept as an alias of {@link FcCommandKeys#CACHE_INPUT} rather than replaced by it: this is
 	 * where the key has always been referenced from, and the indirection costs nothing.
 	 */
-	public static final String COMMAND_KEY_INPUT_REQUEST = FcCommandKeys.INPUT_REQUEST;
+	public static final String COMMAND_KEY_CACHE_INPUT = FcCommandKeys.CACHE_INPUT;
 
 	/** Requests that are a Frontcache include arriving back through the front door. */
-	public static final String COMMAND_KEY_INCLUDE_REQUEST = FcCommandKeys.INCLUDE_REQUEST;
+	public static final String COMMAND_KEY_CACHE_INCLUDE = FcCommandKeys.CACHE_INCLUDE;
 
 	/** The cache warmer's own requests - see {@code org.frontcache.warmer.WarmRequest}. */
 	public static final String COMMAND_KEY_WARM_REQUEST = FcCommandKeys.WARM_REQUEST;
@@ -68,7 +68,7 @@ public class FC_Total extends FcCommand<Object> {
 	/**
 	 * Which circuit this request belongs on: a client request, or an include coming back round.
 	 *
-	 * {@code Input-Request} is the dashboard's headline number, and it was counting both. An include
+	 * {@code Cache-Input} is the dashboard's headline number, and it was counting both. An include
 	 * resolved by {@code fetchIncludeFromOrigin} is an HTTP request to the {@code Host} header - back
 	 * through the CDN and in at this node's own front door - so it arrives here as an ordinary request
 	 * and was tallied as client traffic. On fc-edge that read 1200/s against real client traffic of
@@ -88,17 +88,17 @@ public class FC_Total extends FcCommand<Object> {
 	static String commandKeyFor(RequestContext context) {
 
 		// Checked first. A warm request is top-level by construction (the warmer sends no request id),
-		// and counting it as Input-Request would read a warm run as a traffic spike and take bulkhead
-		// permits from real visitors - the Include-Request argument again.
+		// and counting it as Cache-Input would read a warm run as a traffic spike and take bulkhead
+		// permits from real visitors - the Cache-Include argument again.
 		if (context.isWarmRequest())
 			return COMMAND_KEY_WARM_REQUEST;
 
 		String requestType = context.getRequestType();
 
 		if (FCHeaders.COMPONENT_INCLUDE.equals(requestType) || FCHeaders.COMPONENT_ASYNC_INCLUDE.equals(requestType))
-			return COMMAND_KEY_INCLUDE_REQUEST;
+			return COMMAND_KEY_CACHE_INCLUDE;
 
-		return COMMAND_KEY_INPUT_REQUEST;
+		return COMMAND_KEY_CACHE_INPUT;
 	}
 
     @Override
