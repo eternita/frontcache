@@ -4,6 +4,7 @@
 | |                                                                                                                         |
 | --- |-------------------------------------------------------------------------------------------------------------------------|
 | **See it** | [Interactive walkthrough](demo/) — the request path, fragments, hits, invalidation, guard, topologies, cost |
+| **Bot Management** | [Guard rules](guard-getting-started.md) — reject junk traffic and rate-limit one loud client before either costs anything |
 | **See the payoff** | [Value proposition](value.md) — measured A/B: 6.1x throughput, 98.7% less origin load |
 | **Measure it yourself** | [Benchmark harness](../benchmark) — replay your own request log against your own node |
 | **Understand it** | [Concepts](concept.md) — fragment caching, request lifecycle, ...                                            |
@@ -16,7 +17,6 @@
 | **Tell it what to cache** | [HTTP headers](http-headers.md) — the header contract an origin drives caching with, in any language                 |
 | **...from a Java app** | [JSP tags](jsp-tags.md) — `fc:component` and `fc:include`, the tag form of those headers                            |
 | **...for a grid or a list** | [Include combining](include-combining.md) — batch the fragments one page is missing into a single origin call |
-| **Protect a node** | [Guard rules](guard-getting-started.md) — reject junk traffic and rate-limit one loud client before either costs anything |
 | **Stop one loud client** | [Rate limiting how-to](rate-limit-howto.md) — per-IP `rate:` rules step by step, with the behaviour of each scenario spelled out |
 | **Survive a bad origin** | [Resilience command flow](resilience-command-flow.md) — how every origin call is circuit-broken, and what serves a fallback |
 | **Lock it down** | [Security](security.md) — the api key, what replaced the management port, and the blast radius                  |
