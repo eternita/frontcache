@@ -78,8 +78,8 @@ function guardFrame(extra) {
 	return Object.assign({
 		type: "FrontcacheGuard", name: "Guard", group: "example.com", currentTime: 1765000000000,
 		requestCount: 412, refusedPercentage: 21,
-		rollingCountPassed: 301, rollingCountSlowed: 24, rollingCountRejected: 78, rollingCountChallenged: 6,
-		rollingCountRedirected: 3, rollingCountDryRun: 15, rollingCountRuleErrors: 0,
+		rollingCountPassed: 301, rollingCountPlugin: 24, rollingCountRejected: 78, rollingCountChallenged: 6,
+		rollingCountRedirected: 3, rollingCountSlowed: 70, rollingCountDryRun: 15, rollingCountRuleErrors: 0,
 		rules: 14, rulesDryRun: 2, heldNow: 9,
 		latencyHeldCount: 31, latencyHeld_mean: 1840,
 		latencyHeld: { "0": 0, "25": 1000, "50": 2000, "75": 2000, "90": 2000, "95": 3000, "99": 5000, "99.5": 5000, "100": 5000 },
@@ -98,8 +98,10 @@ function send(panel, frame) {
 const cards = (panel) => panel.board.node.children;
 const commandsOf = (panel) => cards(panel).map((card) => card.getAttribute("data-command"));
 const guardCardOf = (panel) => cards(panel).find((card) => card.hasClass("fc-guard")) || null;
-const bubbleOf = (card) => card.children[0].children[0];
-const sparklinesOf = (card) => card.children[0].children.slice(1);
+const bubblesOf = (card) => card.children[0].children.filter((node) => "CIRCLE" === node.tagName);
+const bubbleOf = (card) => bubblesOf(card)[0];
+const sparklinesOf = (card) => card.children[0].children.filter((node) => node.hasClass("fc-sparkline"));
+const tableOf = (card, className) => card.find(className).children[0].children.map((row) => row.children.map((cell) => cell.textContent));
 
 /** Red, or a colour a reader would call red: the red channel high and green low. "#FF9900" is amber. */
 function looksRed(color) {
@@ -155,11 +157,11 @@ test("an old node - no guard frame - renders the row it always did", () => {
 
 	assert.deepStrictEqual(commandsOf(panel), ["Cache-Bypass", "Cache-Hit", "Cache-Miss", "Include-Request", "Input-Request"]);
 	assert.strictEqual(guardCardOf(panel), null);
-	assert.strictEqual(panel.guardLegend.style.display, "none", "no Guard line under the legend");
 
 	for (const card of cards(panel)) {
 		assert.ok(!card.hasClass("fc-guard"));
 		assert.strictEqual(sparklinesOf(card).length, 1, "one sparkline");
+		assert.strictEqual(bubblesOf(card).length, 1, "one bubble");
 		assert.strictEqual(card.find("fc-circuit-status").textContent, "Circuit Closed");
 		assert.strictEqual(card.find("fc-name").title, card.getAttribute("data-command"));
 		assert.ok(card.find("fc-success"), "Hystrix counters");
@@ -179,29 +181,26 @@ test("a frame of a type this console does not know is still dropped", () => {
 	send(panel, "null");
 
 	assert.deepStrictEqual(commandsOf(panel), []);
-	assert.strictEqual(panel.guardLegend.style.display, "none");
 });
 
 test("refusals never turn the Guard bubble red; a rule error does, and only a rule error", () => {
 	for (const refused of [0, 5, 10, 21, 25, 40, 50, 75, 99, 100, 250, null]) {
 		const panel = newPanel();
 		send(panel, guardFrame({ refusedPercentage: refused, rollingCountRuleErrors: 0 }));
-		const fill = bubbleOf(guardCardOf(panel)).getAttribute("fill");
-		assert.ok(!looksRed(fill), refused + " % refused is drawn " + fill);
-		assert.strictEqual(guardCardOf(panel).find("fc-guard-rule-errors"), null);
-		assert.ok(!looksRed(guardCardOf(panel).find("fc-error-percentage").style.color), "the percentage at " + refused);
+		for (const bubble of bubblesOf(guardCardOf(panel)))
+			assert.ok(!looksRed(bubble.getAttribute("fill")), refused + " % refused is drawn " + bubble.getAttribute("fill"));
+		assert.ok(!guardCardOf(panel).find("fc-guard-errors").style.color, "no rule error: black, as every figure in the table");
 	}
 
-	assert.strictEqual(internals.guardBubbleColor(0, 0), "green");
-	assert.strictEqual(internals.guardBubbleColor(100, null), "#FF9900", "no rule-error counter (an absent one) is no error");
+	assert.strictEqual(internals.guardBubbleColor(0), "#FFCC00");
+	assert.strictEqual(internals.guardBubbleColor(null), "#FFCC00", "no rule-error counter (an absent one) is no error");
 
 	const panel = newPanel();
 	send(panel, guardFrame({ refusedPercentage: 0, rollingCountRuleErrors: 1 }));
-	assert.strictEqual(bubbleOf(guardCardOf(panel)).getAttribute("fill"), "red");
-	assert.strictEqual(guardCardOf(panel).find("fc-guard-rule-errors").textContent, "1 rule error");
-
-	send(panel, guardFrame({ rollingCountRuleErrors: 3 }));
-	assert.strictEqual(guardCardOf(panel).find("fc-guard-rule-errors").textContent, "3 rule errors");
+	assert.deepStrictEqual(bubblesOf(guardCardOf(panel)).map((bubble) => bubble.getAttribute("fill")), ["red", "green"],
+			"the arrivals bubble turns red; what was served stays green");
+	assert.strictEqual(guardCardOf(panel).find("fc-guard-errors").textContent, "1");
+	assert.strictEqual(guardCardOf(panel).find("fc-guard-errors").style.color, "red", "the only red number on the card");
 });
 
 test("the Guard card shows what became of each arrival", () => {
@@ -212,47 +211,71 @@ test("the Guard card shows what became of each arrival", () => {
 	const counter = (className) => card.find(className).textContent;
 
 	assert.strictEqual(card.find("fc-name").textContent, "Guard");
-	assert.match(card.find("fc-name").title, /Passed \+ Slowed \+ Rejected \+ Challenged \+ Redirected = arrivals/);
+	assert.match(card.find("fc-name").title, /Passed \+ Plugin \+ Rejected \+ Challenged \+ Redirected = Arrived/);
+	assert.match(card.find("fc-name").title, /Passed ≈ Input-Request/);
 
-	assert.strictEqual(counter("fc-error-percentage"), "21 %");
+	// where a circuit card has its error percentage: how many arrived, and the share passed on (301 / 412)
+	assert.strictEqual(card.find("fc-guard-arrived").textContent, "Arrived: 412");
+	assert.strictEqual(card.find("fc-guard-passed-share").textContent, "Passed: 73 %");
+	assert.strictEqual(card.find("fc-error-percentage"), null, "no refused percentage");
 	assert.deepStrictEqual(
-		["fc-guard-passed", "fc-guard-slowed", "fc-guard-dry-run", "fc-guard-rejected", "fc-guard-challenged", "fc-guard-redirected"].map(counter),
-		["301", "24", "15", "78", "6", "3"]);
-	for (const className of ["fc-guard-passed", "fc-guard-dry-run", "fc-guard-rejected"])
+		["fc-guard-passed", "fc-guard-plugin", "fc-guard-slowed", "fc-guard-rejected", "fc-guard-challenged", "fc-guard-errors"].map(counter),
+		["301", "24", "70", "78", "6", "0"]);
+	for (const className of ["fc-guard-arrived", "fc-guard-passed-share", "fc-guard-passed", "fc-guard-plugin", "fc-guard-slowed", "fc-guard-rejected", "fc-guard-errors"])
 		assert.ok(card.find(className).title, className + " has a tooltip");
+	assert.strictEqual(card.find("fc-guard-dry-run"), null, "Dry-run is not on the card");
+	assert.strictEqual(card.find("fc-guard-redirected"), null, "Redirected is not on the card - it is in Arrived");
 	assert.strictEqual(card.find("fc-success"), null, "no Hystrix counter on the Guard card");
+
+	// where a circuit card has its latency table, in as many rows: the outcomes, named, then what is not one
+	assert.deepStrictEqual(tableOf(card, "fc-guard-outcomes"), [
+		["Passed", "301", "Rejected", "78"],
+		["Plugin", "24", "Challenged", "6"],
+		["Slowed", "70", "Errors", "0"]]);
+	for (const cell of card.find("fc-guard-outcomes").findAll("fc-guard-passed").concat(card.find("fc-guard-outcomes").findAll("fc-guard-rejected")))
+		assert.ok(!cell.style.color, "the figures are black, as a latency table's");
+	assert.doesNotMatch(card.textContent, /\bms\b|Median|Mean|90th|99th|99\.5th/, "no hold times on the card");
+	assert.match(card.find("fc-guard-slowed").title, /whatever its answer/);
 
 	assert.strictEqual(card.find("fc-rate").textContent, "Host: 41.2/s");
 	assert.strictEqual(card.find("fc-cluster-rate"), null, "no Cluster line on an unclustered edge");
-	assert.strictEqual(card.find("fc-circuit-status").textContent, "14 rules \u00b7 2 dry-run \u00b7 9 held");
-	assert.doesNotMatch(card.textContent, /Circuit/);
+	// a blank where a circuit card says "Circuit Closed", so the table sits where theirs do
+	assert.strictEqual(card.find("fc-circuit-status").textContent, "\u00a0", "no rules, dry-run rules or held-now count");
+	assert.doesNotMatch(card.textContent, /Circuit|rules|held|Dry-run|Redirected/);
 
-	const rows = card.find("fc-latency").children[0].children.map((row) => row.children.map((cell) => cell.textContent));
-	assert.deepStrictEqual(rows, [
-		["Held", "31", "90th", "2000 ms"],
-		["Median", "2000 ms", "99th", "5000 ms"],
-		["Mean", "1840 ms", "99.5th", "5000 ms"]]);
+	// the outcomes are named on the card, so the panel's legend stays the Hystrix one
+	assert.strictEqual(panel.root.find("fc-legend").textContent, "CircuitsSuccess | Short-Circuited | Bad Request | Timeout | Rejected | Failure");
+	assert.doesNotMatch(panel.root.find("fc-legend").textContent, /Guard|Passed|Slowed/);
 
-	assert.strictEqual(panel.guardLegend.style.display, "", "the legend gains its Guard line");
-	assert.strictEqual(panel.guardLegend.textContent, "Guard: Passed | Slowed | Dry-run | Rejected | Challenged | Redirected");
-
-	// no dry-run rule: not said; one rule: singular
-	send(panel, guardFrame({ rules: 1, rulesDryRun: 0, heldNow: 0 }));
-	assert.strictEqual(card.find("fc-circuit-status").textContent, "1 rule \u00b7 0 held");
 });
 
-test("with nothing held in the window the hold table says '-', not 0 ms", () => {
+test("two concentric bubbles on the circuits' scale: arrivals outside, what was passed - Input-Request's size - inside", () => {
 	const panel = newPanel();
-	send(panel, guardFrame({
-		latencyHeldCount: 0, latencyHeld_mean: 0,
-		latencyHeld: { "0": 0, "25": 0, "50": 0, "75": 0, "90": 0, "95": 0, "99": 0, "99.5": 0, "100": 0 }
-	}));
+	// 412 arrived, 301 passed on to Input-Request (and 24 to a plugin's path, which never gets there), over 10 s
+	send(panel, guardFrame());
+	send(panel, commandFrame("Input-Request", { requestCount: 301 }));
 
-	const rows = guardCardOf(panel).find("fc-latency").children[0].children.map((row) => row.children.map((cell) => cell.textContent));
-	assert.deepStrictEqual(rows, [
-		["Held", "0", "90th", "- ms"],
-		["Median", "- ms", "99th", "- ms"],
-		["Mean", "- ms", "99.5th", "- ms"]]);
+	const [arrivals, served] = bubblesOf(guardCardOf(panel));
+	assert.ok(arrivals.hasClass("fc-bubble-arrivals"));
+	assert.ok(served.hasClass("fc-bubble-passed"));
+	assert.strictEqual(arrivals.getAttribute("fill"), "#FFCC00");
+	assert.strictEqual(served.getAttribute("fill"), "green");
+
+	assert.strictEqual(Number(arrivals.getAttribute("r")), internals.bubbleRadius(41.2));
+	assert.strictEqual(Number(served.getAttribute("r")), internals.bubbleRadius(30.1));
+	const inputRequest = cards(panel).find((card) => "Input-Request" === card.getAttribute("data-command"));
+	assert.strictEqual(served.getAttribute("r"), bubbleOf(inputRequest).getAttribute("r"), "the inner bubble is Input-Request's size");
+
+	assert.strictEqual(served.getAttribute("cx"), arrivals.getAttribute("cx"), "concentric");
+	assert.strictEqual(served.getAttribute("cy"), arrivals.getAttribute("cy"), "concentric");
+
+	// drawn in that order, so the inner one is on top and the ring around it is what was turned away
+	const chart = guardCardOf(panel).children[0].children;
+	assert.ok(chart.indexOf(arrivals) < chart.indexOf(served));
+
+	// per reporting host, as the rate line is
+	send(panel, guardFrame({ reportingHosts: 2 }));
+	assert.strictEqual(Number(served.getAttribute("r")), internals.bubbleRadius(15.05));
 });
 
 test("a guard frame missing every number still draws a card, of dashes", () => {
@@ -260,26 +283,47 @@ test("a guard frame missing every number still draws a card, of dashes", () => {
 	send(panel, { type: "FrontcacheGuard", name: "Guard" });
 
 	const card = guardCardOf(panel);
-	assert.strictEqual(card.find("fc-error-percentage").textContent, "- %");
+	assert.strictEqual(card.find("fc-guard-arrived").textContent, "Arrived: -");
+	assert.strictEqual(card.find("fc-guard-passed-share").textContent, "Passed: - %");
 	assert.strictEqual(card.find("fc-guard-passed").textContent, "-");
 	assert.strictEqual(card.find("fc-rate").textContent, "Host: 0.0/s");
-	assert.strictEqual(card.find("fc-circuit-status").textContent, "- rules \u00b7 - held");
-	assert.strictEqual(bubbleOf(card).getAttribute("fill"), "green");
+	assert.deepStrictEqual(bubblesOf(card).map((bubble) => bubble.getAttribute("r")), ["5", "5"]);
+	assert.deepStrictEqual(tableOf(card, "fc-guard-outcomes"), [
+		["Passed", "-", "Rejected", "-"],
+		["Plugin", "-", "Challenged", "-"],
+		["Slowed", "-", "Errors", "-"]]);
 });
 
-test("the refusals line is drawn on the arrivals line's scale, over it", () => {
+test("Passed % is of Arrived, and nothing arrived is a dash, not 0 %", () => {
 	const panel = newPanel();
-	send(panel, guardFrame({ requestCount: 100, rollingCountRejected: 0, rollingCountChallenged: 0, rollingCountRedirected: 0 }));
-	send(panel, guardFrame({ requestCount: 200, rollingCountRejected: 60, rollingCountChallenged: 30, rollingCountRedirected: 10 }));
+	send(panel, guardFrame({ requestCount: 141, rollingCountPassed: 47 }));
+	assert.strictEqual(guardCardOf(panel).find("fc-guard-passed-share").textContent, "Passed: 33 %");
 
-	const [arrivals, refusals] = sparklinesOf(guardCardOf(panel));
-	assert.ok(refusals.hasClass("fc-sparkline-refused"));
-	assert.ok(!arrivals.hasClass("fc-sparkline-refused"));
+	send(panel, guardFrame({ requestCount: 0, rollingCountPassed: 0, rollingCountPlugin: 0, rollingCountRejected: 0,
+		rollingCountChallenged: 0, rollingCountRedirected: 0 }));
+	assert.strictEqual(guardCardOf(panel).find("fc-guard-arrived").textContent, "Arrived: 0");
+	assert.strictEqual(guardCardOf(panel).find("fc-guard-passed-share").textContent, "Passed: - %");
+});
+
+test("two sparklines to match the bubbles, on one scale: arrivals dashed, what was passed solid over it", () => {
+	const panel = newPanel();
+	send(panel, guardFrame({ requestCount: 100, rollingCountPassed: 100, rollingCountPlugin: 0 }));
+	// a plugin's path and a slowed count are not Input-Request's: the solid line is Passed alone
+	send(panel, guardFrame({ requestCount: 200, rollingCountPassed: 100, rollingCountPlugin: 40, rollingCountSlowed: 60 }));
+
+	const [arrivals, served] = sparklinesOf(guardCardOf(panel));
+	assert.ok(arrivals.hasClass("fc-sparkline-arrivals"));
+	assert.ok(served.hasClass("fc-sparkline-passed"));
 
 	const ys = (line) => line.getAttribute("d").split(/[ML]/).filter(Boolean).map((point) => Number(point.split(",")[1]));
-	// 10/s then 20/s arriving, 0/s then 10/s refused: one scale of 0..20/s over 60px
-	assert.deepStrictEqual(ys(arrivals), [30, 0]);
-	assert.deepStrictEqual(ys(refusals), [60, 30]);
+	// 10/s then 20/s arriving, 10/s then 10/s passed: one scale of 10..20/s over 60px
+	assert.deepStrictEqual(ys(arrivals), [60, 0]);
+	assert.deepStrictEqual(ys(served), [60, 60]);
+
+	// the stylesheet dashes the arrivals line and nothing else
+	const css = stylesheet().replace(/\/\*[\s\S]*?\*\//g, "");
+	assert.match(css, /\.fc-sparkline-arrivals\s*\{[^}]*stroke-dasharray/);
+	assert.doesNotMatch(css, /\.fc-sparkline\s*\{[^}]*stroke-dasharray/);
 });
 
 test("a command called Guard is a circuit card of its own, beside the Guard card", () => {

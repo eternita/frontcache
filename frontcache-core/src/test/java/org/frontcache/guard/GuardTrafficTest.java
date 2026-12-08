@@ -47,8 +47,9 @@ import org.junit.Test;
 /**
  * The Guard card's counters ({@link GuardTraffic}) as the engine records them ({@link GuardStep#settle}): each counted
  * request is exactly one outcome, so the outcomes add up to arrivals - for every action, held and not, and for a pace
- * within its rate, past {@code max-wait} and past a full bound. A real {@link GuardHold}, with a hand timer and a mocked
- * container async.
+ * within its rate, past {@code max-wait} and past a full bound. What is let through is {@code passed} (on to
+ * {@code Input-Request}) or {@code plugin} (a {@code /fc-x/} path); {@code slowed} is every request held, whatever its
+ * answer, and adds to nothing. A real {@link GuardHold}, with a hand timer and a mocked container async.
  */
 public class GuardTrafficTest {
 
@@ -111,7 +112,7 @@ public class GuardTrafficTest {
 		// a challenge that fell back to its else is what the visitor got: a rejection
 		assertFalse(settle(request("/gate/y"), GuardOutcome.terminal(CHALLENGE, CHALLENGE.getAction().getOtherwise(), null, none()), hold));
 
-		assertCounts(0, 0, 2, 1, 1);
+		assertCounts(0, 0, 2, 1, 1, 0);
 		assertEquals("every terminal outcome is answered at once", 4, answered.size());
 	}
 
@@ -124,7 +125,7 @@ public class GuardTrafficTest {
 		// a pace within its rate holds nothing and names nothing - the engine hands over CONTINUE
 		assertTrue(settle(request("/pace/a"), GuardOutcome.CONTINUE, hold));
 
-		assertCounts(3, 0, 0, 0, 0);
+		assertCounts(3, 0, 0, 0, 0, 0);
 		assertTrue(answered.isEmpty());
 	}
 
@@ -135,14 +136,14 @@ public class GuardTrafficTest {
 
 		assertFalse(settle(context, GuardOutcome.terminal(HELD_REJECT, null, none()).holding(2000), hold));
 
-		assertCounts(0, 0, 1, 0, 0);
+		assertCounts(0, 0, 1, 0, 0, 1);
 		assertTrue("nothing is written while held", answered.isEmpty());
 		assertEquals("nothing held has ended yet", 0, traffic().heldSnapshot().getCount());
 
 		timer.fireAll();
 
 		assertEquals(1, answered.size());
-		assertCounts(0, 0, 1, 0, 0); // the release is not a second arrival
+		assertCounts(0, 0, 1, 0, 0, 1); // the release is not a second arrival, nor a second hold
 		assertEquals(1, traffic().heldSnapshot().getCount());
 	}
 
@@ -153,12 +154,12 @@ public class GuardTrafficTest {
 
 		assertFalse(settle(request("/tarpit/b"), GuardOutcome.terminal(HELD_REJECT, null, none()).holding(2000), hold));
 
-		assertCounts(0, 0, 2, 0, 0);
-		assertEquals("the second was answered at once", 1, answered.size());
+		assertCounts(0, 0, 2, 0, 0, 1);
+		assertEquals("the second was answered at once - not held, so not slowed", 1, answered.size());
 	}
 
 	@Test
-	public void theSlowLaneIsSlowedWhenParkedAndPassedWhenTheNodeCannotHoldIt() {
+	public void theSlowLaneIsPassedAndSlowedWhenParkedAndPassedAloneWhenTheNodeCannotHoldIt() {
 		GuardHold hold = hold(1, 10);
 		GuardOutcome slowLane = GuardOutcome.CONTINUE.passing(list(SLOW), list(SLOW), SLOW, 1000);
 
@@ -169,17 +170,17 @@ public class GuardTrafficTest {
 		// a container that cannot hold: served now
 		assertTrue(settle(request("/slow/c", false), slowLane, hold));
 
-		assertCounts(2, 1, 0, 0, 0);
+		assertCounts(3, 0, 0, 0, 0, 1);
 		assertTrue(answered.isEmpty());
 
 		timer.fireAll();
 		assertEquals(1, traffic().heldSnapshot().getCount());
 		assertTrue(0 <= parked.getGuardHeldMillis());
-		assertCounts(2, 1, 0, 0, 0);
+		assertCounts(3, 0, 0, 0, 0, 1);
 	}
 
 	@Test
-	public void aPaceTurnIsSlowedAndItsElseIsTheOutcomePastMaxWaitOrPastAFullBound() {
+	public void aPaceTurnIsPassedAndSlowedAndItsElseIsTheOutcomePastMaxWaitOrPastAFullBound() {
 		GuardHold hold = hold(1, 10);
 		GuardOutcome turn = GuardOutcome.CONTINUE.passing(list(PACE), list(PACE), PACE, 2000, PACE, 2000, null);
 
@@ -194,8 +195,46 @@ public class GuardTrafficTest {
 				2000, PACE_TO_REDIRECT, 2000, null);
 		assertFalse(settle(request("/away/a"), away, hold));
 
-		assertCounts(0, 1, 2, 0, 1);
+		assertCounts(1, 0, 2, 0, 1, 1);
 		assertEquals(3, answered.size());
+	}
+
+	@Test
+	public void aPluginPathLetThroughIsPluginNotPassed() {
+		GuardHold hold = hold(10, 10);
+
+		// the challenge page, its scripts, the presence beacon: the engine hands them to the plugin, never to
+		// Input-Request - fc-us's challenge traffic made "passed" read twice Input-Request before they were apart
+		assertTrue(settle(request("/fc-x/challenge/"), GuardOutcome.CONTINUE, hold));
+		assertTrue(settle(request("/fc-x/challenge/static/presence.js"), GuardOutcome.CONTINUE, hold));
+		assertTrue(settle(request("/fc-x"), GuardOutcome.CONTINUE, hold));
+		// a rule refusing a plugin's path is a refusal like any other
+		assertFalse(settle(request("/fc-x/challenge/static/fc-challenge.css"), GuardOutcome.terminal(REJECT, null, none()), hold));
+		// not the reserved prefix
+		assertTrue(settle(request("/fc-xyz/a"), GuardOutcome.CONTINUE, hold));
+		// a plugin's path held by the slow lane is still the plugin's when it is released
+		GuardRule slowAll = PARSER.parse("slow-all | uri~^/ | delay:1s");
+		assertFalse(settle(request("/fc-x/challenge/verify"),
+				GuardOutcome.CONTINUE.passing(list(slowAll), list(slowAll), slowAll, 1000), hold));
+
+		assertCounts(1, 4, 1, 0, 0, 1);
+		assertSame(Count.PLUGIN, GuardTraffic.passedOutcome(request("/fc-x/challenge/")));
+		assertSame(Count.PASSED, GuardTraffic.passedOutcome(request("/a")));
+	}
+
+	@Test
+	public void slowedIsEveryRequestHeldWhateverItsAnswerAndAddsToNothing() {
+		GuardHold hold = hold(10, 10);
+		GuardRule heldRedirect = PARSER.parse("held-away | uri~^/away/ | delay:1s => redirect:302 https://www.example-site.com/busy/");
+
+		settle(request("/tarpit/a"), GuardOutcome.terminal(HELD_REJECT, null, none()).holding(2000), hold);
+		settle(request("/away/a"), GuardOutcome.terminal(heldRedirect, "https://www.example-site.com/busy/", none()).holding(1000), hold);
+		settle(request("/slow/a"), GuardOutcome.CONTINUE.passing(list(SLOW), list(SLOW), SLOW, 1000), hold);
+		settle(request("/listed/a"), GuardOutcome.terminal(REJECT, null, none()), hold);
+
+		assertCounts(1, 0, 2, 0, 1, 3);
+		assertEquals("slowed is not an arrival", 4, traffic().getRollingArrivals());
+		assertEquals(3, traffic().getTotal(Count.SLOWED));
 	}
 
 	// ---- not outcomes ------------------------------------------------------------------------------------------------
@@ -207,7 +246,7 @@ public class GuardTrafficTest {
 		assertTrue(settle(request("/a"), GuardOutcome.cont(list(DRY, DRY)), hold));
 		assertFalse(settle(request("/listed/a"), GuardOutcome.terminal(REJECT, null, list(DRY)), hold));
 
-		assertCounts(1, 0, 1, 0, 0);
+		assertCounts(1, 0, 1, 0, 0, 0);
 		assertEquals(2, traffic().getRolling(Count.DRY_RUN));
 		assertEquals(2, traffic().getRollingArrivals());
 	}
@@ -256,11 +295,11 @@ public class GuardTrafficTest {
 		RequestContext unset = request("/a");
 		unset.setRequestType(null);
 		settle(unset, GuardOutcome.CONTINUE, hold);
-		assertCounts(1, 0, 0, 0, 0);
+		assertCounts(1, 0, 0, 0, 0, 0);
 	}
 
 	@Test
-	public void refusedIsRejectedChallengedAndRedirectedNeverSlowed() {
+	public void refusedIsRejectedChallengedAndRedirected() {
 		GuardHold hold = hold(10, 10);
 		settle(request("/slow/a"), GuardOutcome.CONTINUE.passing(list(SLOW), list(SLOW), SLOW, 1000), hold);
 		settle(request("/listed/a"), GuardOutcome.terminal(REJECT, null, none()), hold);
@@ -292,10 +331,11 @@ public class GuardTrafficTest {
 		for (GuardRule notTerminal : list(ALLOW, SLOW, PACE))
 			assertSame(Count.PASSED, GuardTraffic.outcomeOf(notTerminal.getAction()));
 
-		try {
-			GuardTraffic.record(request("/a"), Count.DRY_RUN);
-			throw new AssertionError("a dry run is not an outcome");
-		} catch (IllegalArgumentException expected) { }
+		for (Count notAnOutcome : list(Count.DRY_RUN, Count.SLOWED, Count.RULE_ERROR))
+			try {
+				GuardTraffic.record(request("/a"), notAnOutcome);
+				throw new AssertionError(notAnOutcome + " is not an outcome");
+			} catch (IllegalArgumentException expected) { }
 	}
 
 	// ---- helpers ------------------------------------------------------------------------------------------------------
@@ -304,15 +344,16 @@ public class GuardTrafficTest {
 		return GuardStep.settle(context, outcome, () -> hold, PACE_ELSE, (o, heldMillis) -> answered.add(o));
 	}
 
-	/** passed, slowed, rejected, challenged, redirected - and that they add up to arrivals */
-	private static void assertCounts(long passed, long slowed, long rejected, long challenged, long redirected) {
+	/** the five outcomes - which add up to arrivals - and slowed, which is not one */
+	private static void assertCounts(long passed, long plugin, long rejected, long challenged, long redirected, long slowed) {
 		GuardTraffic traffic = traffic();
 		assertEquals("passed", passed, traffic.getRolling(Count.PASSED));
-		assertEquals("slowed", slowed, traffic.getRolling(Count.SLOWED));
+		assertEquals("plugin", plugin, traffic.getRolling(Count.PLUGIN));
 		assertEquals("rejected", rejected, traffic.getRolling(Count.REJECTED));
 		assertEquals("challenged", challenged, traffic.getRolling(Count.CHALLENGED));
 		assertEquals("redirected", redirected, traffic.getRolling(Count.REDIRECTED));
-		assertEquals("the outcomes add up to arrivals", passed + slowed + rejected + challenged + redirected,
+		assertEquals("slowed", slowed, traffic.getRolling(Count.SLOWED));
+		assertEquals("the outcomes add up to arrivals", passed + plugin + rejected + challenged + redirected,
 				traffic.getRollingArrivals());
 		for (Count count : Count.values())
 			if (count.isOutcome())

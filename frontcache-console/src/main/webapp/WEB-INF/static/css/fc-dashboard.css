@@ -198,6 +198,13 @@
 	cursor: default;
 }
 
+/* The Guard card has two lines (Arrived, Passed %) where a circuit card has three rows of counters (its
+   outcomes are named in its table instead). It keeps their height, so its rate line sits on the same
+   line as the cards beside it; a blank status line then puts its table where theirs are. */
+.fc-dashboard .fc-guard .fc-counters {
+	min-height: 3lh;
+}
+
 .fc-dashboard .fc-error-percentage {
 	font-size: 12pt;
 	font-weight: 700;
@@ -234,9 +241,9 @@
 	margin-top: 6px;
 }
 
-/* One line per cell: "1005 ms" broke into "1005 / ms" at the 200px card floor, which is where the
-   Guard card's hold times (seconds, so four or five digits) live. Measured: "30000 ms" in every cell
-   still fits a 200px card on one line. */
+/* One line per cell: "1005 ms" broke into "1005 / ms" at the 200px card floor. Measured: "30000 ms" in
+   every cell still fits a 200px card on one line, and so does the Guard card's outcome table
+   ("Challenged" beside a five-digit count). */
 .fc-dashboard .fc-latency th,
 .fc-dashboard .fc-latency td {
 	white-space: nowrap;
@@ -264,26 +271,22 @@
 .fc-dashboard .fc-rejected        { color: purple; }
 .fc-dashboard .fc-bad-request     { color: #20b2aa; }
 
-/* The Guard card's outcomes - also used by the legend's Guard line. Its own classes, not the Hystrix
-   ones above, although some colours are shared: a guard rejection is not a thread-pool rejection,
-   and a stylesheet that said so would one day be edited as if it were. */
-.fc-dashboard .fc-guard-passed     { color: green; }
-.fc-dashboard .fc-guard-slowed     { color: #F90; }
-.fc-dashboard .fc-guard-dry-run    { color: grey; }
-.fc-dashboard .fc-guard-rejected   { color: purple; }
-.fc-dashboard .fc-guard-challenged { color: blue; }
-.fc-dashboard .fc-guard-redirected { color: #20b2aa; }
-
-/* the guard's one real failure, and the only red on its card */
-.fc-dashboard .fc-guard-rule-errors {
-	color: red;
-	font-weight: 700;
+/* The Guard card's headline, where a circuit card has its error percentage: Arrived and Passed %, each
+   labelled like the Host line below them, the figures the size of that percentage. Its outcome table
+   is the latency table's (.fc-latency): black figures, the only red a rule error (set by the script). */
+.fc-dashboard .fc-guard-headline {
+	cursor: default;
 }
 
-/* The legend's second line, under the Hystrix one, when the panel has a Guard card. */
-.fc-dashboard .fc-legend-guard {
-	clear: both;
-	padding-top: 2px;
+.fc-dashboard .fc-guard-headline .fc-smaller {
+	font-size: 8pt;
+	color: grey;
+}
+
+/* 12pt on the figures only: the block's own size is what its min-height (3lh, below) is measured in */
+.fc-dashboard .fc-guard-headline .fc-value {
+	font-size: 12pt;
+	font-weight: 700;
 }
 
 /* Navy rather than the vendored dashboard's steelblue. The chart sits BEHIND the card's
@@ -299,13 +302,11 @@
 	fill: none;
 }
 
-/* The Guard card's second line: refusals per second, on the arrivals line's scale, drawn over it.
-   A wave reads as this line rising toward the navy one. Purple keeps green at 0 under the veil, as
-   navy does (see above), so it stays visible over the green bubble; the extra width is because
-   purple comes out lighter than navy through 80% white. */
-.fc-dashboard .fc-sparkline-refused {
-	stroke: purple;
-	stroke-width: 1.5;
+/* The Guard card's two lines, on one scale, matching its two bubbles: arrivals (the outer, yellow
+   bubble) dashed, what it passed on to Input-Request (the inner, green one) solid, drawn over it. Both navy, for the reason above; the dash is what tells them apart, and a wave reads
+   as the dashed line pulling away above the solid one. */
+.fc-dashboard .fc-sparkline-arrivals {
+	stroke-dasharray: 4 3;
 }
 
 /* The realtime page is a dashboard, not a page of text: bootstrap's .container caps

@@ -17,6 +17,7 @@ package org.frontcache.guard;
 
 import org.frontcache.core.FCHeaders;
 import org.frontcache.core.RequestContext;
+import org.frontcache.plugin.host.PluginEndpoints;
 import org.frontcache.resilience.FcCommandKeys;
 import org.frontcache.resilience.FcCommandMetrics;
 import org.frontcache.resilience.FcResilienceConfig;
@@ -39,23 +40,39 @@ import org.frontcache.resilience.RollingCounters;
  *
  * <b>Each counted request is exactly one outcome</b> ({@link Count#isOutcome()}), recorded where the engine settles
  * it, so the five add up to arrivals - the card's rate. A held answer is counted when it is decided, not when its hold
- * ends: the rate is a rate of arrivals. {@link Count#DRY_RUN} and {@link Count#RULE_ERROR} are not outcomes and add to
- * nothing.
+ * ends: the rate is a rate of arrivals. {@link Count#SLOWED}, {@link Count#DRY_RUN} and {@link Count#RULE_ERROR} are
+ * not outcomes and add to nothing.
+ *
+ * <b>{@link Count#PASSED} is what goes on to {@code Input-Request}</b>, and {@link Count#PLUGIN} what goes to a
+ * plugin's path ({@code /fc-x/<id>/}), which never reaches it - on a node running the challenge plugin as many requests
+ * as the site's own (fc-us, 2026-12-08: 493 {@code /fc-x/challenge/} against 496 site requests in a minute), which
+ * made one "passed" read twice {@code Input-Request}. {@link Count#SLOWED} is every request held, whatever its answer:
+ * a {@code delay:<d> => reject} is rejected AND slowed.
  */
 public final class GuardTraffic {
 
 	/** What is counted. The first five are outcomes: each counted request is exactly one of them. */
 	public enum Count {
-		/** No enforcing rule acted: no match, an allow, a pace within its rate, a slow lane the node could not hold. */
+		/**
+		 * Let through to the cache and the origin - {@code Input-Request}: no enforcing rule acted (no match, an allow, a
+		 * pace within its rate, a slow lane the node could not hold), or held by {@code delay:<d>} alone or a pace's turn
+		 * and then served. Counted when decided; a held one reaches {@code Input-Request} when it is released.
+		 */
 		PASSED("passed", true),
-		/** Held by {@code delay:<d>} alone or a pace's turn, then served. */
-		SLOWED("slowed", true),
+		/** Let through to a plugin's path, {@code /fc-x/<id>/} - the challenge page, its scripts, the presence beacon. */
+		PLUGIN("plugin", true),
 		/** A {@code reject:<status>} - held or not, and a pace's {@code else} that rejects. */
 		REJECTED("rejected", true),
 		/** A {@code challenge <provider>}. */
 		CHALLENGED("challenged", true),
 		/** A {@code redirect} - held or not. */
 		REDIRECTED("redirected", true),
+		/**
+		 * Not an outcome: a request held - by {@code delay:<d>} alone or a pace's turn (then passed), or a held answer
+		 * ({@code delay:<d> => <answer>}, then rejected, challenged or redirected). Counted when it is parked; a request
+		 * a full node could not hold is not slowed.
+		 */
+		SLOWED("slowed", false),
 		/** Not an outcome: a request one or more dry-run rules matched - what enforcing them would act on. */
 		DRY_RUN("dry-run", false),
 		/**
@@ -158,6 +175,21 @@ public final class GuardTraffic {
 			getInstance(context).counters.increment(outcome);
 	}
 
+	/**
+	 * What a request the guard let through is: {@link Count#PLUGIN} for a plugin's path, which the engine hands to the
+	 * plugin and never to {@code Input-Request}, else {@link Count#PASSED}.
+	 */
+	public static Count passedOutcome(RequestContext context) {
+		return (null != context && PluginEndpoints.isReserved(context.getRequestURI())) ? Count.PLUGIN : Count.PASSED;
+	}
+
+	/** This request is held - parked by the slow lane, a pace's turn or a held answer. Not an outcome. */
+	public static void slowed(RequestContext context)
+	{
+		if (counted(context))
+			getInstance(context).counters.increment(Count.SLOWED);
+	}
+
 	/** One or more dry-run rules matched this request. Ignores a request the card does not count. */
 	public static void dryRun(RequestContext context)
 	{
@@ -231,7 +263,7 @@ public final class GuardTraffic {
 		return sum;
 	}
 
-	/** Refused in the window: rejected, challenged and redirected. A slowed request was served - it is not refused. */
+	/** Refused in the window: rejected, challenged and redirected. */
 	public long getRollingRefused() {
 		return counters.getRolling(Count.REJECTED) + counters.getRolling(Count.CHALLENGED)
 				+ counters.getRolling(Count.REDIRECTED);

@@ -170,14 +170,15 @@ var FcDashboard = (function () {
 	var circuitColor = ramp([10, 25, 40, 50], ["green", "#FFCC00", "#FF9900", "red"]);
 	var errorPercentageColor = ramp([0, 10, 35, 50], ["grey", "black", "#FF9900", "red"]);
 
-	// The Guard card's: the same stops as the two above with the red end cut off. A guard refusing half of
-	// an attack is working, not failing, so no share of refusals is ever drawn red - red on that card means
-	// a rule error and nothing else (guardBubbleColor).
-	var refusedColor = ramp([10, 25, 40], ["green", "#FFCC00", "#FF9900"]);
-	var refusedPercentageColor = ramp([0, 10, 35], ["grey", "black", "#FF9900"]);
+	/** The Guard card's inner bubble: what it passed on to Input-Request, in the colour that bubble has when healthy. */
+	var GUARD_PASSED_COLOR = "green";
 
-	function guardBubbleColor(refusedPercentage, ruleErrors) {
-		return ruleErrors !== null && ruleErrors > 0 ? "red" : refusedColor(refusedPercentage);
+	/**
+	 * The Guard card's outer bubble: every arrival. Yellow whatever share was refused - the ring of it left
+	 * around the green bubble is what the guard turned away - and red for a rule error only.
+	 */
+	function guardBubbleColor(ruleErrors) {
+		return ruleErrors !== null && ruleErrors > 0 ? "red" : "#FFCC00";
 	}
 
 	/** Bubble radius by request rate: sqrt-scaled over 0..400/s onto 5..125px, as the vendored one was. */
@@ -238,12 +239,14 @@ var FcDashboard = (function () {
 	// ---- the parts every card has --------------------------------------------------------------
 
 	/**
-	 * The chart behind the numbers (bubble + one sparkline path per series), the name, and the data block
-	 * every frame redraws.
+	 * The chart behind the numbers (one or more bubbles + one sparkline path per series), the name, and the
+	 * data block every frame redraws.
 	 *
-	 * @param lineClasses one class per sparkline series, in drawing order - the later one is drawn on top
+	 * @param lineClasses   one class per sparkline series, in drawing order - the later one is drawn on top
+	 * @param bubbleClasses one class per bubble, in drawing order (null for none), or absent for one bubble.
+	 *                      The first is card.bubble; all of them are card.bubbles.
 	 */
-	function cardShell(card, name, nameTitle, lineClasses) {
+	function cardShell(card, name, nameTitle, lineClasses, bubbleClasses) {
 
 		card.name = name;
 		card.points = [];
@@ -252,8 +255,15 @@ var FcDashboard = (function () {
 		card.root.setAttribute("data-command", name);
 
 		var chart = svg("svg", { "class": "fc-circuit-chart" });
-		card.bubble = svg("circle", { cx: "30%", cy: "30%", r: "5", fill: "green" });
-		chart.appendChild(card.bubble);
+		card.bubbles = (bubbleClasses || [null]).map(function (bubbleClass) {
+			var attributes = { cx: "30%", cy: "30%", r: "5", fill: "green" };
+			if (bubbleClass)
+				attributes["class"] = bubbleClass;
+			var bubble = svg("circle", attributes);
+			chart.appendChild(bubble);
+			return bubble;
+		});
+		card.bubble = card.bubbles[0];
 
 		card.lines = lineClasses.map(function (lineClass) {
 			var line = svg("path", { "class": lineClass, transform: "translate(0,30)" });
@@ -312,9 +322,9 @@ var FcDashboard = (function () {
 	/**
 	 * Rolls the sparkline window forward one frame and redraws its paths.
 	 *
-	 * Every series of a card shares ONE scale, so two lines on one card can be compared - the Guard card's
-	 * refusals rising toward its arrivals is the whole point of its second line. A card with one series
-	 * draws exactly what it drew before it had a second.
+	 * Every series of a card shares ONE scale, so two lines on one card can be compared - the gap between the
+	 * Guard card's arrivals and what it passed on is what never reached Input-Request. A card with one series draws
+	 * exactly what it drew before it had a second.
 	 *
 	 * @param values one per path in card.lines
 	 */
@@ -406,15 +416,24 @@ var FcDashboard = (function () {
 	//
 	// Shaped like a circuit card - same size, bubble, sparkline, place in the row (first, by CSS) - but it is
 	// not one: the guard has no breaker, and its counters are what became of each arrival, not Hystrix events.
-	// Every arrival lands in exactly one of passed / slowed / rejected / challenged / redirected; dry-run and
-	// rule errors are not outcomes and add to nothing.
+	// Every arrival lands in exactly one of passed / plugin / rejected / challenged / redirected; slowed (held,
+	// whatever the answer), dry-run and rule errors are not outcomes and add to nothing.
+	//
+	// Two of everything a circuit card has one of: an outer bubble and a dashed sparkline for what ARRIVED,
+	// an inner bubble and a solid sparkline for what was PASSED - on to Input-Request; a plugin's /fc-x/ path
+	// never gets there. Both on the circuits' scale, so the inner bubble is the size Input-Request's is, and
+	// what lies between the two is what the guard turned away, and what it handed to a plugin.
 
 	var GUARD_IDENTITY = "Every top-level request that reached the guard (not a warm request, not an include). "
-			+ "Passed + Slowed + Rejected + Challenged + Redirected = arrivals, this card's rate; "
-			+ "Passed + Slowed ≈ Input-Request + /fc-x/ requests (a slowed request reaches Input-Request when it is released).";
+			+ "Passed + Plugin + Rejected + Challenged + Redirected = Arrived, this card's rate and its outer bubble (dashed line); "
+			+ "Passed ≈ Input-Request, its inner bubble (solid line) - a request held by the slow lane reaches Input-Request when it is released. "
+			+ "Slowed is every request held, whatever its answer, and adds to nothing.";
 
 	function GuardCard(name) {
-		cardShell(this, name, GUARD_IDENTITY, ["fc-sparkline", "fc-sparkline fc-sparkline-refused"]);
+		cardShell(this, name, GUARD_IDENTITY,
+				["fc-sparkline fc-sparkline-arrivals", "fc-sparkline fc-sparkline-passed"],
+				["fc-bubble-arrivals", "fc-bubble-passed"]);
+		this.passedBubble = this.bubbles[1];
 		this.root.className += " fc-guard";
 		this.root.setAttribute("data-kind", "guard");
 	}
@@ -430,121 +449,113 @@ var FcDashboard = (function () {
 		var ratePerSecond = arrivals / windowSeconds;
 		var ratePerSecondPerHost = ratePerSecond / reportingHosts;
 
-		var refusedPercentage = num(frame, "refusedPercentage");
-		if (refusedPercentage !== null)
-			refusedPercentage = Math.round(refusedPercentage / reportingHosts * 10) / 10;
+		var passedPerSecond = Math.max(0, num(frame, "rollingCountPassed") || 0) / windowSeconds;
+		var passedPerSecondPerHost = passedPerSecond / reportingHosts;
 
 		var ruleErrors = integer(frame, "rollingCountRuleErrors");
 
 		self.data.textContent = "";
-		self.data.appendChild(guardCounters(frame, refusedPercentage));
+		self.data.appendChild(guardHeadline(frame));
 		self.data.appendChild(rateLine("Host: ", ratePerSecondPerHost, "Requests arriving at the guard per second per reporting host"));
 		appendClusterLine(self, frame, cluster);
-		self.data.appendChild(guardStatus(frame, ruleErrors));
-		self.data.appendChild(heldTable(frame, reportingHosts));
+		// where a circuit card says "Circuit Closed": blank, so the table below sits where theirs do
+		self.data.appendChild(el("div", "fc-circuit-status", "\u00a0"));
+		self.data.appendChild(outcomesTable(frame, ruleErrors));
 
-		// the same scale as a circuit's bubble, so Guard and Input-Request can be compared at a glance:
-		// the gap between the two is what the guard refused
+		// Both on the same scale as a circuit's bubble, and concentric (the arrivals' centre): the inner one
+		// is the size Input-Request's is, and the ring left around it is what never got there.
+		var centre = bubbleCentre(ratePerSecondPerHost);
+
 		self.bubble.setAttribute("r", String(bubbleRadius(ratePerSecondPerHost)));
-		self.bubble.setAttribute("cx", bubbleCentre(ratePerSecondPerHost));
-		self.bubble.setAttribute("cy", bubbleCentre(ratePerSecondPerHost));
-		self.bubble.setAttribute("fill", guardBubbleColor(refusedPercentage, ruleErrors));
+		self.bubble.setAttribute("cx", centre);
+		self.bubble.setAttribute("cy", centre);
+		self.bubble.setAttribute("fill", guardBubbleColor(ruleErrors));
 
-		pushSample(self, [ratePerSecond, refusedCount(frame) / windowSeconds]);
+		self.passedBubble.setAttribute("r", String(bubbleRadius(passedPerSecondPerHost)));
+		self.passedBubble.setAttribute("cx", centre);
+		self.passedBubble.setAttribute("cy", centre);
+		self.passedBubble.setAttribute("fill", GUARD_PASSED_COLOR);
+
+		pushSample(self, [ratePerSecond, passedPerSecond]);
 	};
 
 	GuardCard.prototype.setClusterRate = setClusterRate;
 
-	/** Rejected + challenged + redirected in the window; an absent counter adds nothing. */
-	function refusedCount(frame) {
-		return ["rollingCountRejected", "rollingCountChallenged", "rollingCountRedirected"]
-			.reduce(function (sum, key) { return sum + Math.max(0, num(frame, key) || 0); }, 0);
-	}
+	/**
+	 * Where a circuit card has its error percentage and counters: how many arrived in the window, and the share
+	 * of them passed on to Input-Request. The rest is in the table below.
+	 */
+	function guardHeadline(frame) {
 
-	function guardCounters(frame, refusedPercentage) {
+		var node = el("div", "fc-counters fc-guard-headline");
 
-		var node = el("div", "fc-counters");
+		var arrivals = integer(frame, "requestCount");
+		var passed = integer(frame, "rollingCountPassed");
+		var passedShare = (arrivals === null || passed === null || arrivals <= 0) ? null : Math.round(passed * 100 / arrivals);
 
-		var percentage = el("span", "fc-error-percentage",
-				(refusedPercentage === null ? "-" : refusedPercentage) + " %");
-		percentage.title = "Refused Percentage [Rejected + Challenged + Redirected / Arrivals] - slowed requests were served, so they are not refusals";
-		percentage.style.color = refusedPercentageColor(refusedPercentage);
+		var line = function (className, label, value, suffix, title) {
+			var div = el("div", className);
+			div.title = title;
+			div.appendChild(el("span", "fc-smaller", label));
+			div.appendChild(el("span", "fc-value", show(value) + suffix));
+			node.appendChild(div);
+		};
 
-		var percentageCell = el("div", "fc-cell");
-		percentageCell.appendChild(percentage);
-		node.appendChild(percentageCell);
-
-		var served = el("div", "fc-cell fc-border-right");
-		served.appendChild(counter("fc-guard-passed", "Passed: no enforcing rule acted (no match, an allow, a pace within its rate, a slow lane the node could not hold)",
-				integer(frame, "rollingCountPassed")));
-		served.appendChild(counter("fc-guard-slowed", "Slowed: held by delay: or a pace: turn, then served",
-				integer(frame, "rollingCountSlowed")));
-		served.appendChild(counter("fc-guard-dry-run", "Dry-run: requests a dry-run rule matched - what the guard would act on with the rules enforced. Not an outcome: not in the total",
-				integer(frame, "rollingCountDryRun")));
-
-		var refused = el("div", "fc-cell fc-border-right");
-		refused.appendChild(counter("fc-guard-rejected", "Rejected: a reject:, a pace's else past max-wait or a full bound, a held answer that rejects",
-				integer(frame, "rollingCountRejected")));
-		refused.appendChild(counter("fc-guard-challenged", "Challenged: sent to a challenge page",
-				integer(frame, "rollingCountChallenged")));
-		refused.appendChild(counter("fc-guard-redirected", "Redirected: a redirect, held or not",
-				integer(frame, "rollingCountRedirected")));
-
-		node.appendChild(served);
-		node.appendChild(refused);
-
-		return node;
-	}
-
-	/** "1 rule", "14 rules", "- rules" when the node did not say. */
-	function plural(value, word) {
-		return show(value) + " " + word + (value === 1 ? "" : "s");
-	}
-
-	/** Where a circuit card says "Circuit Closed": the rules, how many are dry-run, what is held now. */
-	function guardStatus(frame, ruleErrors) {
-
-		var node = el("div", "fc-circuit-status");
-
-		var dryRunRules = integer(frame, "rulesDryRun");
-		var parts = [plural(integer(frame, "rules"), "rule")];
-		if (dryRunRules !== null && dryRunRules > 0)
-			parts.push(show(dryRunRules) + " dry-run");
-		parts.push(show(integer(frame, "heldNow")) + " held");
-
-		var state = el("span", "", parts.join(" · "));
-		state.title = "Guard rules loaded, how many of them are dry-run, and requests held right now (delay:, pace:, held answers)";
-		node.appendChild(state);
-
-		// The guard's one real failure, and the only red on the card. It fails open per rule, so traffic
-		// still flows - which is exactly why it has to be said.
-		if (ruleErrors !== null && ruleErrors > 0) {
-			var errors = el("div", "fc-guard-rule-errors", plural(ruleErrors, "rule error"));
-			errors.title = "Rule evaluations that threw and were skipped (the guard fails open per rule), and plugin predicates with no answer, in the window";
-			node.appendChild(errors);
-		}
+		line("fc-guard-arrived", "Arrived: ", arrivals, "",
+				"Requests that reached the guard in the window: Passed + Plugin + Rejected + Challenged + Redirected");
+		line("fc-guard-passed-share", "Passed: ", passedShare, " %",
+				"Passed / Arrived - the share passed on to the cache and the origin, Input-Request");
 
 		return node;
 	}
 
 	/**
-	 * How long held requests waited - the slow lane, pace turns and held answers - over the holds that ended in
-	 * the window. Milliseconds an operator tunes delay: and max-wait= by. The guard's own decision time is not
-	 * here: it is microseconds and would read 0 ms everywhere.
+	 * What became of each arrival in the window, named - where a circuit card has its latency table, in its
+	 * three rows and its black figures. Let through on the left (on to Input-Request, or to a plugin), refused
+	 * on the right; the last row is not outcomes: Slowed (held, whatever the answer) and rule errors - the
+	 * guard's one real failure, the only figure ever red. Named on the card, so the panel's legend, which is
+	 * in Hystrix terms, needs no line for it.
 	 *
-	 * With nothing held the figures are "-", not "0 ms": a zero would say requests were held for no time.
+	 * Redirected and Dry-run, the rule count, the held-now count and the hold durations stay in the frame (and
+	 * Redirected in the Arrived total); the card does not show them.
 	 */
-	function heldTable(frame, reportingHosts) {
+	function outcomesTable(frame, ruleErrors) {
 
-		var count = integer(frame, "latencyHeldCount");
-		var nothingHeld = count === 0;
+		var table = el("table", "fc-latency fc-guard-outcomes");
+		var body = document.createElement("tbody");
 
-		var table = latencyRows("Held", show(count),
-				nothingHeld ? {} : (frame.latencyHeld || {}),
-				nothingHeld ? null : num(frame, "latencyHeld_mean"),
-				reportingHosts);
-		table.title = "Hold durations: how long slowed requests and held answers waited, over the holds that ended in the window";
+		var half = function (tr, className, label, title, value) {
+			var th = el("th", "", label);
+			var td = el("td", className, show(value));
+			if ("fc-guard-errors" === className && value !== null && value > 0)
+				td.style.color = "red";
+			th.title = title;
+			td.title = title;
+			tr.appendChild(th);
+			tr.appendChild(td);
+		};
 
+		var row = function (left, right) {
+			var tr = document.createElement("tr");
+			half.apply(null, [tr].concat(left));
+			half.apply(null, [tr].concat(right));
+			body.appendChild(tr);
+		};
+
+		row(["fc-guard-passed", "Passed", "Passed: on to the cache and the origin - Input-Request. No enforcing rule acted (no match, an allow, a pace within its rate), or held by delay: or a pace: turn, then served",
+				integer(frame, "rollingCountPassed")],
+			["fc-guard-rejected", "Rejected", "Rejected: a reject:, held or not, or a pace's else past max-wait or a full bound",
+				integer(frame, "rollingCountRejected")]);
+		row(["fc-guard-plugin", "Plugin", "Plugin: let through to a plugin's path, /fc-x/<id>/ - the challenge page, its scripts, the presence beacon. Never reaches Input-Request",
+				integer(frame, "rollingCountPlugin")],
+			["fc-guard-challenged", "Challenged", "Challenged: sent to a challenge page",
+				integer(frame, "rollingCountChallenged")]);
+		row(["fc-guard-slowed", "Slowed", "Slowed: held by delay:, a pace: turn or a held answer (delay: => reject), whatever its answer - a held reject is Rejected and Slowed. Not an outcome: not in the total",
+				integer(frame, "rollingCountSlowed")],
+			["fc-guard-errors", "Errors", "Rule errors: rule evaluations that threw and were skipped (the guard fails open per rule), and plugin predicates with no answer, in the window. Not an outcome",
+				ruleErrors]);
+
+		table.appendChild(body);
 		return table;
 	}
 
@@ -662,7 +673,7 @@ var FcDashboard = (function () {
 				frame.latencyExecute || {}, num(frame, "latencyExecute_mean"), reportingHosts);
 	}
 
-	/** The latency table's three rows; the first cell pair is the card's own (hosts, or how many were held). */
+	/** The latency table's three rows; the first cell pair is the card's own (how many hosts). */
 	function latencyRows(firstHeader, firstValue, percentiles, mean, reportingHosts) {
 
 		var perHost = function (value) {
@@ -739,16 +750,6 @@ var FcDashboard = (function () {
 		circuit.update(frame, this.cluster);
 	};
 
-	/** Whether this row is showing the guard's card - the panel's legend gains a line for it. */
-	CircuitBoard.prototype.hasGuard = function () {
-
-		for (var key in this.circuits)
-			if (this.circuits.hasOwnProperty(key) && this.circuits[key] instanceof GuardCard)
-				return true;
-
-		return false;
-	};
-
 	/**
 	 * How many cards this row holds. The row is a responsive grid that fits as many cards per row as
 	 * the column width allows (see .fc-circuits in fc-dashboard.css); this is what stops it from
@@ -818,22 +819,6 @@ var FcDashboard = (function () {
 		return legend;
 	}
 
-	/**
-	 * The Guard card's colours, as a second line under the panel's legend - which is in Hystrix terms and would
-	 * otherwise be the only key to a card whose counters mean something else. Hidden until the panel has a
-	 * Guard card, so a node before 2.15.0 gets the legend it always had.
-	 */
-	function guardLegendNode() {
-
-		var line = el("div", "fc-legend-guard");
-		line.appendChild(document.createTextNode("Guard: "));
-		legendEntries(line, [["fc-guard-passed", "Passed"], ["fc-guard-slowed", "Slowed"], ["fc-guard-dry-run", "Dry-run"],
-			["fc-guard-rejected", "Rejected"], ["fc-guard-challenged", "Challenged"], ["fc-guard-redirected", "Redirected"]]);
-		line.style.display = "none";
-
-		return line;
-	}
-
 	// ---- one edge's stream ---------------------------------------------------------------------
 
 	/**
@@ -851,10 +836,7 @@ var FcDashboard = (function () {
 
 		self.root = el("div", "fc-dashboard");
 
-		var legend = legendNode();
-		self.guardLegend = guardLegendNode();
-		legend.appendChild(self.guardLegend);
-		self.root.appendChild(legend);
+		self.root.appendChild(legendNode());
 
 		var name = el("div", "fc-stream-name", stream.name || stream.url);
 
@@ -966,7 +948,6 @@ var FcDashboard = (function () {
 			self.board.remove(cardKey(frame));
 			if (self.cluster)
 				self.cluster.drop(self.url, frame.name);
-			self.syncGuardLegend();
 			return;
 		}
 
@@ -978,11 +959,6 @@ var FcDashboard = (function () {
 			self.cluster.accept(self.url, frame);
 
 		self.board.update(frame);
-		self.syncGuardLegend();
-	};
-
-	StreamPanel.prototype.syncGuardLegend = function () {
-		this.guardLegend.style.display = this.board.hasGuard() ? "" : "none";
 	};
 
 	/**

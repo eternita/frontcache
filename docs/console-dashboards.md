@@ -39,41 +39,43 @@ guard refused: a request a guard rule answers never reaches `Input-Request` or a
 during a scraper wave the rest of the row can look quiet.
 
 - **Its rate is arrivals**: every top-level request that reached the guard. Includes and the cache
-  warmer's requests are not counted; the node sends them to itself.
-- **Each arrival is counted once, as what became of it**: *Passed* (no rule acted), *Slowed*
-  (held by `delay:` or a `pace:` turn, then served), *Rejected*, *Challenged*, *Redirected*. *Dry-run*
-  is what a `| dry-run` rule would have acted on with the flag removed. It is not an outcome and
-  adds to nothing.
-- **The percentage is the refused share**: rejected, challenged and redirected over arrivals.
-  Slowed requests were served, so they are not refusals.
-- **The bubble** is drawn on the same scale as the circuit cards' bubbles, so the gap between the
-  Guard and `Input-Request` bubbles is what the guard refused. It goes from green to amber as the
-  refused share rises, and **it is never red for refusals**: a guard turning away half of an attack
-  is working. It is red only when a rule errored. The guard skips a rule whose predicate fails (it
-  fails open, rule by rule), and the card names that in red: `1 rule error`.
-- **The sparkline has two lines**: arrivals per second in navy and refusals per second in purple,
-  on one scale. A wave shows as the purple line rising toward the navy one.
-- **The status line** says how many rules the node loaded, how many are dry-run, and how many
-  requests are held right now.
-- **The latency table is hold time**: how long slowed requests and held answers (`delay:2s =>
-  reject:403`) waited, over the holds that ended in the window. With nothing held it reads `-`.
-  The guard's own decision takes microseconds and is not shown.
+  warmer's requests are not counted; the node sends them to itself. Above the rate, where a circuit
+  card has its error percentage, **Arrived** is how many arrived in the window and **Passed** the
+  share of them passed on to `Input-Request`.
+- **Each arrival is counted once, as what became of it**: *Passed* (on to the cache and the origin,
+  which is `Input-Request`), *Plugin* (a plugin's own path, `/fc-x/<id>/`: the challenge page, its
+  scripts, the presence beacon), *Rejected*, *Challenged* and *Redirected*. The table at the foot of
+  the card, where a circuit card has its latency table, shows all but *Redirected*, which is in
+  *Arrived* and in Prometheus.
+- **Two counts in the table are not outcomes** and add to nothing. *Slowed* is every request a rule
+  held: `delay:`, a `pace:` turn, or a held answer such as `delay:2s => reject:403`, whatever the
+  answer was, so a held reject is both *Rejected* and *Slowed*. *Errors* are rule evaluations the
+  guard skipped because a predicate failed (it fails open, rule by rule), the only figure on the
+  card ever drawn red. Dry-run matches are in the stream but not on the card.
+- **Two bubbles**, one inside the other, on the same scale as the circuit cards' bubbles. The outer,
+  yellow one is every arrival. The inner, green one is *Passed*, so it is the size of
+  `Input-Request`'s bubble. The yellow ring around it is what never reached `Input-Request`:
+  refused, or handed to a plugin. **No bubble is ever red for refusals**: a guard turning away
+  half of an attack is working. The outer bubble is red only when a rule errored.
+- **Two sparklines, matching the bubbles**, on one scale: arrivals per second dashed, passed per
+  second solid. A wave shows as the dashed line pulling away above the solid one.
 
 The Guard card and `Input-Request` should agree, over the same window:
 
 ```
-Passed + Slowed + Rejected + Challenged + Redirected  =  Guard arrivals   (the Guard card's rate)
-Passed + Slowed                                       ≈  Input-Request + /fc-x/ requests
+Passed + Plugin + Rejected + Challenged + Redirected  =  Guard arrivals   (the Guard card's rate)
+Passed                                                ≈  Input-Request
 ```
 
-The second line is close but not exact. A slowed request is counted when the guard decides it,
-and it reaches `Input-Request` only when it is released, up to its `max-wait` later. Plugin paths
-(`/fc-x/<id>/`, such as a challenge page) pass the guard but never reach `Input-Request`. A
-difference between the two cards is therefore not a bug in either one.
+The second line is close but not exact. A request held by `delay:` alone or a `pace:` turn is
+counted as *Passed* when the guard decides it, and it reaches `Input-Request` only when it is
+released, up to its `max-wait` later. A difference between the two cards is therefore not a bug in
+either one. On a node running the challenge plugin, *Plugin* can be as large as *Passed*.
 
 A console and its nodes may upgrade in either order. A node before 2.15.0 sends no guard data, so
 its row starts at `Input-Request` as before. A console before 2.15.0 ignores the guard data. The
-same numbers are in Prometheus as `frontcache_guard_requests_total{outcome}` and
+same numbers are in Prometheus as `frontcache_guard_requests_total{outcome}` (`passed`, `plugin`,
+`rejected`, `challenged`, `redirected`), `frontcache_guard_slowed_total` and
 `frontcache_guard_rule_errors_total` (§2).
 
 ---

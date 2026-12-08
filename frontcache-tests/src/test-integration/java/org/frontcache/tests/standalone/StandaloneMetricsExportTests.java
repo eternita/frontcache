@@ -337,12 +337,15 @@ public class StandaloneMetricsExportTests extends TestsBase {
 		assertTrue("the rate rule's 429s are not counted:\n" + head(after), 1 <= rejected);
 		assertTrue("8 arrivals at least:\n" + head(after), 8 <= rejected + passed);
 		assertTrue("every outcome is a series:\n" + head(after),
-				after.contains("frontcache_guard_requests_total{outcome=\"slowed\"}")
+				after.contains("frontcache_guard_requests_total{outcome=\"plugin\"}")
 						&& after.contains("frontcache_guard_requests_total{outcome=\"challenged\"}")
 						&& after.contains("frontcache_guard_requests_total{outcome=\"redirected\"}"));
 		assertTrue("guard requests must be a counter:\n" + typeLines(after),
 				after.contains("# TYPE frontcache_guard_requests_total counter"));
 		assertTrue("rule errors are a series:\n" + head(after), after.contains("frontcache_guard_rule_errors_total "));
+		assertFalse("slowed is not an outcome - a held reject is rejected AND slowed:\n" + head(after),
+				after.contains("frontcache_guard_requests_total{outcome=\"slowed\"}"));
+		assertTrue("slowed is a series of its own:\n" + head(after), after.contains("frontcache_guard_slowed_total "));
 	}
 
 	@Test

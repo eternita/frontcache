@@ -196,16 +196,16 @@ public class FcDashboardJson {
 	 *
 	 * {@code requestCount}, the window key and {@code reportingHosts} carry the command frame's names on purpose: the
 	 * rate arithmetic in the console's {@code Circuit.update} and a console plugin's cluster line read exactly those three. Here
-	 * {@code requestCount} is arrivals - the five outcomes, which add up.
+	 * {@code requestCount} is arrivals - the five outcomes (passed, plugin, rejected, challenged, redirected), which add up.
 	 */
 	public static String guardFrame(GuardTraffic guard)
 	{
 		long passed = guard.getRolling(GuardTraffic.Count.PASSED);
-		long slowed = guard.getRolling(GuardTraffic.Count.SLOWED);
+		long plugin = guard.getRolling(GuardTraffic.Count.PLUGIN);
 		long rejected = guard.getRolling(GuardTraffic.Count.REJECTED);
 		long challenged = guard.getRolling(GuardTraffic.Count.CHALLENGED);
 		long redirected = guard.getRolling(GuardTraffic.Count.REDIRECTED);
-		long arrivals = passed + slowed + rejected + challenged + redirected;
+		long arrivals = passed + plugin + rejected + challenged + redirected;
 		long refused = rejected + challenged + redirected;
 
 		int rules = 0;
@@ -235,11 +235,13 @@ public class FcDashboardJson {
 		field(json, "currentTime", System.currentTimeMillis());
 
 		field(json, "requestCount", arrivals);
-		// slowed requests were served - not refusals
 		field(json, "refusedPercentage", (0 == arrivals) ? 0 : (refused * 100) / arrivals);
 
+		// passed is what goes on to Input-Request, plugin what goes to /fc-x/<id>/
 		field(json, "rollingCountPassed", passed);
-		field(json, "rollingCountSlowed", slowed);
+		field(json, "rollingCountPlugin", plugin);
+		// not an outcome: every request held, whatever its answer - a held reject is slowed too
+		field(json, "rollingCountSlowed", guard.getRolling(GuardTraffic.Count.SLOWED));
 		field(json, "rollingCountRejected", rejected);
 		field(json, "rollingCountChallenged", challenged);
 		field(json, "rollingCountRedirected", redirected);

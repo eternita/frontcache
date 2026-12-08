@@ -9,6 +9,7 @@ currentTime
 requestCount
 refusedPercentage
 rollingCountPassed
+rollingCountPlugin
 rollingCountSlowed
 rollingCountRejected
 rollingCountChallenged

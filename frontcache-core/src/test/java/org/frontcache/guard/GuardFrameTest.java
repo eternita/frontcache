@@ -73,9 +73,12 @@ public class GuardFrameTest {
 	@Test
 	public void itIsNotAHystrixFrameAndItsRequestCountIsArrivals() throws Exception {
 		record(GuardTraffic.Count.PASSED, 6);
-		record(GuardTraffic.Count.SLOWED, 1);
+		record(GuardTraffic.Count.PLUGIN, 1);
 		record(GuardTraffic.Count.REJECTED, 2);
 		record(GuardTraffic.Count.CHALLENGED, 1);
+		// held, and not an outcome: a held reject is in rejected above and here
+		GuardTraffic.slowed(request());
+		GuardTraffic.slowed(request());
 		GuardTraffic.dryRun(request());
 		GuardTraffic.held(request(), 2000);
 
@@ -84,10 +87,11 @@ public class GuardFrameTest {
 		assertEquals(FcDashboardJson.GUARD_FRAME_TYPE, frame.get("type").asText());
 		assertEquals("Guard", frame.get("name").asText());
 		assertEquals("www.example-site.com", frame.get("group").asText());
-		assertEquals(10, frame.get("requestCount").asLong());
-		assertEquals("rejected + challenged + redirected, never slowed", 30, frame.get("refusedPercentage").asLong());
+		assertEquals("passed + plugin + rejected + challenged + redirected - never slowed", 10, frame.get("requestCount").asLong());
+		assertEquals("rejected + challenged + redirected", 30, frame.get("refusedPercentage").asLong());
 		assertEquals(6, frame.get("rollingCountPassed").asLong());
-		assertEquals(1, frame.get("rollingCountSlowed").asLong());
+		assertEquals(1, frame.get("rollingCountPlugin").asLong());
+		assertEquals(2, frame.get("rollingCountSlowed").asLong());
 		assertEquals(2, frame.get("rollingCountRejected").asLong());
 		assertEquals(1, frame.get("rollingCountChallenged").asLong());
 		assertEquals(0, frame.get("rollingCountRedirected").asLong());

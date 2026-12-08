@@ -68,7 +68,11 @@ public final class GuardStep {
 						GuardTraffic.held(context, heldMillis);
 						answer.answer(outcome, heldMillis);
 					}))
+			{
+				// refused, and slowed: the card's Slowed is every request held, whatever its answer
+				GuardTraffic.slowed(context);
 				return false;
+			}
 
 			answer.answer(outcome, 0);
 			return false;
@@ -88,7 +92,9 @@ public final class GuardStep {
 					});
 			if (GuardHold.Parking.PARKED == parking)
 			{
-				GuardTraffic.record(context, GuardTraffic.Count.SLOWED);
+				// let through - to Input-Request (or a plugin's path) when it is released - and slowed
+				GuardTraffic.record(context, GuardTraffic.passedOutcome(context));
+				GuardTraffic.slowed(context);
 				return false;
 			}
 
@@ -102,8 +108,9 @@ public final class GuardStep {
 			}
 		}
 
-		// no match, an allow, a pace within its rate, a slow lane the node could not hold
-		GuardTraffic.record(context, GuardTraffic.Count.PASSED);
+		// no match, an allow, a pace within its rate, a slow lane the node could not hold - on to Input-Request, or to a
+		// plugin's path
+		GuardTraffic.record(context, GuardTraffic.passedOutcome(context));
 		return true;
 	}
 }

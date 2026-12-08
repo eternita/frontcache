@@ -139,7 +139,7 @@ public class StandaloneDashboardStreamTests extends TestsBase {
 		assertTrue("the rate rule's 429s are not counted as rejected: " + guardFrame, 1 <= rejected);
 		assertTrue("8 arrivals at least: " + guardFrame, 8 <= number(guardFrame, "requestCount"));
 		assertEquals("the outcomes add up to arrivals: " + guardFrame, number(guardFrame, "requestCount"),
-				number(guardFrame, "rollingCountPassed") + number(guardFrame, "rollingCountSlowed") + rejected
+				number(guardFrame, "rollingCountPassed") + number(guardFrame, "rollingCountPlugin") + rejected
 						+ number(guardFrame, "rollingCountChallenged") + number(guardFrame, "rollingCountRedirected"));
 	}
 

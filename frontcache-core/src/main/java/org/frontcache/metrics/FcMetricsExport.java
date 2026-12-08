@@ -741,10 +741,11 @@ public class FcMetricsExport {
 	}
 
 	/**
-	 * {@code frontcache_guard_requests_total{outcome}} and {@code frontcache_guard_rule_errors_total} (2.15.0): the
-	 * Guard card's counters ({@link GuardTraffic}), lifetime. The five outcomes add up to the top-level requests that
-	 * reached the guard - the arrivals denominator {@code frontcache_guard_actions_total} lacks, so a Grafana panel can
-	 * draw what the card draws. Bound once, with the engine's other guard series (none before an engine exists) and
+	 * {@code frontcache_guard_requests_total{outcome}}, {@code frontcache_guard_slowed_total} and
+	 * {@code frontcache_guard_rule_errors_total} (2.15.0): the Guard card's counters ({@link GuardTraffic}), lifetime.
+	 * The five outcomes ({@code passed}, {@code plugin}, {@code rejected}, {@code challenged}, {@code redirected}) add
+	 * up to the top-level requests that reached the guard - the arrivals denominator
+	 * {@code frontcache_guard_actions_total} lacks, so a Grafana panel can draw what the card draws. Bound once, with the engine's other guard series (none before an engine exists) and
 	 * before the first request: each reads {@code GuardTraffic.existingInstance()} at scrape time and is 0 until a
 	 * request reaches the guard.
 	 */
@@ -764,6 +765,12 @@ public class FcMetricsExport {
 					.tags(Tags.of("outcome", count.label()))
 					.register(registry);
 		}
+
+		// not an outcome: a held reject is in rejected above AND here
+		FunctionCounter.builder("guard.slowed", GuardTraffic.Count.SLOWED, c -> guardTraffic(c))
+				.description("Top-level requests a guard rule held - delay:, a pace's turn or a held answer - whatever"
+						+ " their answer; not an outcome")
+				.register(registry);
 
 		FunctionCounter.builder("guard.rule.errors", GuardTraffic.Count.RULE_ERROR, c -> guardTraffic(c))
 				.description("Guard rule evaluations skipped for an error - a predicate that threw, or a plugin predicate"
