@@ -25,7 +25,7 @@ import org.frontcache.resilience.FcCommandConfig.Isolation;
 import org.junit.Test;
 
 /**
- * {@code Input-Request} must count client traffic, not the node's own includes.
+ * {@code Cache-Input} must count client traffic, not the node's own includes.
  *
  * An {@code <fc:include>} that misses cache is fetched over HTTP against the {@code Host} header -
  * back through the CDN and in at this node's own front door - so it arrives as an ordinary request
@@ -47,9 +47,10 @@ public class CommandKeyInheritanceTest {
 
 	/**
 	 * A pre-2.9.0 file: no Include stanza, and the OLD command key spellings - i.e. every node that
-	 * has not had its resilience.properties edited since the upgrade. Resolving {@code Include-Request}
-	 * against this walks the whole chain, {@code Include-Request -> Input-Request -> Input-Requests},
-	 * which is the case a single inheritance hop got wrong.
+	 * has not had its resilience.properties edited since the upgrade. Resolving {@code Cache-Include}
+	 * against this walks the whole chain,
+	 * {@code Cache-Include -> Include-Request -> Cache-Input -> Input-Request -> Input-Requests}, which is
+	 * the case a single inheritance hop got wrong.
 	 */
 	private static Properties propertiesWithoutIncludeStanza()
 	{
@@ -61,14 +62,29 @@ public class CommandKeyInheritanceTest {
 		return props;
 	}
 
-	/** The same file with the current spellings - a node whose config HAS been updated. */
-	private static Properties currentProperties()
+	/**
+	 * The same file as a 2.9.0-2.14.x node has it: {@code Input-Request}, the client key's name before 2.15.0
+	 * renamed it {@code Cache-Input} - the shipped file said it, so it is every node that has not edited
+	 * resilience.properties since 2.15.0.
+	 */
+	private static Properties propertiesBefore2150()
 	{
 		Properties props = new Properties();
 		props.setProperty("resilience.command.default.circuitBreaker.errorThresholdPercentage", "50");
 		props.setProperty("resilience.command.Input-Request.execution.isolation.strategy", "SEMAPHORE");
 		props.setProperty("resilience.command.Input-Request.execution.isolation.thread.timeoutInMilliseconds", "20000");
 		props.setProperty("resilience.command.Input-Request.execution.isolation.semaphore.maxConcurrentRequests", "500");
+		return props;
+	}
+
+	/** The same file with the current spellings - a node whose config HAS been updated. */
+	private static Properties currentProperties()
+	{
+		Properties props = new Properties();
+		props.setProperty("resilience.command.default.circuitBreaker.errorThresholdPercentage", "50");
+		props.setProperty("resilience.command.Cache-Input.execution.isolation.strategy", "SEMAPHORE");
+		props.setProperty("resilience.command.Cache-Input.execution.isolation.thread.timeoutInMilliseconds", "20000");
+		props.setProperty("resilience.command.Cache-Input.execution.isolation.semaphore.maxConcurrentRequests", "500");
 		return props;
 	}
 
@@ -80,9 +96,9 @@ public class CommandKeyInheritanceTest {
 	}
 
 	@Test
-	public void aClientRequestStaysOnInputRequest()
+	public void aClientRequestStaysOnCacheInput()
 	{
-		assertEquals(FC_Total.COMMAND_KEY_INPUT_REQUEST,
+		assertEquals(FC_Total.COMMAND_KEY_CACHE_INPUT,
 				FC_Total.commandKeyFor(contextOfType(FCHeaders.COMPONENT_TOPLEVEL)));
 	}
 
@@ -90,17 +106,17 @@ public class CommandKeyInheritanceTest {
 	@Test
 	public void anIncludeComingBackThroughTheFrontDoorIsCountedSeparately()
 	{
-		assertEquals(FC_Total.COMMAND_KEY_INCLUDE_REQUEST,
+		assertEquals(FC_Total.COMMAND_KEY_CACHE_INCLUDE,
 				FC_Total.commandKeyFor(contextOfType(FCHeaders.COMPONENT_INCLUDE)));
 
 		assertEquals("an async include is still an include",
-				FC_Total.COMMAND_KEY_INCLUDE_REQUEST,
+				FC_Total.COMMAND_KEY_CACHE_INCLUDE,
 				FC_Total.commandKeyFor(contextOfType(FCHeaders.COMPONENT_ASYNC_INCLUDE)));
 	}
 
 	/**
 	 * The cache warmer's requests go on their own circuit, checked before the include branch. Without
-	 * it a warm run reads as a traffic spike on the headline number and takes Input-Request's bulkhead
+	 * it a warm run reads as a traffic spike on the headline number and takes Cache-Input's bulkhead
 	 * permits away from real visitors.
 	 */
 	@Test
@@ -118,7 +134,7 @@ public class CommandKeyInheritanceTest {
 	 * on the built-in timeout=1000 would make every page slower than a second fail to warm.
 	 */
 	@Test
-	public void warmRequestInheritsInputRequestThroughTheWholeChain()
+	public void warmRequestInheritsCacheInputThroughTheWholeChain()
 	{
 		FcCommandConfig warm = new FcResilienceConfig(propertiesWithoutIncludeStanza())
 				.forCommand(FcCommandKeys.WARM_REQUEST, null);
@@ -150,21 +166,21 @@ public class CommandKeyInheritanceTest {
 	@Test
 	public void anUnclassifiedRequestCountsAsClientTraffic()
 	{
-		assertEquals(FC_Total.COMMAND_KEY_INPUT_REQUEST, FC_Total.commandKeyFor(contextOfType(null)));
-		assertEquals(FC_Total.COMMAND_KEY_INPUT_REQUEST, FC_Total.commandKeyFor(contextOfType("something-else")));
+		assertEquals(FC_Total.COMMAND_KEY_CACHE_INPUT, FC_Total.commandKeyFor(contextOfType(null)));
+		assertEquals(FC_Total.COMMAND_KEY_CACHE_INPUT, FC_Total.commandKeyFor(contextOfType("something-else")));
 	}
 
 	/**
-	 * The load-bearing one. On an un-updated properties file the new key must pick up Input-Requests'
+	 * The load-bearing one. On an un-updated properties file the new key must pick up the client key's
 	 * tuning, NOT the built-in defaults - otherwise the split silently caps includes at 10 concurrent
 	 * with a 1-second timeout.
 	 */
 	@Test
-	public void includeRequestsInheritsInputRequestsWhenTheFileSaysNothing()
+	public void cacheIncludeInheritsTheClientKeyWhenTheFileSaysNothing()
 	{
 		FcResilienceConfig config = new FcResilienceConfig(propertiesWithoutIncludeStanza());
 
-		FcCommandConfig includes = config.forCommand(FC_Total.COMMAND_KEY_INCLUDE_REQUEST, null);
+		FcCommandConfig includes = config.forCommand(FC_Total.COMMAND_KEY_CACHE_INCLUDE, null);
 
 		assertEquals("must not fall back to the built-in THREAD", Isolation.SEMAPHORE, includes.getIsolation());
 		assertEquals("must not fall back to the built-in 1000ms", 20000, includes.getTimeoutMs());
@@ -176,10 +192,10 @@ public class CommandKeyInheritanceTest {
 	public void anExplicitIncludeStanzaOverridesInheritancePerProperty()
 	{
 		Properties props = propertiesWithoutIncludeStanza();
-		props.setProperty("resilience.command.Include-Request.execution.isolation.semaphore.maxConcurrentRequests", "25");
+		props.setProperty("resilience.command.Cache-Include.execution.isolation.semaphore.maxConcurrentRequests", "25");
 
 		FcCommandConfig includes = new FcResilienceConfig(props)
-				.forCommand(FC_Total.COMMAND_KEY_INCLUDE_REQUEST, null);
+				.forCommand(FC_Total.COMMAND_KEY_CACHE_INCLUDE, null);
 
 		assertEquals("the explicit value must win", 25, includes.getSemaphoreMaxConcurrentRequests());
 		assertEquals("what it did not set must still be inherited", 20000, includes.getTimeoutMs());
@@ -195,7 +211,7 @@ public class CommandKeyInheritanceTest {
 		props.setProperty("hystrix.command.Input-Requests.execution.isolation.thread.timeoutInMilliseconds", "17000");
 
 		FcCommandConfig includes = new FcResilienceConfig(props)
-				.forCommand(FC_Total.COMMAND_KEY_INCLUDE_REQUEST, null);
+				.forCommand(FC_Total.COMMAND_KEY_CACHE_INCLUDE, null);
 
 		assertEquals(Isolation.SEMAPHORE, includes.getIsolation());
 		assertEquals(17000, includes.getTimeoutMs());
@@ -203,7 +219,7 @@ public class CommandKeyInheritanceTest {
 
 	/**
 	 * Inheritance must not shadow an explicit {@code default} stanza for OTHER keys, and must not
-	 * make Input-Requests itself inherit from anything.
+	 * make the client key inherit from anything but its own old names.
 	 */
 	@Test
 	public void otherKeysAreUnaffected()
@@ -215,8 +231,8 @@ public class CommandKeyInheritanceTest {
 
 		assertEquals("an unrelated key still takes default scope", 3000,
 				config.forCommand(FcCommandKeys.CACHE_HIT, null).getTimeoutMs());
-		assertEquals("Input-Request keeps its own value", 20000,
-				config.forCommand(FC_Total.COMMAND_KEY_INPUT_REQUEST, null).getTimeoutMs());
+		assertEquals("Cache-Input keeps its own value", 20000,
+				config.forCommand(FC_Total.COMMAND_KEY_CACHE_INPUT, null).getTimeoutMs());
 	}
 
 	// ---- the 2.9.0 command-key renames ------------------------------------------------------------
@@ -238,7 +254,7 @@ public class CommandKeyInheritanceTest {
 
 		FcResilienceConfig config = new FcResilienceConfig(props);
 
-		assertEquals(20000, config.forCommand(FcCommandKeys.INPUT_REQUEST, null).getTimeoutMs());
+		assertEquals(20000, config.forCommand(FcCommandKeys.CACHE_INPUT, null).getTimeoutMs());
 		assertEquals(21000, config.forCommand(FcCommandKeys.CACHE_BYPASS, null).getTimeoutMs());
 		assertEquals(22000, config.forCommand(FcCommandKeys.CACHE_MISS, null).getTimeoutMs());
 		assertEquals(1500, config.forCommand(FcCommandKeys.CACHE_HIT, null).getTimeoutMs());
@@ -246,14 +262,15 @@ public class CommandKeyInheritanceTest {
 
 	/**
 	 * The chain, which is what a single inheritance hop got wrong. An un-edited file has neither an
-	 * Include stanza nor the new spelling of anything, so {@code Include-Request} only reaches a real
-	 * value by going through {@code Input-Request} to {@code Input-Requests}.
+	 * Include stanza nor the new spelling of anything, so {@code Cache-Include} only reaches a real
+	 * value by going through {@code Include-Request}, {@code Cache-Input} and {@code Input-Request} to
+	 * {@code Input-Requests}.
 	 */
 	@Test
-	public void includeRequestResolvesThroughTwoHopsOnAPre290File()
+	public void cacheIncludeResolvesThroughTheWholeChainOnAPre290File()
 	{
 		FcCommandConfig includes = new FcResilienceConfig(propertiesWithoutIncludeStanza())
-				.forCommand(FcCommandKeys.INCLUDE_REQUEST, null);
+				.forCommand(FcCommandKeys.CACHE_INCLUDE, null);
 
 		assertEquals("must not fall back to the built-in 1000ms", 20000, includes.getTimeoutMs());
 		assertEquals("must not fall back to the built-in 10 permits", 500,
@@ -261,16 +278,74 @@ public class CommandKeyInheritanceTest {
 		assertEquals(Isolation.SEMAPHORE, includes.getIsolation());
 	}
 
-	/** And on an updated file the chain stops at the first hop, with the same answer. */
+	/** And on an updated file the chain stops at {@code Cache-Input}, with the same answer. */
 	@Test
-	public void includeRequestResolvesInOneHopOnACurrentFile()
+	public void cacheIncludeResolvesOnACurrentFile()
 	{
 		FcCommandConfig includes = new FcResilienceConfig(currentProperties())
-				.forCommand(FcCommandKeys.INCLUDE_REQUEST, null);
+				.forCommand(FcCommandKeys.CACHE_INCLUDE, null);
 
 		assertEquals(20000, includes.getTimeoutMs());
 		assertEquals(500, includes.getSemaphoreMaxConcurrentRequests());
 		assertEquals(Isolation.SEMAPHORE, includes.getIsolation());
+	}
+
+	// ---- the 2.15.0 renames: Input-Request -> Cache-Input, Include-Request -> Cache-Include ---------
+
+	/**
+	 * The file every 2.9.0-2.14.x node has - the shipped one said {@code Input-Request}. Without the
+	 * rename's entries all three front-door keys would land on the built-in 1000 ms and 10 permits.
+	 */
+	@Test
+	public void everyFrontDoorKeyResolvesOnAFileFromBefore2150()
+	{
+		FcResilienceConfig config = new FcResilienceConfig(propertiesBefore2150());
+
+		for (String key : new String[] { FcCommandKeys.CACHE_INPUT, FcCommandKeys.CACHE_INCLUDE, FcCommandKeys.WARM_REQUEST })
+		{
+			FcCommandConfig command = config.forCommand(key, null);
+			assertEquals(key + " must not fall back to the built-in 1000ms", 20000, command.getTimeoutMs());
+			assertEquals(key + " must not fall back to the built-in 10 permits", 500,
+					command.getSemaphoreMaxConcurrentRequests());
+			assertEquals(key, Isolation.SEMAPHORE, command.getIsolation());
+		}
+	}
+
+	/**
+	 * The split hangs off {@code Include-Request}, not off {@code Cache-Include}: an operator who tuned
+	 * includes under their 2.9.0 name keeps that tuning, rather than having it shadowed by the client
+	 * key's - under either of the client key's names.
+	 */
+	@Test
+	public void anIncludeRequestStanzaStillBeatsTheClientKey()
+	{
+		Properties before = propertiesBefore2150();
+		before.setProperty("resilience.command.Include-Request.execution.isolation.semaphore.maxConcurrentRequests", "25");
+		FcCommandConfig includes = new FcResilienceConfig(before).forCommand(FcCommandKeys.CACHE_INCLUDE, null);
+		assertEquals(25, includes.getSemaphoreMaxConcurrentRequests());
+		assertEquals("what it did not set is still the client key's", 20000, includes.getTimeoutMs());
+
+		Properties current = currentProperties();
+		current.setProperty("resilience.command.Include-Request.execution.isolation.semaphore.maxConcurrentRequests", "25");
+		assertEquals(25, new FcResilienceConfig(current)
+				.forCommand(FcCommandKeys.CACHE_INCLUDE, null).getSemaphoreMaxConcurrentRequests());
+	}
+
+	/** A half-migrated file carries both spellings of a front-door key: the new one wins. */
+	@Test
+	public void theNewFrontDoorNamesBeatTheOldOnes()
+	{
+		Properties props = new Properties();
+		props.setProperty("resilience.command.Input-Request.execution.isolation.thread.timeoutInMilliseconds", "20000");
+		props.setProperty("resilience.command.Cache-Input.execution.isolation.thread.timeoutInMilliseconds", "9000");
+		props.setProperty("resilience.command.Include-Request.execution.isolation.thread.timeoutInMilliseconds", "21000");
+		props.setProperty("resilience.command.Cache-Include.execution.isolation.thread.timeoutInMilliseconds", "8000");
+
+		FcResilienceConfig config = new FcResilienceConfig(props);
+		assertEquals(9000, config.forCommand(FcCommandKeys.CACHE_INPUT, null).getTimeoutMs());
+		assertEquals(8000, config.forCommand(FcCommandKeys.CACHE_INCLUDE, null).getTimeoutMs());
+		assertEquals("a warm request inherits the client key's new name first", 9000,
+				config.forCommand(FcCommandKeys.WARM_REQUEST, null).getTimeoutMs());
 	}
 
 	/** The new name wins when a half-migrated file carries both. */

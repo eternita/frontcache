@@ -12,7 +12,7 @@
 
 <rect x="230" y="116" width="220" height="76" rx="8" fill="#EEEDFE" stroke="#534AB7" stroke-width="0.5"/>
 <text x="340" y="141" text-anchor="middle" font-size="14" font-weight="500" fill="#26215C">FC_Total</text>
-<text x="340" y="159" text-anchor="middle" font-size="12" fill="#534AB7">Input-Request / Include-Request</text>
+<text x="340" y="159" text-anchor="middle" font-size="12" fill="#534AB7">Cache-Input / Cache-Include</text>
 <text x="340" y="177" text-anchor="middle" font-size="12" fill="#534AB7">semaphore · key by request type</text>
 
 <text x="222" y="202" text-anchor="middle" font-size="12" fill="#5F5E5A">cacheable GET</text>

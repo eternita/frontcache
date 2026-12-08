@@ -82,18 +82,23 @@ public class FcResilienceConfig {
 	 * Two kinds of entry, and they compose:
 	 *
 	 * <ul>
-	 * <li><b>A split.</b> {@code Include-Request} was split out of {@code Input-Request} in 2.9.0, so
-	 *     the dashboard's headline figure counts client traffic rather than the node's own includes
-	 *     coming back through the front door. Inheriting makes the split a metrics change by default:
-	 *     a node whose file predates it runs includes on exactly the tuning they already had.</li>
-	 * <li><b>A rename.</b> 2.9.0 also renamed four keys ({@link FcCommandKeys#LEGACY_COMMAND_KEYS}).
-	 *     Each new key falls back on its old name, so an un-edited resilience.properties keeps
-	 *     configuring the command it has always configured.</li>
+	 * <li><b>A split.</b> The include key ({@code Include-Request} then, {@code Cache-Include} now)
+	 *     was split out of the client one in 2.9.0, so the dashboard's headline figure counts client
+	 *     traffic rather than the node's own includes coming back through the front door. Inheriting
+	 *     makes the split a metrics change by default: a node whose file predates it runs includes on
+	 *     exactly the tuning they already had.</li>
+	 * <li><b>A rename.</b> 2.9.0 renamed four keys and 2.15.0 two of them again
+	 *     ({@link FcCommandKeys#LEGACY_COMMAND_KEYS}, one rename per entry). Each key falls back on the
+	 *     name it replaced, so an un-edited resilience.properties keeps configuring the command it has
+	 *     always configured.</li>
 	 * </ul>
 	 *
-	 * The chain matters because the two stack: on an un-edited file {@code Include-Request} resolves
-	 * through {@code Input-Request} to {@code Input-Requests}, which is the only one of the three such
-	 * a file actually contains. A single hop would stop at {@code Input-Request}, find nothing, and
+	 * The chain matters because they stack. {@code Cache-Include} resolves
+	 * {@code Cache-Include -> Include-Request -> Cache-Input -> Input-Request -> Input-Requests}: the
+	 * split hangs off {@code Include-Request}, the name the key had when it was split, so an explicit
+	 * {@code Include-Request} stanza still beats the client key's tuning, and the client key is then
+	 * reached under every name it has had. A 2.9.0-2.14.x file says {@code Input-Request}, a pre-2.9.0
+	 * one {@code Input-Requests}; a single hop would stop at {@code Include-Request}, find nothing, and
 	 * drop the command onto the built-in defaults - the exact failure this map exists to prevent.
 	 *
 	 * Setting {@code resilience.command.<new-key>.*} explicitly overrides all of it, per property.
@@ -101,12 +106,15 @@ public class FcResilienceConfig {
 	private static final Map<String, String> COMMAND_KEY_INHERITANCE;
 	static {
 		Map<String, String> m = new HashMap<String, String>();
-		// the split: an include's tuning comes from client traffic's unless stated otherwise
-		m.put(FC_Total.COMMAND_KEY_INCLUDE_REQUEST, FC_Total.COMMAND_KEY_INPUT_REQUEST);
-		// the same for the cache warmer's requests: they ran as Input-Request before the key existed,
+		// the split: an include's tuning comes from client traffic's unless stated otherwise. Keyed by the
+		// include key's 2.9.0 name (Include-Request), so Cache-Include reaches it through its own rename
+		// first, and pointing at the CURRENT client key, so the chain then walks that key's renames.
+		// Shadows the Include-Request -> Include-Requests rename, as the split always has.
+		m.put(FcCommandKeys.LEGACY_COMMAND_KEYS.get(FcCommandKeys.CACHE_INCLUDE), FC_Total.COMMAND_KEY_CACHE_INPUT);
+		// the same for the cache warmer's requests: they ran as the client key before the key existed,
 		// so that is the tuning an un-edited file gives them
-		m.put(FC_Total.COMMAND_KEY_WARM_REQUEST, FC_Total.COMMAND_KEY_INPUT_REQUEST);
-		// the renames: each new key ends its chain at its own pre-2.9.0 name
+		m.put(FC_Total.COMMAND_KEY_WARM_REQUEST, FC_Total.COMMAND_KEY_CACHE_INPUT);
+		// the renames: each key falls back on the name it replaced, which may fall back on its own
 		for (Map.Entry<String, String> renamed : FcCommandKeys.LEGACY_COMMAND_KEYS.entrySet())
 			if (!m.containsKey(renamed.getKey()))
 				m.put(renamed.getKey(), renamed.getValue());
@@ -397,16 +405,17 @@ public class FcResilienceConfig {
 			value = props.getProperty(LEGACY_COMMAND_PREFIX + commandKey + "." + property);
 
 		// A command key added or renamed after an operator wrote their resilience.properties inherits
-		// from the key it was split out of, or from its own pre-2.9.0 name, before falling back to
+		// from the key it was split out of, or from the name it replaced, before falling back to
 		// default scope. Without this step a new key lands on the built-in defaults - THREAD,
 		// maxConcurrentRequests=10, timeout=1000 - because the shipped file sets `default` only for
 		// circuit-breaker properties. That failure is silent: the command works, then starts shedding
 		// into fallback fragments above 10 concurrent calls, or gives up on an origin call after one
 		// second, on a node whose config file the operator never touched and has no reason to suspect.
 		//
-		// Walked as a chain, because a split and a rename stack: Include-Request -> Input-Request ->
-		// Input-Requests. Bounded by a visited set rather than by trusting the map to be acyclic - a
-		// cycle here would hang startup, which is a worse failure than the one being prevented.
+		// Walked as a chain, because a split and the renames stack: Cache-Include -> Include-Request ->
+		// Cache-Input -> Input-Request -> Input-Requests. Bounded by a visited set rather than by trusting
+		// the map to be acyclic - a cycle here would hang startup, which is a worse failure than the one
+		// being prevented.
 		Set<String> visited = null;
 		String inheritFrom = COMMAND_KEY_INHERITANCE.get(commandKey);
 		while (null == value && null != inheritFrom)

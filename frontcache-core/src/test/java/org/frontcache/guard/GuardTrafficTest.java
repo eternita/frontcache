@@ -48,7 +48,7 @@ import org.junit.Test;
  * The Guard card's counters ({@link GuardTraffic}) as the engine records them ({@link GuardStep#settle}): each counted
  * request is exactly one outcome, so the outcomes add up to arrivals - for every action, held and not, and for a pace
  * within its rate, past {@code max-wait} and past a full bound. What is let through is {@code passed} (on to
- * {@code Input-Request}) or {@code plugin} (a {@code /fc-x/} path); {@code slowed} is every request held, whatever its
+ * {@code Cache-Input}) or {@code plugin} (a {@code /fc-x/} path); {@code slowed} is every request held, whatever its
  * answer, and adds to nothing. A real {@link GuardHold}, with a hand timer and a mocked container async.
  */
 public class GuardTrafficTest {
@@ -204,7 +204,7 @@ public class GuardTrafficTest {
 		GuardHold hold = hold(10, 10);
 
 		// the challenge page, its scripts, the presence beacon: the engine hands them to the plugin, never to
-		// Input-Request - fc-us's challenge traffic made "passed" read twice Input-Request before they were apart
+		// Cache-Input - fc-us's challenge traffic made "passed" read twice Cache-Input before they were apart
 		assertTrue(settle(request("/fc-x/challenge/"), GuardOutcome.CONTINUE, hold));
 		assertTrue(settle(request("/fc-x/challenge/static/presence.js"), GuardOutcome.CONTINUE, hold));
 		assertTrue(settle(request("/fc-x"), GuardOutcome.CONTINUE, hold));
@@ -291,7 +291,7 @@ public class GuardTrafficTest {
 		assertNull("nothing counted, nothing built", GuardTraffic.existingInstance());
 		assertEquals("they are still answered", 2, answered.size());
 
-		// an unset type counts, as FC_Total counts it as Input-Request
+		// an unset type counts, as FC_Total counts it as Cache-Input
 		RequestContext unset = request("/a");
 		unset.setRequestType(null);
 		settle(unset, GuardOutcome.CONTINUE, hold);

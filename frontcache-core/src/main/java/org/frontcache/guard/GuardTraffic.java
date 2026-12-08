@@ -33,7 +33,7 @@ import org.frontcache.resilience.RollingCounters;
  * ({@link RollingCounters}), rotated by the same scheduler, and the dashboard stream emits them as a frame of their own
  * type ({@code FrontcacheGuard}), never as a {@code HystrixCommand}.
  *
- * <b>What is counted</b>: top-level requests that reach the guard - {@code Input-Request}'s classification. Not a warm
+ * <b>What is counted</b>: top-level requests that reach the guard - {@code Cache-Input}'s classification. Not a warm
  * request (it skips the guard), not an include (the node talking to itself: counting includes would stop the card's
  * rate matching client traffic), not a probe, and not a slow-lane request's second dispatch (it was counted when it was
  * decided, and runs no guard).
@@ -43,10 +43,10 @@ import org.frontcache.resilience.RollingCounters;
  * ends: the rate is a rate of arrivals. {@link Count#SLOWED}, {@link Count#DRY_RUN} and {@link Count#RULE_ERROR} are
  * not outcomes and add to nothing.
  *
- * <b>{@link Count#PASSED} is what goes on to {@code Input-Request}</b>, and {@link Count#PLUGIN} what goes to a
+ * <b>{@link Count#PASSED} is what goes on to {@code Cache-Input}</b>, and {@link Count#PLUGIN} what goes to a
  * plugin's path ({@code /fc-x/<id>/}), which never reaches it - on a node running the challenge plugin as many requests
  * as the site's own (fc-us, 2026-12-08: 493 {@code /fc-x/challenge/} against 496 site requests in a minute), which
- * made one "passed" read twice {@code Input-Request}. {@link Count#SLOWED} is every request held, whatever its answer:
+ * made one "passed" read twice {@code Cache-Input}. {@link Count#SLOWED} is every request held, whatever its answer:
  * a {@code delay:<d> => reject} is rejected AND slowed.
  */
 public final class GuardTraffic {
@@ -54,9 +54,9 @@ public final class GuardTraffic {
 	/** What is counted. The first five are outcomes: each counted request is exactly one of them. */
 	public enum Count {
 		/**
-		 * Let through to the cache and the origin - {@code Input-Request}: no enforcing rule acted (no match, an allow, a
+		 * Let through to the cache and the origin - {@code Cache-Input}: no enforcing rule acted (no match, an allow, a
 		 * pace within its rate, a slow lane the node could not hold), or held by {@code delay:<d>} alone or a pace's turn
-		 * and then served. Counted when decided; a held one reaches {@code Input-Request} when it is released.
+		 * and then served. Counted when decided; a held one reaches {@code Cache-Input} when it is released.
 		 */
 		PASSED("passed", true),
 		/** Let through to a plugin's path, {@code /fc-x/<id>/} - the challenge page, its scripts, the presence beacon. */
@@ -113,7 +113,7 @@ public final class GuardTraffic {
 	}
 
 	/**
-	 * The node's counters, built at the first request that reaches the guard - with {@code Input-Request}'s window, so
+	 * The node's counters, built at the first request that reaches the guard - with {@code Cache-Input}'s window, so
 	 * the two cards side by side share one.
 	 */
 	static GuardTraffic getInstance(RequestContext context)
@@ -127,7 +127,7 @@ public final class GuardTraffic {
 			if (null == local)
 			{
 				// null pool key: what FC_Total itself asks with, so the config this caches for the key is the same
-				int window = FcResilienceConfig.getInstance().forCommand(FcCommandKeys.INPUT_REQUEST, null).getRollingStatsMs();
+				int window = FcResilienceConfig.getInstance().forCommand(FcCommandKeys.CACHE_INPUT, null).getRollingStatsMs();
 				local = new GuardTraffic(context.getDomain(), window);
 				instance = local;
 				if (!rotating)
@@ -177,7 +177,7 @@ public final class GuardTraffic {
 
 	/**
 	 * What a request the guard let through is: {@link Count#PLUGIN} for a plugin's path, which the engine hands to the
-	 * plugin and never to {@code Input-Request}, else {@link Count#PASSED}.
+	 * plugin and never to {@code Cache-Input}, else {@link Count#PASSED}.
 	 */
 	public static Count passedOutcome(RequestContext context) {
 		return (null != context && PluginEndpoints.isReserved(context.getRequestURI())) ? Count.PLUGIN : Count.PASSED;

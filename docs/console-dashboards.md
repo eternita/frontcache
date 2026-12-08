@@ -33,17 +33,19 @@ Two things have to line up or every page is empty:
 ### The realtime monitor's Guard card
 
 The realtime monitor shows one row of cards per node, in the order a request travels:
-`Guard | Input-Request | Include-Request | Warm-Request | Cache-Hit | Cache-Miss | Cache-Bypass`.
+`Guard | Cache-Input | Cache-Include | Warm-Request | Cache-Hit | Cache-Miss | Cache-Bypass`.
+`Cache-Input` and `Cache-Include` were `Input-Request` and `Include-Request` before 2.15.0; a 2.15.0
+console puts an older node's cards in the same places.
 The **Guard** card (2.15.0 on both the node and the console) is the only place that shows what the
-guard refused: a request a guard rule answers never reaches `Input-Request` or any other card, so
+guard refused: a request a guard rule answers never reaches `Cache-Input` or any other card, so
 during a scraper wave the rest of the row can look quiet.
 
 - **Its rate is arrivals**: every top-level request that reached the guard. Includes and the cache
   warmer's requests are not counted; the node sends them to itself. Above the rate, where a circuit
   card has its error percentage, **Arrived** is how many arrived in the window and **Passed** the
-  share of them passed on to `Input-Request`.
+  share of them passed on to `Cache-Input`.
 - **Each arrival is counted once, as what became of it**: *Passed* (on to the cache and the origin,
-  which is `Input-Request`), *Plugin* (a plugin's own path, `/fc-x/<id>/`: the challenge page, its
+  which is `Cache-Input`), *Plugin* (a plugin's own path, `/fc-x/<id>/`: the challenge page, its
   scripts, the presence beacon), *Rejected*, *Challenged* and *Redirected*. The table at the foot of
   the card, where a circuit card has its latency table, shows all but *Redirected*, which is in
   *Arrived* and in Prometheus.
@@ -54,21 +56,21 @@ during a scraper wave the rest of the row can look quiet.
   card ever drawn red. Dry-run matches are in the stream but not on the card.
 - **Two bubbles**, one inside the other, on the same scale as the circuit cards' bubbles. The outer,
   yellow one is every arrival. The inner, green one is *Passed*, so it is the size of
-  `Input-Request`'s bubble. The yellow ring around it is what never reached `Input-Request`:
+  `Cache-Input`'s bubble. The yellow ring around it is what never reached `Cache-Input`:
   refused, or handed to a plugin. **No bubble is ever red for refusals**: a guard turning away
   half of an attack is working. The outer bubble is red only when a rule errored.
 - **Two sparklines, matching the bubbles**, on one scale: arrivals per second dashed, passed per
   second solid. A wave shows as the dashed line pulling away above the solid one.
 
-The Guard card and `Input-Request` should agree, over the same window:
+The Guard card and `Cache-Input` should agree, over the same window:
 
 ```
 Passed + Plugin + Rejected + Challenged + Redirected  =  Guard arrivals   (the Guard card's rate)
-Passed                                                ≈  Input-Request
+Passed                                                ≈  Cache-Input
 ```
 
 The second line is close but not exact. A request held by `delay:` alone or a `pace:` turn is
-counted as *Passed* when the guard decides it, and it reaches `Input-Request` only when it is
+counted as *Passed* when the guard decides it, and it reaches `Cache-Input` only when it is
 released, up to its `max-wait` later. A difference between the two cards is therefore not a bug in
 either one. On a node running the challenge plugin, *Plugin* can be as large as *Passed*.
 

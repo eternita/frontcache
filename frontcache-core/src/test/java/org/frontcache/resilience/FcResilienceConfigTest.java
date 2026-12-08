@@ -45,10 +45,10 @@ public class FcResilienceConfigTest {
 		props.setProperty("resilience.command.default.circuitBreaker.errorThresholdPercentage", "50");
 		props.setProperty("resilience.command.default.circuitBreaker.requestVolumeThreshold", "50");
 		props.setProperty("resilience.command.default.circuitBreaker.sleepWindowInMilliseconds", "5000");
-		props.setProperty("resilience.command.Input-Request.execution.isolation.strategy", "SEMAPHORE");
-		props.setProperty("resilience.command.Input-Request.execution.isolation.thread.timeoutInMilliseconds", "20000");
-		props.setProperty("resilience.command.Input-Request.execution.isolation.semaphore.maxConcurrentRequests", "50");
-		props.setProperty("resilience.command.Input-Request.fallback.isolation.semaphore.maxConcurrentRequests", "50");
+		props.setProperty("resilience.command.Cache-Input.execution.isolation.strategy", "SEMAPHORE");
+		props.setProperty("resilience.command.Cache-Input.execution.isolation.thread.timeoutInMilliseconds", "20000");
+		props.setProperty("resilience.command.Cache-Input.execution.isolation.semaphore.maxConcurrentRequests", "50");
+		props.setProperty("resilience.command.Cache-Input.fallback.isolation.semaphore.maxConcurrentRequests", "50");
 		props.setProperty("resilience.command.Cache-Hit.execution.isolation.strategy", "SEMAPHORE");
 		props.setProperty("resilience.command.Cache-Hit.execution.isolation.thread.timeoutInMilliseconds", "1500");
 		props.setProperty("resilience.command.Cache-Miss.execution.isolation.strategy", "THREAD");
@@ -64,7 +64,7 @@ public class FcResilienceConfigTest {
 	{
 		FcResilienceConfig config = new FcResilienceConfig(shippedProperties());
 
-		FcCommandConfig inputRequests = config.forCommand("Input-Request", null);
+		FcCommandConfig inputRequests = config.forCommand("Cache-Input", null);
 		assertEquals("per-command override", 20000, inputRequests.getTimeoutMs());
 		assertEquals("per-command override", Isolation.SEMAPHORE, inputRequests.getIsolation());
 		assertEquals("falls through to resilience.command.default", 50, inputRequests.getRequestVolumeThreshold());
@@ -106,7 +106,7 @@ public class FcResilienceConfigTest {
 	public void circuitBreakerConfigMatchesHystrixSemantics()
 	{
 		CircuitBreakerConfig breaker = new FcResilienceConfig(shippedProperties())
-				.forCommand("Input-Request", null).circuitBreakerConfig();
+				.forCommand("Cache-Input", null).circuitBreakerConfig();
 
 		assertEquals(50f, breaker.getFailureRateThreshold(), 0.001);
 		assertEquals(50, breaker.getMinimumNumberOfCalls());
@@ -130,7 +130,7 @@ public class FcResilienceConfigTest {
 	public void rejectionsAndBadRequestsAreExcludedFromTheFailureRate()
 	{
 		CircuitBreakerConfig breaker = new FcResilienceConfig(shippedProperties())
-				.forCommand("Input-Request", null).circuitBreakerConfig();
+				.forCommand("Cache-Input", null).circuitBreakerConfig();
 
 		assertTrue("a bad request says nothing about dependency health",
 				breaker.getIgnoreExceptionPredicate().test(new FcBadRequestException("bad")));
@@ -149,7 +149,7 @@ public class FcResilienceConfigTest {
 	{
 		assertEquals("a non-zero wait would turn Hystrix's immediate rejection into a queued wait",
 				Duration.ZERO,
-				new FcResilienceConfig(shippedProperties()).forCommand("Input-Request", null)
+				new FcResilienceConfig(shippedProperties()).forCommand("Cache-Input", null)
 						.bulkheadConfig().getMaxWaitDuration());
 	}
 
@@ -160,7 +160,7 @@ public class FcResilienceConfigTest {
 	@Test
 	public void fallbackSemaphoreIsParsedButNotTurnedIntoABulkhead()
 	{
-		FcCommandConfig config = new FcResilienceConfig(shippedProperties()).forCommand("Input-Request", null);
+		FcCommandConfig config = new FcResilienceConfig(shippedProperties()).forCommand("Cache-Input", null);
 
 		assertEquals(50, config.getFallbackSemaphoreMaxConcurrentRequests());
 		assertEquals("the enforced semaphore is the execution one, and it is the only one",
@@ -199,7 +199,7 @@ public class FcResilienceConfigTest {
 	{
 		FcResilienceConfig legacy = new FcResilienceConfig(legacyProperties());
 
-		FcCommandConfig inputRequests = legacy.forCommand("Input-Request", null);
+		FcCommandConfig inputRequests = legacy.forCommand("Cache-Input", null);
 		assertEquals("per-command override, legacy prefix", 20000, inputRequests.getTimeoutMs());
 		assertEquals(Isolation.SEMAPHORE, inputRequests.getIsolation());
 		assertEquals("falls through to hystrix.command.default", 50, inputRequests.getRequestVolumeThreshold());
@@ -210,7 +210,7 @@ public class FcResilienceConfigTest {
 		assertEquals("hystrix.threadpool.default.*", 100, legacy.poolCoreSize("SomeOtherPool"));
 		assertEquals("hystrix.config.stream.*", 15, legacy.streamMaxConcurrentConnections());
 		assertTrue("command keys are discovered under either prefix",
-				legacy.configuredCommandKeys().contains("Input-Request"));
+				legacy.configuredCommandKeys().contains("Cache-Input"));
 		assertFalse("\"default\" is a scope, not a command key, under either prefix",
 				legacy.configuredCommandKeys().contains("default"));
 	}

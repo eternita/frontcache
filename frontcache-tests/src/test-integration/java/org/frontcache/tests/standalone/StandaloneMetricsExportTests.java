@@ -74,7 +74,7 @@ public class StandaloneMetricsExportTests extends TestsBase {
 				// The command taxonomy - the part Resilience4j's own metrics do not carry, and the reason
 				// FcCommandMetrics is bridged into Micrometer rather than replaced by it.
 				assertTrue("no command event series:\n" + head(body), body.contains("frontcache_command_events"));
-				assertTrue("Input-Request not exported", body.contains("command=\"Input-Request\""));
+				assertTrue("Cache-Input not exported", body.contains("command=\"Cache-Input\""));
 				assertTrue("Cache-Miss not exported", body.contains("command=\"Cache-Miss\""));
 				assertTrue("success events not exported", body.contains("event=\"success\""));
 

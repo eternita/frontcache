@@ -170,7 +170,7 @@ var FcDashboard = (function () {
 	var circuitColor = ramp([10, 25, 40, 50], ["green", "#FFCC00", "#FF9900", "red"]);
 	var errorPercentageColor = ramp([0, 10, 35, 50], ["grey", "black", "#FF9900", "red"]);
 
-	/** The Guard card's inner bubble: what it passed on to Input-Request, in the colour that bubble has when healthy. */
+	/** The Guard card's inner bubble: what it passed on to Cache-Input, in the colour that bubble has when healthy. */
 	var GUARD_PASSED_COLOR = "green";
 
 	/**
@@ -323,7 +323,7 @@ var FcDashboard = (function () {
 	 * Rolls the sparkline window forward one frame and redraws its paths.
 	 *
 	 * Every series of a card shares ONE scale, so two lines on one card can be compared - the gap between the
-	 * Guard card's arrivals and what it passed on is what never reached Input-Request. A card with one series draws
+	 * Guard card's arrivals and what it passed on is what never reached Cache-Input. A card with one series draws
 	 * exactly what it drew before it had a second.
 	 *
 	 * @param values one per path in card.lines
@@ -420,13 +420,13 @@ var FcDashboard = (function () {
 	// whatever the answer), dry-run and rule errors are not outcomes and add to nothing.
 	//
 	// Two of everything a circuit card has one of: an outer bubble and a dashed sparkline for what ARRIVED,
-	// an inner bubble and a solid sparkline for what was PASSED - on to Input-Request; a plugin's /fc-x/ path
-	// never gets there. Both on the circuits' scale, so the inner bubble is the size Input-Request's is, and
+	// an inner bubble and a solid sparkline for what was PASSED - on to Cache-Input; a plugin's /fc-x/ path
+	// never gets there. Both on the circuits' scale, so the inner bubble is the size Cache-Input's is, and
 	// what lies between the two is what the guard turned away, and what it handed to a plugin.
 
 	var GUARD_IDENTITY = "Every top-level request that reached the guard (not a warm request, not an include). "
 			+ "Passed + Plugin + Rejected + Challenged + Redirected = Arrived, this card's rate and its outer bubble (dashed line); "
-			+ "Passed ≈ Input-Request, its inner bubble (solid line) - a request held by the slow lane reaches Input-Request when it is released. "
+			+ "Passed ≈ Cache-Input, its inner bubble (solid line) - a request held by the slow lane reaches Cache-Input when it is released. "
 			+ "Slowed is every request held, whatever its answer, and adds to nothing.";
 
 	function GuardCard(name) {
@@ -463,7 +463,7 @@ var FcDashboard = (function () {
 		self.data.appendChild(outcomesTable(frame, ruleErrors));
 
 		// Both on the same scale as a circuit's bubble, and concentric (the arrivals' centre): the inner one
-		// is the size Input-Request's is, and the ring left around it is what never got there.
+		// is the size Cache-Input's is, and the ring left around it is what never got there.
 		var centre = bubbleCentre(ratePerSecondPerHost);
 
 		self.bubble.setAttribute("r", String(bubbleRadius(ratePerSecondPerHost)));
@@ -483,7 +483,7 @@ var FcDashboard = (function () {
 
 	/**
 	 * Where a circuit card has its error percentage and counters: how many arrived in the window, and the share
-	 * of them passed on to Input-Request. The rest is in the table below.
+	 * of them passed on to Cache-Input. The rest is in the table below.
 	 *
 	 * Two columns at the card's right edge - the labels aligned left, the figures right (fc-guard-grid); each
 	 * line's element is display:contents, so its label and figure are the grid's cells.
@@ -512,14 +512,14 @@ var FcDashboard = (function () {
 		line("fc-guard-arrived", "Arrived:", arrivals, "",
 				"Requests that reached the guard in the window: Passed + Plugin + Rejected + Challenged + Redirected");
 		line("fc-guard-passed-share", "Passed:", passedShare, " %",
-				"Passed / Arrived - the share passed on to the cache and the origin, Input-Request");
+				"Passed / Arrived - the share passed on to the cache and the origin, Cache-Input");
 
 		return node;
 	}
 
 	/**
 	 * What became of each arrival in the window, named - where a circuit card has its latency table, in its
-	 * three rows and its black figures. Let through on the left (on to Input-Request, or to a plugin), refused
+	 * three rows and its black figures. Let through on the left (on to Cache-Input, or to a plugin), refused
 	 * on the right; the last row is not outcomes: Slowed (held, whatever the answer) and rule errors - the
 	 * guard's one real failure, the only figure ever red. Named on the card, so the panel's legend, which is
 	 * in Hystrix terms, needs no line for it.
@@ -550,11 +550,11 @@ var FcDashboard = (function () {
 			body.appendChild(tr);
 		};
 
-		row(["fc-guard-passed", "Passed", "Passed: on to the cache and the origin - Input-Request. No enforcing rule acted (no match, an allow, a pace within its rate), or held by delay: or a pace: turn, then served",
+		row(["fc-guard-passed", "Passed", "Passed: on to the cache and the origin - Cache-Input. No enforcing rule acted (no match, an allow, a pace within its rate), or held by delay: or a pace: turn, then served",
 				integer(frame, "rollingCountPassed")],
 			["fc-guard-rejected", "Rejected", "Rejected: a reject:, held or not, or a pace's else past max-wait or a full bound",
 				integer(frame, "rollingCountRejected")]);
-		row(["fc-guard-plugin", "Plugin", "Plugin: let through to a plugin's path, /fc-x/<id>/ - the challenge page, its scripts, the presence beacon. Never reaches Input-Request",
+		row(["fc-guard-plugin", "Plugin", "Plugin: let through to a plugin's path, /fc-x/<id>/ - the challenge page, its scripts, the presence beacon. Never reaches Cache-Input",
 				integer(frame, "rollingCountPlugin")],
 			["fc-guard-challenged", "Challenged", "Challenged: sent to a challenge page",
 				integer(frame, "rollingCountChallenged")]);

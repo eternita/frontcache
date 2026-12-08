@@ -237,7 +237,7 @@ public class FcDashboardJson {
 		field(json, "requestCount", arrivals);
 		field(json, "refusedPercentage", (0 == arrivals) ? 0 : (refused * 100) / arrivals);
 
-		// passed is what goes on to Input-Request, plugin what goes to /fc-x/<id>/
+		// passed is what goes on to Cache-Input, plugin what goes to /fc-x/<id>/
 		field(json, "rollingCountPassed", passed);
 		field(json, "rollingCountPlugin", plugin);
 		// not an outcome: every request held, whatever its answer - a held reject is slowed too
@@ -258,7 +258,7 @@ public class FcDashboardJson {
 		field(json, "latencyHeld_mean", held.getMean());
 		percentiles(json, "latencyHeld", held.getPercentiles());
 
-		// the ring's own window - Input-Request's when it was built - which the console divides by for the rate
+		// the ring's own window - Cache-Input's when it was built - which the console divides by for the rate
 		field(json, "propertyValue_metricsRollingStatisticalWindowInMilliseconds", guard.getRollingStatsMs());
 		lastField(json, "reportingHosts", 1);
 

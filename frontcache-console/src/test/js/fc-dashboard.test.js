@@ -130,13 +130,13 @@ function circuitOrders() {
 test("the Guard card is first in the row - in the document and by the stylesheet's order", () => {
 	const panel = newPanel();
 
-	send(panel, commandFrame("Input-Request"));
+	send(panel, commandFrame("Cache-Input"));
 	send(panel, commandFrame("Cache-Hit"));
 	send(panel, guardFrame());
-	send(panel, commandFrame("Include-Request"));
+	send(panel, commandFrame("Cache-Include"));
 	send(panel, commandFrame("Cache-Bypass"));
 
-	assert.deepStrictEqual(commandsOf(panel), ["Guard", "Cache-Bypass", "Cache-Hit", "Include-Request", "Input-Request"]);
+	assert.deepStrictEqual(commandsOf(panel), ["Guard", "Cache-Bypass", "Cache-Hit", "Cache-Include", "Cache-Input"]);
 	assert.ok(cards(panel)[0].hasClass("fc-guard"));
 	assert.strictEqual(panel.board.node.style.getPropertyValue("--fc-cards"), "5");
 
@@ -149,7 +149,20 @@ test("the Guard card is first in the row - in the document and by the stylesheet
 	assert.strictEqual(orders[".fc-dashboard .fc-circuit"], 9, "an unknown command still sorts after the known ones");
 });
 
-test("an old node - no guard frame - renders the row it always did", () => {
+test("an older node's name for a circuit takes the place of the name that replaced it", () => {
+	const orders = circuitOrders();
+	const orderOf = (command) => orders[".fc-dashboard .fc-circuit[data-command=\"" + command + "\"]"];
+
+	for (const [current, older] of [["Cache-Input", ["Input-Request", "Input-Requests"]],
+			["Cache-Include", ["Include-Request", "Include-Requests"]]]) {
+		assert.ok(orderOf(current) !== undefined, current + " is pinned");
+		for (const name of older)
+			assert.strictEqual(orderOf(name), orderOf(current), name + " sorts where " + current + " does");
+	}
+	assert.ok(orderOf("Cache-Input") < orderOf("Cache-Include"), "the client circuit first");
+});
+
+test("an old node - no guard frame, the front-door circuits' pre-2.15.0 names - renders the row it always did", () => {
 	const panel = newPanel();
 
 	["Input-Request", "Cache-Miss", "Cache-Hit", "Include-Request", "Cache-Bypass"]
@@ -212,7 +225,7 @@ test("the Guard card shows what became of each arrival", () => {
 
 	assert.strictEqual(card.find("fc-name").textContent, "Guard");
 	assert.match(card.find("fc-name").title, /Passed \+ Plugin \+ Rejected \+ Challenged \+ Redirected = Arrived/);
-	assert.match(card.find("fc-name").title, /Passed ≈ Input-Request/);
+	assert.match(card.find("fc-name").title, /Passed ≈ Cache-Input/);
 
 	// where a circuit card has its error percentage: how many arrived, and the share passed on (301 / 412)
 	assert.strictEqual(card.find("fc-guard-arrived").textContent, "Arrived:412");
@@ -249,11 +262,11 @@ test("the Guard card shows what became of each arrival", () => {
 
 });
 
-test("two concentric bubbles on the circuits' scale: arrivals outside, what was passed - Input-Request's size - inside", () => {
+test("two concentric bubbles on the circuits' scale: arrivals outside, what was passed - Cache-Input's size - inside", () => {
 	const panel = newPanel();
-	// 412 arrived, 301 passed on to Input-Request (and 24 to a plugin's path, which never gets there), over 10 s
+	// 412 arrived, 301 passed on to Cache-Input (and 24 to a plugin's path, which never gets there), over 10 s
 	send(panel, guardFrame());
-	send(panel, commandFrame("Input-Request", { requestCount: 301 }));
+	send(panel, commandFrame("Cache-Input", { requestCount: 301 }));
 
 	const [arrivals, served] = bubblesOf(guardCardOf(panel));
 	assert.ok(arrivals.hasClass("fc-bubble-arrivals"));
@@ -263,8 +276,8 @@ test("two concentric bubbles on the circuits' scale: arrivals outside, what was 
 
 	assert.strictEqual(Number(arrivals.getAttribute("r")), internals.bubbleRadius(41.2));
 	assert.strictEqual(Number(served.getAttribute("r")), internals.bubbleRadius(30.1));
-	const inputRequest = cards(panel).find((card) => "Input-Request" === card.getAttribute("data-command"));
-	assert.strictEqual(served.getAttribute("r"), bubbleOf(inputRequest).getAttribute("r"), "the inner bubble is Input-Request's size");
+	const inputRequest = cards(panel).find((card) => "Cache-Input" === card.getAttribute("data-command"));
+	assert.strictEqual(served.getAttribute("r"), bubbleOf(inputRequest).getAttribute("r"), "the inner bubble is Cache-Input's size");
 
 	assert.strictEqual(served.getAttribute("cx"), arrivals.getAttribute("cx"), "concentric");
 	assert.strictEqual(served.getAttribute("cy"), arrivals.getAttribute("cy"), "concentric");
@@ -308,7 +321,7 @@ test("Passed % is of Arrived, and nothing arrived is a dash, not 0 %", () => {
 test("two sparklines to match the bubbles, on one scale: arrivals dashed, what was passed solid over it", () => {
 	const panel = newPanel();
 	send(panel, guardFrame({ requestCount: 100, rollingCountPassed: 100, rollingCountPlugin: 0 }));
-	// a plugin's path and a slowed count are not Input-Request's: the solid line is Passed alone
+	// a plugin's path and a slowed count are not Cache-Input's: the solid line is Passed alone
 	send(panel, guardFrame({ requestCount: 200, rollingCountPassed: 100, rollingCountPlugin: 40, rollingCountSlowed: 60 }));
 
 	const [arrivals, served] = sparklinesOf(guardCardOf(panel));

@@ -63,7 +63,7 @@
 /* The circuit boxes: a wrapping row of cards.
    Grid rather than flex, because the number of cards per row has to follow the width
    of the column. A flex row wraps on the cards' base size, so a 4-command circuit
-   (Input-Request / Cache-Hit / Cache-Miss / Cache-Bypass) dropped the last card
+   (Cache-Input / Cache-Hit / Cache-Miss / Cache-Bypass) dropped the last card
    onto a second row as soon as the column was under 4x250px - flex-shrink does not
    help, since wrapping is decided before shrinking. auto-fill + minmax lets the tracks
    give up width so the whole circuit stays on one row; the 200px floor is where the
@@ -100,13 +100,13 @@
 
 	/* Anything the block below does not pin sorts AFTER the known commands, not before them.
 	   The initial value is 0, which put an unrecognised key - a custom command, or one from a
-	   Frontcache newer than this console - at the head of the row, ahead of Input-Request. */
+	   Frontcache newer than this console - at the head of the row, ahead of Cache-Input. */
 	order: 9;
 }
 
 /* custom left-to-right order of the circuit cards (lower number = further left):
 
-     Guard, Input-Request, Include-Request, Warm-Request, Cache-Hit, Cache-Miss, Cache-Bypass
+     Guard, Cache-Input, Cache-Include, Warm-Request, Cache-Hit, Cache-Miss, Cache-Bypass
 
    which is the path a request takes - the guard first, where a request meets it, then in at the
    front door, look in cache, go to the origin.
@@ -114,21 +114,24 @@
    (FrontcacheGuard, 2.15.0), not a command, so a custom command that happened to be called "Guard"
    stays a circuit card in its alphabetical place. A node before 2.15.0 sends no guard frame, and its
    row starts at Input-Request as it always did.
-   Include-Request sits beside Input-Request because they are the two front-door circuits and
+   Cache-Include sits beside Cache-Input because they are the two front-door circuits and
    an operator reads them together. Warm-Request is the third front-door circuit - the cache
    warmer's own requests, zero except during a warm run - and so sits beside them. Commands not
    listed here keep .fc-circuit's order:9 and follow the six, in the alphabetical order
    fc-dashboard.js inserts them in.
 
-   Every superseded spelling is listed beside the name that replaced it. The console is
-   deployed separately from the fleet and reads a MIXED one, so a node that has not upgraded
-   still emits the old key names, and a command that falls through to order:9 would drift to
-   the end of the row - which reads as the dashboard rearranging itself depending on which
-   node you picked. A superseded name takes the position of whatever replaced it, so the row
-   holds still while the fleet upgrades. */
+   Every superseded spelling is listed beside the name that replaced it (Input-Request and
+   Include-Request are 2.9.0-2.14.x's names for Cache-Input and Cache-Include, the plurals
+   older still). The console is deployed separately from the fleet and reads a MIXED one, so a
+   node that has not upgraded still emits the old key names, and a command that falls through to
+   order:9 would drift to the end of the row - which reads as the dashboard rearranging itself
+   depending on which node you picked. A superseded name takes the position of whatever replaced
+   it, so the row holds still while the fleet upgrades. */
 .fc-dashboard .fc-circuit.fc-guard                            { order: 0; }
+.fc-dashboard .fc-circuit[data-command="Cache-Input"]         { order: 1; }
 .fc-dashboard .fc-circuit[data-command="Input-Request"]       { order: 1; }
 .fc-dashboard .fc-circuit[data-command="Input-Requests"]      { order: 1; }
+.fc-dashboard .fc-circuit[data-command="Cache-Include"]       { order: 2; }
 .fc-dashboard .fc-circuit[data-command="Include-Request"]     { order: 2; }
 .fc-dashboard .fc-circuit[data-command="Include-Requests"]    { order: 2; }
 .fc-dashboard .fc-circuit[data-command="Warm-Request"]        { order: 3; }
@@ -326,7 +329,7 @@
 }
 
 /* The Guard card's two lines, on one scale, matching its two bubbles: arrivals (the outer, yellow
-   bubble) dashed, what it passed on to Input-Request (the inner, green one) solid, drawn over it. Both navy, for the reason above; the dash is what tells them apart, and a wave reads
+   bubble) dashed, what it passed on to Cache-Input (the inner, green one) solid, drawn over it. Both navy, for the reason above; the dash is what tells them apart, and a wave reads
    as the dashed line pulling away above the solid one. */
 .fc-dashboard .fc-sparkline-arrivals {
 	stroke-dasharray: 4 3;

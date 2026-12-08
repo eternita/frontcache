@@ -92,7 +92,7 @@ public final class GuardStep {
 					});
 			if (GuardHold.Parking.PARKED == parking)
 			{
-				// let through - to Input-Request (or a plugin's path) when it is released - and slowed
+				// let through - to Cache-Input (or a plugin's path) when it is released - and slowed
 				GuardTraffic.record(context, GuardTraffic.passedOutcome(context));
 				GuardTraffic.slowed(context);
 				return false;
@@ -108,7 +108,7 @@ public final class GuardStep {
 			}
 		}
 
-		// no match, an allow, a pace within its rate, a slow lane the node could not hold - on to Input-Request, or to a
+		// no match, an allow, a pace within its rate, a slow lane the node could not hold - on to Cache-Input, or to a
 		// plugin's path
 		GuardTraffic.record(context, GuardTraffic.passedOutcome(context));
 		return true;
