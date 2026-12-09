@@ -762,6 +762,7 @@ configure([project(':frontcache-server'), project(':frontcache-console')]) {
 		filters = [new com.github.jk1.license.filter.LicenseBundleNormalizer()]
 		allowedLicensesFile = rootProject.file('gradle/license/allowed-licenses.json')
 	}
+	tasks.named('generateLicenseReport') { dependsOn 'checkLicensePreparation' }
 	tasks.named('check') { dependsOn 'checkLicense' }
 	distributions.main.contents {
 		from(rootProject.file('NOTICE'))
