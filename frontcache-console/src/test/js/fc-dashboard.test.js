@@ -367,3 +367,105 @@ test("a clustered edge hands the guard frame to its cluster and shows the Cluste
 	assert.deepStrictEqual(accepted, [["https://fc-edge.example.com:443/", "FrontcacheGuard", "Guard"]]);
 	assert.strictEqual(guardCardOf(panel).find("fc-cluster-rate").textContent, "Cluster: 82.4/s");
 });
+
+// ---- cards whose command the node no longer has (STALE_CARD_MS) ------------------------------------
+
+const T0 = 1765000000000;
+const TICK = 500;
+
+/** One node tick: a frame per command, all at the tick's time, as FcSampleSseServlet publishes them. */
+function tick(panel, at, names) {
+	names.forEach((name) => send(panel, commandFrame(name, { currentTime: at })));
+}
+
+/** Ticks every 500 ms from `from` for `ms`; returns the time after the last one. */
+function run(panel, from, ms, names) {
+	let at = from;
+	for (; at < from + ms; at += TICK)
+		tick(panel, at, names);
+	return at;
+}
+
+const sorted = (names) => names.slice().sort();
+const cardByName = (panel, name) => cards(panel).find((card) => card.getAttribute("data-command") === name);
+
+test("after a node restarts under renamed commands, the pre-upgrade cards leave and the live ones are untouched", () => {
+	const dropped = [];
+	const cluster = {
+		name: "Origin", members: ["https://fc-edge.example.com:443/"],
+		subscribe() {}, accept() {}, drop(member, name) { dropped.push(name); },
+		ratePerSecond: () => null, reporting: () => 1
+	};
+	const panel = newPanel(cluster);
+
+	// a 2.14 node...
+	const before = ["Input-Request", "Include-Request", "Cache-Hit", "Cache-Miss", "Cache-Bypass"];
+	run(panel, T0, 5000, before);
+	const hitCard = cardByName(panel, "Cache-Hit");
+
+	// ...restarted on 2.15.0, a minute later. The EventSource reconnected by itself; the same panel now
+	// hears the new spellings.
+	const after = ["Cache-Input", "Cache-Include", "Cache-Hit", "Cache-Miss", "Cache-Bypass"];
+	const restart = T0 + 60000;
+	tick(panel, restart, after);
+	assert.deepStrictEqual(sorted(commandsOf(panel)), sorted(before.concat(["Cache-Input", "Cache-Include"])),
+			"the restart's first tick removes nothing - every card gets a window from the reconnect");
+
+	const end = run(panel, restart + TICK, internals.STALE_CARD_MS + TICK, after);
+	assert.deepStrictEqual(sorted(commandsOf(panel)), sorted(after), "the frozen Input-Request / Include-Request cards are gone");
+	assert.strictEqual(cardByName(panel, "Cache-Hit"), hitCard, "a command both versions have kept its card - and its sparkline");
+	assert.deepStrictEqual(sorted(dropped), ["Include-Request", "Input-Request"], "the cluster forgets exactly those two");
+
+	run(panel, end, 3 * internals.STALE_CARD_MS, after);
+	assert.deepStrictEqual(sorted(commandsOf(panel)), sorted(after), "a card heard every tick is never stale");
+});
+
+test("a card survives a gap in its own frames up to the window, and not past it", () => {
+	const panel = newPanel();
+
+	tick(panel, T0, ["Warm-Request", "Cache-Hit"]);
+	let at = run(panel, T0 + TICK, internals.STALE_CARD_MS, ["Cache-Hit"]);
+	assert.strictEqual(at, T0 + internals.STALE_CARD_MS + TICK);
+	assert.deepStrictEqual(commandsOf(panel), ["Cache-Hit", "Warm-Request"], "exactly the window is not yet stale");
+
+	tick(panel, T0 + internals.STALE_CARD_MS + 1, ["Cache-Hit"]);
+	assert.deepStrictEqual(commandsOf(panel), ["Cache-Hit"]);
+});
+
+test("a reconnect after an outage loses no card that is still reported", () => {
+	const panel = newPanel();
+	const names = ["Cache-Input", "Cache-Hit", "Cache-Miss"];
+
+	run(panel, T0, 3000, names);
+	const before = cards(panel).slice();
+
+	// down for five minutes; frames resume, one at a time, in whatever order the node writes them
+	tick(panel, T0 + 300000, names.slice().reverse());
+	run(panel, T0 + 300000 + TICK, 2 * internals.STALE_CARD_MS, names);
+
+	assert.deepStrictEqual(cards(panel), before, "the same card objects, none removed and drawn again");
+});
+
+test("cards are not swept without the node's timestamps, nor while no frames arrive", () => {
+	// a frame with no currentTime never sweeps and is never swept - this console's behaviour before
+	const panel = newPanel();
+	send(panel, commandFrame("Input-Request"));
+	run(panel, T0, 3 * internals.STALE_CARD_MS, ["Cache-Input"]);
+	assert.deepStrictEqual(commandsOf(panel), ["Cache-Input", "Input-Request"]);
+
+	// a node that goes quiet - down, or the relay dropped - keeps its last cards: nothing arrives to sweep them
+	const quiet = newPanel();
+	tick(quiet, T0, ["Cache-Input", "Cache-Hit"]);
+	assert.deepStrictEqual(commandsOf(quiet), ["Cache-Hit", "Cache-Input"]);
+});
+
+test("the Guard card is swept like a command card, by its own key", () => {
+	const panel = newPanel();
+
+	send(panel, guardFrame({ currentTime: T0 }));
+	send(panel, commandFrame("Guard", { currentTime: T0 }));
+	run(panel, T0 + TICK, internals.STALE_CARD_MS + TICK, ["Guard"]);
+
+	assert.strictEqual(guardCardOf(panel), null, "a node rolled back to one with no guard frame loses the Guard card");
+	assert.deepStrictEqual(commandsOf(panel), ["Guard"], "the command called Guard is a different card, still reported");
+});

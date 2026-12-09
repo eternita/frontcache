@@ -830,6 +830,35 @@ var FcDashboard = (function () {
 	// ---- one edge's stream ---------------------------------------------------------------------
 
 	/**
+	 * How long, on the NODE's clock (each frame's currentTime), a card may go without a frame while
+	 * its stream keeps delivering frames for other cards, before the card is removed.
+	 *
+	 * A node publishes every command it has on every tick (500 ms), idle ones included, so a card
+	 * that stops hearing from its stream has a command the node no longer has. The case that made
+	 * this necessary is an upgrade: the node restarts, the EventSource reconnects by itself, and the
+	 * node now spells its commands differently (2.15.0: Input-Request -> Cache-Input, Include-Request
+	 * -> Cache-Include). Without this the page kept the pre-upgrade cards, frozen on their last frame,
+	 * beside the new ones - a row of duplicate circuits until someone reloaded the page.
+	 *
+	 * Swept only when a frame arrives, so a node that is DOWN keeps its last cards under "retrying
+	 * ..." exactly as before; and judged against the node's own timestamps, so the browser's clock
+	 * and a slow relay do not enter into it. Twenty ticks, so a dropped tick or two removes nothing.
+	 *
+	 * Deliberately not done by folding the old names into the new ones: a pre-2.9.0 filter-mode node
+	 * emits Cache-Origin-http and Cache-Origin-filter at the same time, and one card fed by both would
+	 * flip between them on every frame.
+	 */
+	var STALE_CARD_MS = 10000;
+
+	/**
+	 * A gap in the stream longer than this (two ticks) is a reconnect - the node restarted, or the relay
+	 * dropped - and every card's window starts again from the frame that ends it. Otherwise that first
+	 * frame would find every other card a whole outage old and remove it, only for the card to be drawn
+	 * afresh, its sparkline lost, as its own frame arrived a moment later in the same tick.
+	 */
+	var STREAM_GAP_MS = 1000;
+
+	/**
 	 * @param cluster the cluster object shared with this edge's peers, or null. Every frame is rendered
 	 *                on this panel AND added to that - one EventSource either way, since the frames a
 	 *                cluster total needs are the ones this panel is already receiving.
@@ -841,6 +870,11 @@ var FcDashboard = (function () {
 		self.url = stream.url;
 		self.cluster = cluster || null;
 		self.board = new CircuitBoard(self.cluster);
+
+		// cardKey(frame) -> {at: the frame's currentTime, name: frame.name} - see STALE_CARD_MS
+		self.lastSeen = {};
+		self.lastFrameAt = null;
+		self.resumedAt = null;
 
 		self.root = el("div", "fc-dashboard");
 
@@ -952,10 +986,10 @@ var FcDashboard = (function () {
 		if (!frame || (COMMAND_FRAME !== frame.type && GUARD_FRAME !== frame.type) || !frame.name)
 			return;
 
+		var key = cardKey(frame);
+
 		if ("true" === String(frame.deleteData)) {
-			self.board.remove(cardKey(frame));
-			if (self.cluster)
-				self.cluster.drop(self.url, frame.name);
+			self.removeCard(key, frame.name);
 			return;
 		}
 
@@ -967,6 +1001,37 @@ var FcDashboard = (function () {
 			self.cluster.accept(self.url, frame);
 
 		self.board.update(frame);
+
+		var at = num(frame, "currentTime");
+		if (at !== null) {
+			if (self.lastFrameAt === null || at - self.lastFrameAt > STREAM_GAP_MS)
+				self.resumedAt = at;
+			if (self.lastFrameAt === null || at > self.lastFrameAt)
+				self.lastFrameAt = at;
+
+			self.lastSeen[key] = { at: at, name: frame.name };
+			self.dropStaleCards(at);
+		}
+	};
+
+	/**
+	 * Removes the cards that have had no frame for STALE_CARD_MS of the node's time, counted from the
+	 * later of their last frame and the stream's last resumption - see STALE_CARD_MS and STREAM_GAP_MS.
+	 */
+	StreamPanel.prototype.dropStaleCards = function (now) {
+
+		for (var key in this.lastSeen)
+			if (this.lastSeen.hasOwnProperty(key)
+					&& now - Math.max(this.lastSeen[key].at, this.resumedAt) > STALE_CARD_MS)
+				this.removeCard(key, this.lastSeen[key].name);
+	};
+
+	StreamPanel.prototype.removeCard = function (key, name) {
+
+		this.board.remove(key);
+		delete this.lastSeen[key];
+		if (this.cluster)
+			this.cluster.drop(this.url, name);
 	};
 
 	/**
@@ -1022,7 +1087,7 @@ var FcDashboard = (function () {
 		_internals: {
 			num: num, ramp: ramp, bubbleRadius: bubbleRadius, addCommas: addCommas,
 			clustersOf: clustersOf, guardBubbleColor: guardBubbleColor,
-			StreamPanel: StreamPanel,
+			StreamPanel: StreamPanel, STALE_CARD_MS: STALE_CARD_MS, STREAM_GAP_MS: STREAM_GAP_MS,
 			resetClusterFactory: function () { clusterFactory = null; }
 		}
 	};
