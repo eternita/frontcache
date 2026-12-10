@@ -69,18 +69,6 @@
 				<%-- the dropdowns mark no item current: the pills below the menu do (fcActiveItemClass) --%>
 				<c:set var="fcActiveItemClass" value=""/>
 				<li class="dropdown fc-hover-menu">
-					<a href="fallbacks" class="${topActive == 'configs' ? 'active-top' : ''}" aria-haspopup="true">Configs <span class="caret"></span></a>
-					<ul class="dropdown-menu">
-						<%@ include file="/WEB-INF/views/inc/config_menu_items.jsp"%>
-					</ul>
-				</li>
-				<li class="dropdown fc-hover-menu">
-					<a href="cache-view" class="${topActive == 'cache' ? 'active-top' : ''}" aria-haspopup="true">Cache <span class="caret"></span></a>
-					<ul class="dropdown-menu">
-						<%@ include file="/WEB-INF/views/inc/cache_menu_items.jsp"%>
-					</ul>
-				</li>
-				<li class="dropdown fc-hover-menu">
 					<a href="guard-rules" class="${topActive == 'guard' ? 'active-top' : ''}" aria-haspopup="true">Guard <span class="caret"></span></a>
 					<ul class="dropdown-menu">
 						<li><a href="guard-rules">Guard</a></li>
@@ -91,6 +79,18 @@
 						<li><a href="<c:out value='${nav.href}'/>"><c:out value="${nav.label}"/></a></li>
 						</c:if>
 						</c:forEach>
+					</ul>
+				</li>
+				<li class="dropdown fc-hover-menu">
+					<a href="cache-view" class="${topActive == 'cache' ? 'active-top' : ''}" aria-haspopup="true">Cache <span class="caret"></span></a>
+					<ul class="dropdown-menu">
+						<%@ include file="/WEB-INF/views/inc/cache_menu_items.jsp"%>
+					</ul>
+				</li>
+				<li class="dropdown fc-hover-menu">
+					<a href="fallbacks" class="${topActive == 'configs' ? 'active-top' : ''}" aria-haspopup="true">Configs <span class="caret"></span></a>
+					<ul class="dropdown-menu">
+						<%@ include file="/WEB-INF/views/inc/config_menu_items.jsp"%>
 					</ul>
 				</li>
 				<li><a href="plugins" class="${topActive == 'plugins' ? 'active-top' : ''}">Plugins </a></li>
