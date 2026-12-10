@@ -7,6 +7,7 @@
   <li role="presentation" class="${activeConfig == 'resilience' ? 'active' : ''}"><a href="resilience-configs">Resilience Configs</a></li>
   <li role="presentation" class="${activeConfig == 'guard' ? 'active' : ''}"><a href="guard-configs">Guard Configs</a></li>
   <li role="presentation" class="${activeConfig == 'plugin' ? 'active' : ''}"><a href="plugin-configs">Plugin Configs</a></li>
+  <li role="presentation" class="${activeConfig == 'edges' ? 'active' : ''}"><a href="edges">Edges</a></li>
 </ul>
 <c:if test="${activeConfig == 'plugin'}">
   <%-- the plugins with a config that an edge of this scope runs (get-node-stats), one pill each --%>
