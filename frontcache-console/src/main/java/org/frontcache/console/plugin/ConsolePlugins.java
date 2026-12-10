@@ -117,6 +117,8 @@ public final class ConsolePlugins {
 					view.topNav.add(entry);
 				else if (NavEntry.CACHE.equals(entry.getSection()))
 					view.cacheNav.add(entry);
+				else if (NavEntry.GUARD.equals(entry.getSection()))
+					view.guardNav.add(entry);
 				else
 					logger.warn("Console plugin '{}': nav entry '{}' names an unknown section '{}' - not shown",
 							plugin.id(), entry.getLabel(), entry.getSection());
@@ -170,6 +172,7 @@ public final class ConsolePlugins {
 
 		private final List<NavEntry> topNav = new ArrayList<NavEntry>();
 		private final List<NavEntry> cacheNav = new ArrayList<NavEntry>();
+		private final List<NavEntry> guardNav = new ArrayList<NavEntry>();
 		private final List<String> dashboardScripts = new ArrayList<String>();
 		private final List<String> stylesheets = new ArrayList<String>();
 
@@ -179,6 +182,10 @@ public final class ConsolePlugins {
 
 		public List<NavEntry> getCacheNav() {
 			return cacheNav;
+		}
+
+		public List<NavEntry> getGuardNav() {
+			return guardNav;
 		}
 
 		public List<String> getDashboardScripts() {

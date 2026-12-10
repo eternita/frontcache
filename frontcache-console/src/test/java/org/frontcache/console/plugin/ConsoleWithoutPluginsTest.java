@@ -99,6 +99,7 @@ public class ConsoleWithoutPluginsTest {
 		assertNotNull("set by WebMVCConfig", view);
 		assertEquals(List.of(), view.getTopNav());
 		assertEquals(List.of(), view.getCacheNav());
+		assertEquals(List.of(), view.getGuardNav());
 		assertEquals(List.of(), view.getDashboardScripts());
 		assertEquals(List.of(), view.getStylesheets());
 	}

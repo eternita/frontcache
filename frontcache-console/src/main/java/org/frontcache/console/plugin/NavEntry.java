@@ -32,6 +32,12 @@ public final class NavEntry {
 	/** An entry in the Cache screens' submenu, inc/cache_menu.jsp. */
 	public static final String CACHE = "cache";
 
+	/**
+	 * An entry in the top menu's Guard dropdown, inc/menu.jsp (as of 2.15.0): a screen about what the guard refuses,
+	 * beside the core's Guard and Visitor Types. Its pages mark the Guard tab active.
+	 */
+	public static final String GUARD = "guard";
+
 	private final String section;
 	private final String id;
 	private final String label;
@@ -40,11 +46,12 @@ public final class NavEntry {
 	private final String permission;
 
 	/**
-	 * @param section     {@link #TOP} or {@link #CACHE}
+	 * @param section     {@link #TOP}, {@link #CACHE} or {@link #GUARD}
 	 * @param id          for {@link #CACHE}, the {@code activeCache} value its controller puts in the model;
-	 *                    for {@link #TOP}, the {@code topActive} value its pages set
+	 *                    for {@link #TOP}, the {@code topActive} value its pages set; for {@link #GUARD}, a name only
 	 * @param href        relative to the console's context, like the core entries
-	 * @param activeWhen  for {@link #TOP}: substrings of the request URI that mark this tab active
+	 * @param activeWhen  for {@link #TOP} and {@link #GUARD}: substrings of the request URI that mark the tab (its own,
+	 *                    or Guard) active
 	 */
 	public NavEntry(String section, String id, String label, String href, List<String> activeWhen) {
 		this(section, id, label, href, activeWhen, null);

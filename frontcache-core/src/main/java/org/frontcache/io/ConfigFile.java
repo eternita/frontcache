@@ -22,7 +22,7 @@ package org.frontcache.io;
  *
  * A caller sends a logical id - {@code bots}, {@code guard-rules} - and never a path or a file name.
  * {@link #byId} maps it to the file name held here; anything unrecognized is refused. That is the
- * whole path-traversal defence, and it is a closed set rather than a check on a caller-supplied
+ * whole path-traversal defense, and it is a closed set rather than a check on a caller-supplied
  * string, because a check is a thing that can be written slightly wrong. There is no reason for a
  * caller to name a file, so it cannot.
  *

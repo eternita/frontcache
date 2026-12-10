@@ -681,7 +681,7 @@ rejection long after its window ended.
 
 ### 5.5 What this is not
 
-Not a WAF, not bot management, and not a defence against a distributed botnet. Under
+Not a WAF, not bot management, and not a defense against a distributed botnet. Under
 `100/10s`, ten thousand hosts are still permitted a hundred thousand requests per ten
 seconds. It stops **one loud client** — the scraper walking your catalogue, the credential
 stuffing loop, the client re-requesting an uncacheable search URL until your origin thread

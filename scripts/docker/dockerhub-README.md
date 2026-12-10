@@ -84,6 +84,6 @@ are under their own licenses.
 
 Frontcache Pro — the cache warmer, the cluster view, and (since 2.12.0) console users with roles,
 single sign-on, an audit log and a multi-tenant console, and (since 2.13.0) alerts, challenge pages
-and adaptive defence — is available under a commercial license:
+and adaptive defense — is available under a commercial license:
 https://www.eternita.co/frontcache.html. Since 2.11.0
 the cache warmer and the cluster view are no longer in these images; they ship only with Pro.

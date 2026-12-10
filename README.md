@@ -1,4 +1,4 @@
-## Frontcache = [bot defence + fragment cache] x edge side
+## Frontcache = [bot defense + fragment cache] x edge side
 
 #### Get started
 
