@@ -34,6 +34,13 @@
 	#top .fc-signed-in { padding-right: 6px; }
 	#top .fc-signout { margin: 0; padding: 0; display: inline; }
 	#top .fc-signout button { border: 0; background: none; }
+	/* Configs and Cache list their screens on hover, and on keyboard focus; the item itself still opens the
+	   first screen, so there is no data-toggle. Bootstrap's navbar dropdown has no gap below the item, so the
+	   pointer can move into the list without it closing. Not in the collapsed (phone) navbar: no hover there. */
+	@media (min-width: 768px) {
+		#top .fc-hover-menu:hover > .dropdown-menu,
+		#top .fc-hover-menu:focus-within > .dropdown-menu { display: block; }
+	}
 </style>
 
 <nav class="navbar navbar-default navbar-static-top" id="top">
@@ -53,8 +60,20 @@
 		<nav class="collapse navbar-collapse" id="bs-navbar">
 			<ul class="nav navbar-nav">
 				<li><a href="realtime" class="${topActive == 'realtime' ? 'active-top' : ''}">Realtime monitor </a></li>
-                <li><a href="fallbacks" class="${topActive == 'configs' ? 'active-top' : ''}">Configs </a></li>
-                <li><a href="cache-view" class="${topActive == 'cache' ? 'active-top' : ''}">Cache </a></li>
+				<%-- the dropdowns mark no item current: the pills below the menu do (fcActiveItemClass) --%>
+				<c:set var="fcActiveItemClass" value=""/>
+				<li class="dropdown fc-hover-menu">
+					<a href="fallbacks" class="${topActive == 'configs' ? 'active-top' : ''}" aria-haspopup="true">Configs <span class="caret"></span></a>
+					<ul class="dropdown-menu">
+						<%@ include file="/WEB-INF/views/inc/config_menu_items.jsp"%>
+					</ul>
+				</li>
+				<li class="dropdown fc-hover-menu">
+					<a href="cache-view" class="${topActive == 'cache' ? 'active-top' : ''}" aria-haspopup="true">Cache <span class="caret"></span></a>
+					<ul class="dropdown-menu">
+						<%@ include file="/WEB-INF/views/inc/cache_menu_items.jsp"%>
+					</ul>
+				</li>
                 <li><a href="guard-rules" class="${topActive == 'guard' ? 'active-top' : ''}">Guard </a></li>
                 <li><a href="visitor-types" class="${topActive == 'visitor' ? 'active-top' : ''}">Visitor Types </a></li>
 				<li><a href="plugins" class="${topActive == 'plugins' ? 'active-top' : ''}">Plugins </a></li>
