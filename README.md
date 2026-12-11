@@ -11,7 +11,7 @@
 | **Install it**        | [Downloads](docs/downloads.md) — [Install guide](docs/install-guide.md) — library, archive, installer script, or container                              |
 | **Choose a topology** | [Deployment use cases](docs/deployment-usecases.md) — filter, standalone proxy, or multi-region                                                         |
 | **See it work**       | [Edge Supply](https://github.com/eternita/edge-examples/tree/main/shop) — a demo store and a tutorial for caching and the guard: one `docker compose up`, the origin in Node, Python, Go, Rust, PHP or Java |
-| **See what changed**  | [Release notes](docs/release-notes/) — 2.7.0, 2.8.0, 2.9.0, 2.10.0, 2.11.0, 2.12.0, 2.13.0, 2.14.0                                                                                  |
+| **See what changed**  | [Release notes](docs/release-notes/) — 2.7.0, 2.8.0, 2.9.0, 2.10.0, 2.11.0, 2.12.0, 2.13.0, 2.14.0, 2.15.0                                                                           |
 | **Read more**         | [Documentation index](docs/doc-index.md)                                                                                                                |
 
 
