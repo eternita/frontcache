@@ -519,13 +519,14 @@ var FcDashboard = (function () {
 
 	/**
 	 * What became of each arrival in the window, named - where a circuit card has its latency table, in its
-	 * three rows and its black figures. Let through on the left (on to Cache-Input, or to a plugin), refused
-	 * on the right; the last row is not outcomes: Slowed (held, whatever the answer) and rule errors - the
-	 * guard's one real failure, the only figure ever red. Named on the card, so the panel's legend, which is
-	 * in Hystrix terms, needs no line for it.
+	 * three rows and its black figures. Passed and Slowed (held, whatever the answer) on the left; Rejected,
+	 * Challenged and rule errors on the right - the guard's one real failure, the only figure ever red, and
+	 * like Slowed not an outcome. Named on the card, so the panel's legend, which is in Hystrix terms, needs
+	 * no line for it.
 	 *
-	 * Redirected and Dry-run, the rule count, the held-now count and the hold durations stay in the frame (and
-	 * Redirected in the Arrived total); the card does not show them.
+	 * Plugin (let through to a plugin's own path), Redirected and Dry-run, the rule count, the held-now count
+	 * and the hold durations stay in the frame (and Plugin and Redirected in the Arrived total); the card does
+	 * not show them.
 	 */
 	function outcomesTable(frame, ruleErrors) {
 
@@ -533,6 +534,11 @@ var FcDashboard = (function () {
 		var body = document.createElement("tbody");
 
 		var half = function (tr, className, label, title, value) {
+			if (!className) {
+				tr.appendChild(el("th", "", ""));
+				tr.appendChild(el("td", "", ""));
+				return;
+			}
 			var th = el("th", "", label);
 			var td = el("td", className, show(value));
 			if ("fc-guard-errors" === className && value !== null && value > 0)
@@ -554,12 +560,11 @@ var FcDashboard = (function () {
 				integer(frame, "rollingCountPassed")],
 			["fc-guard-rejected", "Rejected", "Rejected: a reject:, held or not, or a pace's else past max-wait or a full bound",
 				integer(frame, "rollingCountRejected")]);
-		row(["fc-guard-plugin", "Plugin", "Plugin: let through to a plugin's path, /fc-x/<id>/ - the challenge page, its scripts, the presence beacon. Never reaches Cache-Input",
-				integer(frame, "rollingCountPlugin")],
-			["fc-guard-challenged", "Challenged", "Challenged: sent to a challenge page",
-				integer(frame, "rollingCountChallenged")]);
 		row(["fc-guard-slowed", "Slowed", "Slowed: held by delay:, a pace: turn or a held answer (delay: => reject), whatever its answer - a held reject is Rejected and Slowed. Not an outcome: not in the total",
 				integer(frame, "rollingCountSlowed")],
+			["fc-guard-challenged", "Challenged", "Challenged: sent to a challenge page",
+				integer(frame, "rollingCountChallenged")]);
+		row([null],
 			["fc-guard-errors", "Errors", "Rule errors: rule evaluations that threw and were skipped (the guard fails open per rule), and plugin predicates with no answer, in the window. Not an outcome",
 				ruleErrors]);
 
@@ -764,7 +769,17 @@ var FcDashboard = (function () {
 	 * reserving room for cards that do not exist.
 	 */
 	CircuitBoard.prototype.syncCardCount = function () {
-		this.node.style.setProperty("--fc-cards", this.node.children.length);
+
+		var count = this.node.children.length;
+		this.node.style.setProperty("--fc-cards", count);
+
+		// The panel's header lays its titles out on this row's tracks (legendNode), so it needs the same card
+		// count; and it names a Guard column only while the row has one - the guard card is always the first.
+		if (this.header) {
+			var first = this.node.children[0];
+			this.header.style.setProperty("--fc-cards", count);
+			this.header.setAttribute("data-guard", String(!!first && "guard" === first.getAttribute("data-kind")));
+		}
 	};
 
 	/**
@@ -817,10 +832,24 @@ var FcDashboard = (function () {
 		});
 	}
 
+	/**
+	 * The panel's header: "Guard" over the Guard card, "Circuits" over the first circuit card, the line under
+	 * them broken between the two, and the Hystrix legend - which is the circuits' - on the right.
+	 *
+	 * The titles sit on a grid with the card row's own template and width (fc-dashboard.css), so they land on
+	 * its tracks at any width without measuring anything. A node with no Guard card (before 2.15.0) gets the
+	 * one "Circuits" title on the left and an unbroken line - CircuitBoard.syncCardCount sets data-guard.
+	 */
 	function legendNode() {
 
 		var legend = el("div", "fc-legend");
-		legend.appendChild(el("span", "fc-legend-title", "Circuits"));
+		legend.setAttribute("data-guard", "false");
+
+		var titles = el("div", "fc-legend-titles");
+		titles.appendChild(el("span", "fc-legend-title fc-legend-guard", "Guard"));
+		titles.appendChild(el("span", "fc-legend-title fc-legend-circuits", "Circuits"));
+		legend.appendChild(titles);
+
 		legendEntries(legend, [["fc-success", "Success"], ["fc-short-circuited", "Short-Circuited"], ["fc-bad-request", "Bad Request"],
 			["fc-timeout", "Timeout"], ["fc-rejected", "Rejected"], ["fc-failure", "Failure"]]);
 
@@ -878,7 +907,8 @@ var FcDashboard = (function () {
 
 		self.root = el("div", "fc-dashboard");
 
-		self.root.appendChild(legendNode());
+		self.board.header = legendNode();
+		self.root.appendChild(self.board.header);
 
 		var name = el("div", "fc-stream-name", stream.name || stream.url);
 

@@ -22,17 +22,66 @@
  * page-global and had to be kept away from bootstrap by hand).
  */
 
+/* The card row's track sizes, shared with the header's titles (.fc-legend-titles), which sit on the
+   same tracks. */
+.fc-dashboard {
+	--fc-card-min: 200px;
+	--fc-card-gap: 5px;
+}
+
 .fc-dashboard .fc-legend {
+	position: relative;
 	font-size: 80%;
 	padding: 4px 0 5px 0;
 	border-bottom: 1px solid #000;
 	text-align: right;
 }
 
+/* "Guard" over the Guard card and "Circuits" over the first circuit card: a layer over the legend laid
+   out on the card row's own grid (the rule shared with .fc-circuits below, --fc-cards set on both by
+   fc-dashboard.js), so each title starts where its card does at any width. It reaches one pixel down,
+   over the legend's line, which the Guard title breaks. */
+.fc-dashboard .fc-legend-titles {
+	position: absolute;
+	top: 0;
+	left: 0;
+	right: 0;
+	bottom: -1px;
+	text-align: left;
+	pointer-events: none;
+}
+
 .fc-dashboard .fc-legend .fc-legend-title {
-	float: left;
+	position: relative;
+	padding-top: 4px;
 	font-size: 130%;
 	font-weight: 700;
+}
+
+/* A node with no Guard card (before 2.15.0): "Circuits" alone, on the left, over an unbroken line. */
+.fc-dashboard .fc-legend[data-guard="false"] .fc-legend-guard {
+	display: none;
+}
+
+/* The break between the two: a gap in the line over the gap between the Guard card and the first circuit
+   card, --fc-legend-break wider on each side so it reads as one; the Circuits title starts where its line
+   does. */
+.fc-dashboard .fc-legend[data-guard="true"] {
+	--fc-legend-break: 6px;
+}
+
+.fc-dashboard .fc-legend[data-guard="true"] .fc-legend-guard::after {
+	content: "";
+	position: absolute;
+	left: calc(100% - var(--fc-legend-break));
+	bottom: 0;
+	width: calc(var(--fc-card-gap) + 2 * var(--fc-legend-break));
+	height: 1px;
+	background: #fff;
+}
+
+.fc-dashboard .fc-legend[data-guard="true"] .fc-legend-circuits {
+	padding-left: var(--fc-legend-break);
 }
 
 .fc-dashboard .fc-stream-name {
@@ -72,16 +121,12 @@
    auto-fill, not auto-fit:
    auto-fit collapses the tracks it has no item for and hands their width to the ones
    that are left, which would blow four cards up to 400px each on a wide screen. */
-.fc-dashboard .fc-circuits {
-	--fc-card-min: 200px;
-	--fc-card-gap: 5px;
-
+.fc-dashboard .fc-circuits,
+.fc-dashboard .fc-legend-titles {
 	display: grid;
 	grid-template-columns: repeat(auto-fill, minmax(var(--fc-card-min), 1fr));
 	justify-content: start;
-	align-content: flex-start;
-	gap: 15px var(--fc-card-gap);
-	padding-top: 5px;
+	column-gap: var(--fc-card-gap);
 
 	/* Widen the row only as far as this circuit has cards to put in it. auto-fill spends
 	   spare width on new tracks rather than on the tracks it has, so on a big screen every
@@ -91,6 +136,12 @@
 	   roomiest. fc-dashboard.js sets --fc-cards as cards come and go; the fallback keeps
 	   the cap out of the way if it ever does not. */
 	max-width: calc((var(--fc-cards, 99) + 1) * (var(--fc-card-min) + var(--fc-card-gap)) - var(--fc-card-gap) - 1px);
+}
+
+.fc-dashboard .fc-circuits {
+	align-content: flex-start;
+	row-gap: 15px;
+	padding-top: 5px;
 }
 
 .fc-dashboard .fc-circuit {
