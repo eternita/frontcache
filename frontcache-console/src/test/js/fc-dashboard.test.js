@@ -242,11 +242,11 @@ test("the Guard card shows what became of each arrival", () => {
 	assert.strictEqual(card.find("fc-guard-plugin"), null, "Plugin is not on the card - it is in Arrived");
 	assert.strictEqual(card.find("fc-success"), null, "no Hystrix counter on the Guard card");
 
-	// where a circuit card has its latency table, in as many rows: let through on the left, refused on the right
+	// where a circuit card has its latency table, in as many rows: let through, held and rule errors on the left, refused on the right
 	assert.deepStrictEqual(tableOf(card, "fc-guard-outcomes"), [
 		["Passed", "301", "Rejected", "78"],
 		["Slowed", "70", "Challenged", "6"],
-		["", "", "Errors", "0"]]);
+		["Errors", "0", "", ""]]);
 	for (const cell of card.find("fc-guard-outcomes").findAll("fc-guard-passed").concat(card.find("fc-guard-outcomes").findAll("fc-guard-rejected")))
 		assert.ok(!cell.style.color, "the figures are black, as a latency table's");
 	assert.doesNotMatch(card.textContent, /\bms\b|Median|Mean|90th|99th|99\.5th/, "no hold times on the card");
@@ -327,7 +327,7 @@ test("a guard frame missing every number still draws a card, of dashes", () => {
 	assert.deepStrictEqual(tableOf(card, "fc-guard-outcomes"), [
 		["Passed", "-", "Rejected", "-"],
 		["Slowed", "-", "Challenged", "-"],
-		["", "", "Errors", "-"]]);
+		["Errors", "-", "", ""]]);
 });
 
 test("Passed % is of Arrived, and nothing arrived is a dash, not 0 %", () => {

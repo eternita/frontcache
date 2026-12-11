@@ -519,9 +519,9 @@ var FcDashboard = (function () {
 
 	/**
 	 * What became of each arrival in the window, named - where a circuit card has its latency table, in its
-	 * three rows and its black figures. Passed and Slowed (held, whatever the answer) on the left; Rejected,
-	 * Challenged and rule errors on the right - the guard's one real failure, the only figure ever red, and
-	 * like Slowed not an outcome. Named on the card, so the panel's legend, which is in Hystrix terms, needs
+	 * three rows and its black figures. Passed, Slowed (held, whatever the answer) and rule errors on the
+	 * left - the guard's one real failure, the only figure ever red, and like Slowed not an outcome; Rejected
+	 * and Challenged on the right. Named on the card, so the panel's legend, which is in Hystrix terms, needs
 	 * no line for it.
 	 *
 	 * Plugin (let through to a plugin's own path), Redirected and Dry-run, the rule count, the held-now count
@@ -564,9 +564,9 @@ var FcDashboard = (function () {
 				integer(frame, "rollingCountSlowed")],
 			["fc-guard-challenged", "Challenged", "Challenged: sent to a challenge page",
 				integer(frame, "rollingCountChallenged")]);
-		row([null],
-			["fc-guard-errors", "Errors", "Rule errors: rule evaluations that threw and were skipped (the guard fails open per rule), and plugin predicates with no answer, in the window. Not an outcome",
-				ruleErrors]);
+		row(["fc-guard-errors", "Errors", "Rule errors: rule evaluations that threw and were skipped (the guard fails open per rule), and plugin predicates with no answer, in the window. Not an outcome",
+				ruleErrors],
+			[null]);
 
 		table.appendChild(body);
 		return table;
