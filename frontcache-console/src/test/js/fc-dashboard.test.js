@@ -139,6 +139,7 @@ test("the Guard card is first in the row - in the document and by the stylesheet
 	assert.deepStrictEqual(commandsOf(panel), ["Guard", "Cache-Bypass", "Cache-Hit", "Cache-Include", "Cache-Input"]);
 	assert.ok(cards(panel)[0].hasClass("fc-guard"));
 	assert.strictEqual(panel.board.node.style.getPropertyValue("--fc-cards"), "5");
+	assert.strictEqual(panel.board.header.style.getPropertyValue("--fc-cards"), "5", "the header's titles sit on the row's tracks");
 
 	const orders = circuitOrders();
 	const guardOrder = orders[".fc-dashboard .fc-circuit.fc-guard"];
@@ -232,19 +233,20 @@ test("the Guard card shows what became of each arrival", () => {
 	assert.strictEqual(card.find("fc-guard-passed-share").textContent, "Passed:73 %");
 	assert.strictEqual(card.find("fc-error-percentage"), null, "no refused percentage");
 	assert.deepStrictEqual(
-		["fc-guard-passed", "fc-guard-plugin", "fc-guard-slowed", "fc-guard-rejected", "fc-guard-challenged", "fc-guard-errors"].map(counter),
-		["301", "24", "70", "78", "6", "0"]);
-	for (const className of ["fc-guard-arrived", "fc-guard-passed-share", "fc-guard-passed", "fc-guard-plugin", "fc-guard-slowed", "fc-guard-rejected", "fc-guard-errors"])
+		["fc-guard-passed", "fc-guard-slowed", "fc-guard-rejected", "fc-guard-challenged", "fc-guard-errors"].map(counter),
+		["301", "70", "78", "6", "0"]);
+	for (const className of ["fc-guard-arrived", "fc-guard-passed-share", "fc-guard-passed", "fc-guard-slowed", "fc-guard-rejected", "fc-guard-errors"])
 		assert.ok(card.find(className).title, className + " has a tooltip");
 	assert.strictEqual(card.find("fc-guard-dry-run"), null, "Dry-run is not on the card");
 	assert.strictEqual(card.find("fc-guard-redirected"), null, "Redirected is not on the card - it is in Arrived");
+	assert.strictEqual(card.find("fc-guard-plugin"), null, "Plugin is not on the card - it is in Arrived");
 	assert.strictEqual(card.find("fc-success"), null, "no Hystrix counter on the Guard card");
 
-	// where a circuit card has its latency table, in as many rows: the outcomes, named, then what is not one
+	// where a circuit card has its latency table, in as many rows: let through, held and rule errors on the left, refused on the right
 	assert.deepStrictEqual(tableOf(card, "fc-guard-outcomes"), [
 		["Passed", "301", "Rejected", "78"],
-		["Plugin", "24", "Challenged", "6"],
-		["Slowed", "70", "Errors", "0"]]);
+		["Slowed", "70", "Challenged", "6"],
+		["Errors", "0", "", ""]]);
 	for (const cell of card.find("fc-guard-outcomes").findAll("fc-guard-passed").concat(card.find("fc-guard-outcomes").findAll("fc-guard-rejected")))
 		assert.ok(!cell.style.color, "the figures are black, as a latency table's");
 	assert.doesNotMatch(card.textContent, /\bms\b|Median|Mean|90th|99th|99\.5th/, "no hold times on the card");
@@ -256,10 +258,31 @@ test("the Guard card shows what became of each arrival", () => {
 	assert.strictEqual(card.find("fc-circuit-status").textContent, "\u00a0", "no rules, dry-run rules or held-now count");
 	assert.doesNotMatch(card.textContent, /Circuit|rules|held|Dry-run|Redirected/);
 
-	// the outcomes are named on the card, so the panel's legend stays the Hystrix one
-	assert.strictEqual(panel.root.find("fc-legend").textContent, "CircuitsSuccess | Short-Circuited | Bad Request | Timeout | Rejected | Failure");
-	assert.doesNotMatch(panel.root.find("fc-legend").textContent, /Guard|Passed|Slowed/);
+	// the outcomes are named on the card, so the panel's legend stays the Hystrix one; the header titles the
+	// Guard column and the circuits' apart
+	const legend = panel.root.find("fc-legend");
+	assert.strictEqual(legend.find("fc-legend-guard").textContent, "Guard");
+	assert.strictEqual(legend.find("fc-legend-circuits").textContent, "Circuits");
+	assert.strictEqual(legend.getAttribute("data-guard"), "true");
+	assert.strictEqual(legend.textContent, "GuardCircuitsSuccess | Short-Circuited | Bad Request | Timeout | Rejected | Failure");
+	assert.doesNotMatch(legend.textContent, /Passed|Slowed/);
 
+});
+
+test("the header names a Guard column only while the row has a Guard card", () => {
+	const panel = newPanel();
+	const legend = panel.root.find("fc-legend");
+	assert.strictEqual(legend.getAttribute("data-guard"), "false", "before any frame");
+
+	send(panel, commandFrame("Cache-Input"));
+	assert.strictEqual(legend.getAttribute("data-guard"), "false", "a node before 2.15.0: Circuits alone");
+
+	send(panel, guardFrame());
+	assert.strictEqual(legend.getAttribute("data-guard"), "true");
+
+	const css = stylesheet().replace(/\/\*[\s\S]*?\*\//g, "");
+	assert.match(css, /\.fc-legend\[data-guard="false"\] \.fc-legend-guard\s*\{\s*display: none;/);
+	assert.match(css, /\.fc-dashboard \.fc-circuits,\s*\.fc-dashboard \.fc-legend-titles\s*\{/, "one grid template for the cards and the titles");
 });
 
 test("two concentric bubbles on the circuits' scale: arrivals outside, what was passed - Cache-Input's size - inside", () => {
@@ -303,8 +326,8 @@ test("a guard frame missing every number still draws a card, of dashes", () => {
 	assert.deepStrictEqual(bubblesOf(card).map((bubble) => bubble.getAttribute("r")), ["5", "5"]);
 	assert.deepStrictEqual(tableOf(card, "fc-guard-outcomes"), [
 		["Passed", "-", "Rejected", "-"],
-		["Plugin", "-", "Challenged", "-"],
-		["Slowed", "-", "Errors", "-"]]);
+		["Slowed", "-", "Challenged", "-"],
+		["Errors", "-", "", ""]]);
 });
 
 test("Passed % is of Arrived, and nothing arrived is a dash, not 0 %", () => {
