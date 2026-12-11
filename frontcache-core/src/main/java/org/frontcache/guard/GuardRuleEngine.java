@@ -1011,7 +1011,7 @@ public class GuardRuleEngine {
 	}
 
 	/**
-	 * Last line of defence for the host in a redirect we are about to send, applied AFTER the
+	 * Last line of defense for the host in a redirect we are about to send, applied AFTER the
 	 * placeholders are expanded.
 	 *
 	 * GuardRuleParser.checkRedirectTarget validates the target as written in the config file, which
