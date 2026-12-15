@@ -207,6 +207,13 @@ is a dry-run rule's would-be catch, with how it was served beside it. An include
 reads `-`: the guard ran for the page. Pre-2.14.0 documents have no `guard` field. On the node itself:
 `tail -f logs/frontcache-requests.log | grep -E '[",]presence-gate:'`.
 
+`tls_fingerprint` (2.16.0, the last column of both logs) is the visitor's TLS fingerprint (JA4) as the node resolved it -
+read from the header `front-cache.tls-fingerprint.header` names, from a trusted proxy only - or `-` (none configured,
+none sent, an untrusted peer, a malformed value, an include). It is how the fingerprints worth listing are found: the
+top values for the `agent` that came 300 times a minute. **One value across all traffic is a misconfiguration** - a
+TLS-terminating hop in front of the fingerprinting one - not a finding
+([guard-getting-started.md](../docs/guard-getting-started.md) §4.5). Pre-2.16.0 documents have no `tls_fingerprint` field.
+
 As of 2.14.0 a request a guard rule **answered** has a request-log line too (`is_cached` `rejected` / `redirected` /
 `challenged`, runtime `0`, length `-1`), so `grep listed` on the node finds a refused address among its other requests.
 `fc-logstash.conf` **drops** those lines — the `frontcache-rejected-*` index has them already, from the failed-requests

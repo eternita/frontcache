@@ -67,6 +67,8 @@ public final class SampleEvents {
 			events.add(new GuardMatched(t, NODE, SITE, "r-2", "go-home", "redirected", 302, SITE + "/old?x=1", "browser", "2001:db8::7"));
 			events.add(new GuardMatched(t, NODE, SITE, null, "watch", "dry-run", 0, SITE + "/", null, CLIENT));
 			events.add(new GuardMatched(t, NODE, null, "r-3", "prove-it", "challenged", 302, SITE + "/search?q=a", "guest", CLIENT));
+			events.add(new GuardMatched(t, NODE, SITE, "r-5", "impostor-search", "challenged", 302, SITE + "/search?q=b",
+					"guest", CLIENT, "impostor", 0, "t13d1516h2_8daaf6152771_02713d6af862"));
 		}
 		else if (RateLimitExceeded.class == type)
 		{

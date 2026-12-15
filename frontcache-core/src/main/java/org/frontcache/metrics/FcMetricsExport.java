@@ -213,6 +213,7 @@ public class FcMetricsExport {
 		bindCombineMetrics();
 		bindGuardMetrics();
 		bindVisitorTypeMetrics();
+		bindTlsFingerprintMetrics();
 		bindJvmMetrics();
 
 		bindPluginMetrics();
@@ -455,6 +456,7 @@ public class FcMetricsExport {
 	private final Map<String, Boolean> boundPaceBuckets = new HashMap<String, Boolean>();
 	private boolean boundHeld;
 	private boolean boundGuardTraffic;
+	private boolean boundTlsFingerprint;
 	private final Map<String, Boolean> boundVisitorTypes = new HashMap<String, Boolean>();
 
 	private boolean combineBound = false;
@@ -850,6 +852,31 @@ public class FcMetricsExport {
 	}
 
 	/**
+	 * {@code frontcache_tls_fingerprint_requests_total{state}} (2.16.0): top-level requests by what became of their TLS
+	 * fingerprint - {@code present}, {@code absent}, {@code untrusted}, {@code malformed}. Bound only once the node reads
+	 * a fingerprint ({@code front-cache.tls-fingerprint.header}), so a node without one exports exactly what it did;
+	 * then lifetime, like the other request counters. {@code state} is a fixed set of four.
+	 */
+	private synchronized void bindTlsFingerprintMetrics()
+	{
+		if (boundTlsFingerprint || !org.frontcache.core.TlsFingerprint.getInstance().isConfigured())
+			return;
+		boundTlsFingerprint = true;
+
+		for (final org.frontcache.core.TlsFingerprint.State state : org.frontcache.core.TlsFingerprint.State.values())
+		{
+			if (org.frontcache.core.TlsFingerprint.State.UNCONFIGURED == state)
+				continue;
+			FunctionCounter.builder("tls.fingerprint.requests", state, s -> org.frontcache.core.TlsFingerprint.count(s))
+					.description("Top-level requests by what became of their TLS fingerprint - present (a JA4 from a"
+							+ " trusted proxy), absent, untrusted (sent by a peer that is not a trusted proxy - dropped),"
+							+ " malformed (dropped)")
+					.tags(Tags.of("state", state.label()))
+					.register(registry);
+		}
+	}
+
+	/**
 	 * Hits of every currently loaded rule with this name.
 	 *
 	 * Summed rather than first-match because nothing stops two rules sharing a name, and two meters with
@@ -938,6 +965,7 @@ public class FcMetricsExport {
 		local.bindCacheMetrics();
 		local.bindGuardMetrics();
 		local.bindVisitorTypeMetrics();
+		local.bindTlsFingerprintMetrics();
 	}
 
 	// ---- config -------------------------------------------------------------

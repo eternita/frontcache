@@ -59,20 +59,29 @@ public class ImpostorRecipesTest {
 		if (-1 < next && next < to)
 			to = next;
 		String section = text.substring(from, to);
+		// a fence with a language (```nginx, ```properties) is not a rules file: skipped, its lines and all
 		List<List<String>> blocks = new ArrayList<>();
-		int at = 0;
-		while (true)
+		List<String> lines = null;
+		boolean rules = false;
+		for (String line : section.split("\n"))
 		{
-			int open = section.indexOf("\n```\n", at);
-			if (-1 == open)
-				break;
-			int close = section.indexOf("\n```", open + 5);
-			List<String> lines = new ArrayList<>();
-			for (String line : section.substring(open + 5, close).split("\n"))
-				if (!line.isBlank())
-					lines.add(line.trim());
-			blocks.add(lines);
-			at = close + 4;
+			if (line.startsWith("```"))
+			{
+				if (null == lines)
+				{
+					lines = new ArrayList<>();
+					rules = "```".equals(line.trim());
+				}
+				else
+				{
+					if (rules)
+						blocks.add(lines);
+					lines = null;
+				}
+				continue;
+			}
+			if (null != lines && !line.isBlank())
+				lines.add(line.trim());
 		}
 		return blocks;
 	}
@@ -108,7 +117,7 @@ public class ImpostorRecipesTest {
 	@Test
 	public void theSectionsRulesParseAndSortLibrariesFromBrowsers() throws Exception {
 		List<List<String>> blocks = blocks();
-		assertEquals("a bots.conf block and a guard-rules block", 2, blocks.size());
+		assertEquals("a bots.conf block and a guard-rules block, then the TLS fingerprint's two", 4, blocks.size());
 
 		List<BotRule> rules = botRules(blocks.get(0));
 		assertEquals(4, rules.size());
@@ -138,5 +147,42 @@ public class ImpostorRecipesTest {
 		assertNotNull(limit);
 		assertTrue("ships as a dry run", limit.isDryRun());
 		assertFalse(limit.toString().isEmpty());
+	}
+
+	private static final String CHROME_JA4 = "t13d1516h2_8daaf6152771_02713d6af862";
+	private static final String PYTHON_JA4 = "t13d1312h1_e8f1e7e78f70_b26ce05bbdd6";
+
+	/** The fingerprint's recipe (2.16.0): a stack no current browser offers, behind a browser's name, is an impostor. */
+	@Test
+	public void theFingerprintRecipeClassifiesTheStackNotTheName() throws Exception {
+		List<List<String>> blocks = blocks();
+		List<BotRule> rules = botRules(blocks.get(2));
+		assertEquals(2, rules.size());
+		BotRule impostor = rules.get(0);
+		assertEquals("impostor-tls", impostor.getName());
+		assertEquals("impostor", impostor.getVisitorType());
+		assertEquals("tool", rules.get(1).getVisitorType());
+
+		assertTrue("Chrome's name, python's stack (h1 first, as requests offers)",
+				impostor.matches(context(browser(), PYTHON_JA4)));
+		assertFalse("Chrome's name, Chrome's stack", impostor.matches(context(browser(), CHROME_JA4)));
+		assertFalse("TLS 1.3 + SNI + h3 is a browser's too",
+				impostor.matches(context(browser(), "q13d0312h3_55b375c5d22e_06cda9e17597")));
+		assertFalse("no fingerprint is no answer - never an impostor for it", impostor.matches(browser().context()));
+		assertFalse("a crawler that says what it is",
+				impostor.matches(context(new ServletFakes.Request().header("User-Agent", GOOGLEBOT), PYTHON_JA4)));
+		assertFalse("a fragment", impostor.matches(context(browser().type(org.frontcache.core.FCHeaders.COMPONENT_INCLUDE),
+				PYTHON_JA4)));
+
+		VisitorTypes types = VisitorTypes.of("@type impostor like bot", "@type tool like bot");
+		for (String line : blocks.get(3))
+			assertTrue(line, new GuardRuleParser(Set.of(), types).parse(line).isDryRun());
+	}
+
+	private static RequestContext context(ServletFakes.Request request, String ja4) {
+		RequestContext context = request.context();
+		context.setTlsFingerprint(new org.frontcache.core.TlsFingerprint.Resolved(
+				org.frontcache.core.TlsFingerprint.State.PRESENT, ja4));
+		return context;
 	}
 }

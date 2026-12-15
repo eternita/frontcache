@@ -16,12 +16,12 @@
 package org.frontcache.guard;
 
 /** For tests in other packages: forgets every live list. */
-public final class IpListsAccess {
+public final class LiveListsAccess {
 
-	private IpListsAccess() {
+	private LiveListsAccess() {
 	}
 
 	public static void clear() {
-		IpLists.clear();
+		LiveLists.clear();
 	}
 }

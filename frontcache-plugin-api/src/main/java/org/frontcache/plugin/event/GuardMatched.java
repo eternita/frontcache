@@ -33,12 +33,22 @@ package org.frontcache.plugin.event;
  * @param delayMillis how long the node held the answer before sending it ({@code delay:<d> => ...}, 2.15.0); 0 for an
  *                    answer sent at once and for a dry run. The event is published once the answer is written, so a
  *                    held one arrives this much after the request did
+ * @param tlsFingerprint the visitor's TLS fingerprint (a JA4) as the node resolved it from a trusted proxy, or null -
+ *                    none configured, sent or trusted (2.16.0). A software stack shared by every user of it, never a
+ *                    person: a key to alert on, never one to ban
  */
 public record GuardMatched(long time, String node, String site, String requestId, String rule, String disposition,
-		int status, String uri, String clientType, String clientKey, String visitorType, long delayMillis)
-		implements FcEvent {
+		int status, String uri, String clientType, String clientKey, String visitorType, long delayMillis,
+		String tlsFingerprint) implements FcEvent {
 
 	public static final String TYPE = "guard.matched";
+
+	/** The constructor before {@code tlsFingerprint}: a request with no fingerprint. */
+	public GuardMatched(long time, String node, String site, String requestId, String rule, String disposition,
+			int status, String uri, String clientType, String clientKey, String visitorType, long delayMillis) {
+		this(time, node, site, requestId, rule, disposition, status, uri, clientType, clientKey, visitorType, delayMillis,
+				null);
+	}
 
 	/** The constructor before {@code delayMillis}: an answer sent at once. */
 	public GuardMatched(long time, String node, String site, String requestId, String rule, String disposition,

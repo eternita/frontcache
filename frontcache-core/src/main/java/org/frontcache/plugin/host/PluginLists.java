@@ -29,16 +29,20 @@ import java.util.regex.Pattern;
 
 import org.frontcache.FCConfig;
 import org.frontcache.core.Cidr;
-import org.frontcache.guard.IpLists;
+import org.frontcache.guard.Ja4Pattern;
+import org.frontcache.guard.LiveLists;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
  * {@code PluginContext.writeList}: a plugin replaces {@code conf/lists/<name>.txt}, which a core
- * {@code client-ip:@lists/<name>.txt} rule reads ({@link IpLists}). The core decides; the plugin is a faster operator.
+ * {@code client-ip:@lists/<name>.txt} or {@code ja4:@lists/<name>.txt} rule reads ({@link LiveLists}). The core decides;
+ * the plugin is a faster operator.
  *
  * <ul>
- * <li><b>Written whole or refused whole</b>: every entry is checked before anything is written.</li>
+ * <li><b>Written whole or refused whole</b>: every entry is checked before anything is written - every one an address
+ *     or CIDR block (an address list), or every one a JA4 pattern (a fingerprint list, 2.16.0); a list of both kinds is
+ *     refused, as is one with more than {@value Ja4Pattern.PatternSet#MAX_WILDCARDS} wildcard patterns.</li>
  * <li><b>Atomic</b>: a temporary file beside it, then a move - a rule load never reads half a list.</li>
  * <li><b>Owned</b>: the file starts with {@code # managed by plugin <id>}; one without the line (an operator's) or with
  *     another plugin's is never overwritten. A file with no non-blank line is claimed, as a missing one is (2.15.0):
@@ -65,7 +69,7 @@ final class PluginLists {
 		return "# managed by plugin " + plugin;
 	}
 
-	/** @return the number of address blocks the list now holds */
+	/** @return the number of entries - address blocks or JA4 patterns - the list now holds */
 	static int write(String plugin, String name, List<String> lines) throws IOException {
 
 		if (null == name || !NAME.matcher(name).matches() || name.contains(".."))
@@ -76,6 +80,7 @@ final class PluginLists {
 			throw new IllegalArgumentException("a list holds at most " + MAX_LINES + " lines, not " + entries.size());
 
 		List<Cidr> blocks = new ArrayList<>();
+		List<Ja4Pattern> patterns = new ArrayList<>();
 		List<String> bad = new ArrayList<>();
 		int badCount = 0;
 		StringBuilder content = new StringBuilder(marker(plugin)).append('\n');
@@ -85,25 +90,34 @@ final class PluginLists {
 				throw new IllegalArgumentException("an entry of a list is one line - one holds a line break");
 			String trimmed = text.trim();
 			if (!trimmed.isEmpty() && !trimmed.startsWith("#")) {
-				Cidr block = Cidr.parse(trimmed);
-				if (null == block) {
+				Object entry = LiveLists.parseEntry(trimmed);
+				if (entry instanceof Cidr block)
+					blocks.add(block);
+				else if (entry instanceof Ja4Pattern pattern)
+					patterns.add(pattern);
+				else {
 					badCount++;
 					if (bad.size() < 10)
 						bad.add("'" + (trimmed.length() > 64 ? trimmed.substring(0, 64) + "..." : trimmed) + "'");
 					continue;
 				}
-				blocks.add(block);
 			}
 			content.append(text).append('\n');
 		}
 		if (0 < badCount)
 			throw new IllegalArgumentException(badCount + " entr" + (1 == badCount ? "y is" : "ies are")
-					+ " not an address or CIDR block - the list keeps what it had: " + String.join(", ", bad)
+					+ " not an address, a CIDR block or a JA4 pattern - the list keeps what it had: " + String.join(", ", bad)
 					+ (badCount > bad.size() ? ", ..." : ""));
+		if (!blocks.isEmpty() && !patterns.isEmpty())
+			throw new IllegalArgumentException("a list is of one kind - this one holds " + blocks.size()
+					+ " address block(s) and " + patterns.size() + " JA4 pattern(s); the list keeps what it had");
+		// throws past the wildcard limit, before anything is written
+		LiveLists.Content parsed = patterns.isEmpty() ? LiveLists.Content.addresses(blocks)
+				: LiveLists.Content.fingerprints(patterns);
 
-		String relative = IpLists.DIRECTORY + name + ".txt";
+		String relative = LiveLists.DIRECTORY + name + ".txt";
 		try {
-			replace(plugin, name, relative, content, blocks);
+			replace(plugin, name, relative, content, parsed);
 		} catch (Refused e) {
 			PluginHealth.failed(plugin, name, true, e.getMessage());
 			throw e;
@@ -113,9 +127,10 @@ final class PluginLists {
 		}
 		PluginHealth.written(plugin, name);
 
-		logger.info("Plugin '{}' wrote conf/{}: {} address block(s)", plugin, relative, blocks.size());
-		CoreEvents.configReloaded(relative, true, blocks.size(), List.of());
-		return blocks.size();
+		logger.info("Plugin '{}' wrote conf/{}: {} {} entr{}", plugin, relative, parsed.size(), parsed.kind(),
+				1 == parsed.size() ? "y" : "ies");
+		CoreEvents.configReloaded(relative, true, parsed.size(), List.of());
+		return parsed.size();
 	}
 
 	/** The file is not this plugin's to write - retrying will not change that. */
@@ -127,7 +142,8 @@ final class PluginLists {
 		}
 	}
 
-	private static void replace(String plugin, String name, String relative, CharSequence content, List<Cidr> blocks)
+	private static void replace(String plugin, String name, String relative, CharSequence content,
+			LiveLists.Content parsed)
 			throws IOException {
 
 		File file = FCConfig.getWritableConfigFile(relative);
@@ -137,7 +153,7 @@ final class PluginLists {
 		synchronized (LOCK) {
 			File dir = file.getParentFile();
 			if (!dir.isDirectory() && !dir.mkdirs())
-				throw new IOException("can't create conf/" + IpLists.DIRECTORY);
+				throw new IOException("can't create conf/" + LiveLists.DIRECTORY);
 
 			if (file.exists()) {
 				String first = firstNonBlankLine(file);
@@ -162,7 +178,7 @@ final class PluginLists {
 			} finally {
 				Files.deleteIfExists(tmp);
 			}
-			IpLists.publish(relative, blocks, file);
+			LiveLists.publish(relative, parsed, file);
 		}
 	}
 

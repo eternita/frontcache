@@ -86,7 +86,7 @@ public class StandaloneHoneypotTests {
 		// 2.14.0: a request the guard answered has a request-log line too, naming the rule in the last column
 		String requestLine = awaitLogLine("frontcache-requests.log", marker);
 		assertTrue(requestLine, requestLine.contains(" direct rejected 0 -1 "));
-		assertTrue(requestLine, requestLine.endsWith(" \"honeypot-e2e:rejected\""));
+		assertTrue(requestLine, requestLine.endsWith(" \"honeypot-e2e:rejected\" \"-\""));
 	}
 
 	/** The logs are written by async appenders: the line arrives shortly after the response. */

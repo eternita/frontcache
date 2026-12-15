@@ -71,7 +71,7 @@ public class StandaloneGuardSlowLaneTests extends TestsBase {
 		List<Line> lines = SlowLaneE2e.toplevelLines(HOME, marker, 1);
 		assertEquals("one request, one line: " + lines, 1, lines.size());
 		Line line = lines.get(0);
-		assertTrue(line.text, line.text.endsWith(" \"slow-e2e:delayed\""));
+		assertTrue(line.text, line.text.endsWith(" \"slow-e2e:delayed\" \"-\""));
 		assertTrue("the runtime is what the client waited: " + line, HOLD_MILLIS - 50 <= line.runtimeMillis);
 	}
 
@@ -95,7 +95,7 @@ public class StandaloneGuardSlowLaneTests extends TestsBase {
 		assertEquals("the second from the cache: " + lines, "from-cache", lines.get(1).isCached);
 		for (Line line : lines)
 		{
-			assertTrue(line.text, line.text.endsWith(" \"slow-e2e:delayed\""));
+			assertTrue(line.text, line.text.endsWith(" \"slow-e2e:delayed\" \"-\""));
 			assertTrue(line.text, HOLD_MILLIS - 50 <= line.runtimeMillis);
 		}
 	}
@@ -139,7 +139,7 @@ public class StandaloneGuardSlowLaneTests extends TestsBase {
 
 		List<Line> lines = SlowLaneE2e.toplevelLines(HOME, marker, 1);
 		assertEquals(lines.toString(), 1, lines.size());
-		assertTrue(lines.get(0).text, lines.get(0).text.endsWith(" \"slow-dry-e2e:dry-run\""));
+		assertTrue(lines.get(0).text, lines.get(0).text.endsWith(" \"slow-dry-e2e:dry-run\" \"-\""));
 	}
 
 	@Test

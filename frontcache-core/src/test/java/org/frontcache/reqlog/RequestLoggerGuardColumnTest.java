@@ -16,6 +16,7 @@
 package org.frontcache.reqlog;
 
 import static org.frontcache.reqlog.RequestLoggerClientTypeRuleTest.BASE_LINE_COLUMNS;
+import static org.frontcache.reqlog.RequestLoggerClientTypeRuleTest.GUARD;
 import static org.frontcache.reqlog.RequestLoggerClientTypeRuleTest.REQUEST_LINE_COLUMNS;
 import static org.frontcache.reqlog.RequestLoggerClientTypeRuleTest.VISITOR_TYPE;
 import static org.frontcache.reqlog.RequestLoggerClientTypeRuleTest.context;
@@ -51,7 +52,6 @@ import ch.qos.logback.core.read.ListAppender;
 public class RequestLoggerGuardColumnTest {
 
 	private static final int IS_CACHED = 8;
-	private static final int GUARD = REQUEST_LINE_COLUMNS;
 	private static final String URL = "https://www.example-site.com/en/coins.htm";
 
 	private Logger requestLog;
@@ -133,7 +133,7 @@ public class RequestLoggerGuardColumnTest {
 		RequestLogger.logRequest(URL, true, false, 1000, -1, context);
 
 		List<String> failed = onlyLine(failedAppender);
-		assertEquals(BASE_LINE_COLUMNS + 2, failed.size());
+		assertEquals(BASE_LINE_COLUMNS + 3, failed.size());
 		assertEquals("timeout", failed.get(BASE_LINE_COLUMNS));
 		assertEquals("guest", failed.get(BASE_LINE_COLUMNS + 1));
 		assertEquals("presence-gate:dry-run", onlyLine(requestAppender).get(GUARD - 1));
@@ -148,7 +148,7 @@ public class RequestLoggerGuardColumnTest {
 		RequestLogger.logGuardedRequest("www.example-site.com/en/coins.htm", "listed", 403, "rejected", true, context);
 
 		List<String> failed = onlyLine(failedAppender);
-		assertEquals("the failed-requests line is what it was", BASE_LINE_COLUMNS + 3, failed.size());
+		assertEquals("the failed-requests line is what it was, and the fingerprint", BASE_LINE_COLUMNS + 4, failed.size());
 		assertEquals("listed", failed.get(BASE_LINE_COLUMNS));
 		assertEquals("403", failed.get(BASE_LINE_COLUMNS + 1));
 		assertEquals("guest", failed.get(BASE_LINE_COLUMNS + 2));

@@ -208,7 +208,7 @@ public class PluginHarnessTest {
 					SampleEvents.of(RateLimitExceeded.class).get(0));
 			assertEquals(1, delivered);
 			assertEquals(1, ((Recorder) h.plugin()).events.size());
-			assertEquals(4, h.deliver(SampleEvents.of(GuardMatched.class)));
+			assertEquals(5, h.deliver(SampleEvents.of(GuardMatched.class)));
 		}
 	}
 

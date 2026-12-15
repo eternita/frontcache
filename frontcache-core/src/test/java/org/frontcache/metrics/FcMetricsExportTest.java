@@ -219,6 +219,43 @@ public class FcMetricsExportTest {
 	}
 
 	/**
+	 * {@code frontcache_tls_fingerprint_requests_total{state}} (2.16.0): only on a node that reads a fingerprint - a node
+	 * without the property exports exactly what it did - and then the four states, a fixed set.
+	 */
+	@Test
+	public void tlsFingerprintStatesAreExportedOnlyWhenTheHeaderIsConfigured()
+	{
+		org.frontcache.core.TlsFingerprint.install(new org.frontcache.core.TlsFingerprint(null));
+		org.frontcache.core.TlsFingerprint.resetCounts();
+		try {
+			enable("prometheus");
+			FcMetricsExport.refresh();
+			String scrape = FcMetricsExport.scrape();
+			assertFalse(scrape, scrape.contains("frontcache_tls_fingerprint"));
+
+			org.frontcache.core.TlsFingerprint fingerprint = new org.frontcache.core.TlsFingerprint("X-JA4");
+			org.frontcache.core.TlsFingerprint.install(fingerprint);
+			org.frontcache.core.ClientIpResolver loopback = new org.frontcache.core.ClientIpResolver("127.0.0.1/32", null);
+			fingerprint.resolve(org.frontcache.core.TlsFingerprintTest.request("127.0.0.1", "X-JA4",
+					"t13d1516h2_8daaf6152771_02713d6af862"), loopback, true);
+			fingerprint.resolve(org.frontcache.core.TlsFingerprintTest.request("203.0.113.7", "X-JA4",
+					"t13d1516h2_8daaf6152771_02713d6af862"), loopback, true);
+			fingerprint.resolve(org.frontcache.core.TlsFingerprintTest.request("127.0.0.1"), loopback, true);
+			FcMetricsExport.refresh();
+
+			scrape = FcMetricsExport.scrape();
+			assertTrue(scrape, scrape.contains("frontcache_tls_fingerprint_requests_total{state=\"present\"} 1.0"));
+			assertTrue(scrape, scrape.contains("frontcache_tls_fingerprint_requests_total{state=\"untrusted\"} 1.0"));
+			assertTrue(scrape, scrape.contains("frontcache_tls_fingerprint_requests_total{state=\"absent\"} 1.0"));
+			assertTrue(scrape, scrape.contains("frontcache_tls_fingerprint_requests_total{state=\"malformed\"} 0.0"));
+			assertFalse(scrape, scrape.contains("state=\"unconfigured\""));
+		} finally {
+			org.frontcache.core.TlsFingerprint.install(null);
+			org.frontcache.core.TlsFingerprint.resetCounts();
+		}
+	}
+
+	/**
 	 * {@code frontcache_visitor_requests_total{type}}: one series per root and declared type, there before the type's
 	 * first request (so it reads 0, not missing), counting what classification counted.
 	 */

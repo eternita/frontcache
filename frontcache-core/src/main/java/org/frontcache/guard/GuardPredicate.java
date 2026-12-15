@@ -21,7 +21,8 @@ import org.frontcache.core.RequestContext;
  * One condition of a guard rule (e.g. "uri~^/admin/", "!cookie:hruc").
  *
  * Implementations run on the request thread for every request, before cache and origin, so they
- * must be cheap and must never throw: a predicate that cannot decide returns false.
+ * must be cheap and must never throw - except {@link PredicateUndecided}, the answer of a predicate that has none
+ * ({@link #mayHaveNoAnswer()}); any other predicate that cannot decide returns false.
  */
 public interface GuardPredicate {
 
@@ -48,6 +49,24 @@ public interface GuardPredicate {
 	/** The plugin's predicate this one is, or negates; null for a core predicate. */
 	default ExtPredicate pluginPredicate() {
 		return null;
+	}
+
+	/**
+	 * Whether this predicate may have no answer for a request ({@link PredicateUndecided}) - a plugin's {@code ext:},
+	 * or a {@code ja4} predicate on a request without a trusted fingerprint. An {@code allow} rule naming one must say
+	 * {@code on-error=allow}: the exemption stops applying to such a request.
+	 */
+	default boolean mayHaveNoAnswer() {
+		return isPluginPredicate();
+	}
+
+	/**
+	 * Whether this is a positive {@code ja4} predicate - which an {@code allow} rule may never name: a browser's
+	 * fingerprint is anyone's to claim (curl-impersonate, uTLS, a real headless browser), so an exemption on one is
+	 * anyone's too. A negated one is false here.
+	 */
+	default boolean isFingerprintExemption() {
+		return false;
 	}
 
 }

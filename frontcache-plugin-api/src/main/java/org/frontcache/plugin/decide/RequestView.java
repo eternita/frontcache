@@ -39,7 +39,10 @@ public interface RequestView {
 	/** The host the request addressed, as the node resolved it. */
 	String host();
 
-	/** A header's first value, or null - never one of the headers this view hides. Case-insensitive. */
+	/**
+	 * A header's first value, or null - never one of the headers this view hides, nor (2.16.0) the header the node reads
+	 * the TLS fingerprint from: that one is {@link #tlsFingerprint()}. Case-insensitive.
+	 */
 	String header(String name);
 
 	/** The names of the cookies the request carries - never their values. Never null: empty when none or unknown. */
@@ -70,4 +73,17 @@ public interface RequestView {
 
 	/** {@code toplevel}, {@code include} or {@code include-async}. */
 	String requestType();
+
+	/**
+	 * The visitor's TLS fingerprint - a JA4, lower case, 36 characters - as the node resolved it: from the header
+	 * {@code front-cache.tls-fingerprint.header} names, sent by a trusted proxy, and shaped like a JA4. Null otherwise
+	 * (no header configured, none sent, an untrusted peer, a malformed value, an include, a warm request). The raw
+	 * header itself is hidden from {@link #header}. A software stack, never a person: every user of one browser
+	 * version on one platform shares it.
+	 *
+	 * @since 2.16.0; the default answers null, for a view built before it
+	 */
+	default String tlsFingerprint() {
+		return null;
+	}
 }

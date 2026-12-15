@@ -63,6 +63,7 @@ public final class FakePluginRequest implements PluginRequest {
 	private String clientAddress = "203.0.113.7";
 	private String clientType = "guest";
 	private String visitorType;
+	private String tlsFingerprint;
 	private String requestId = "test-request-" + IDS.incrementAndGet();
 	private String scheme = "https";
 	private InputStream bodyStream;
@@ -141,6 +142,12 @@ public final class FakePluginRequest implements PluginRequest {
 	/** A declared visitor type ({@code captcha-passed}); unset, the request's visitor type is its client type. */
 	public FakePluginRequest visitorType(String visitorType) {
 		this.visitorType = visitorType;
+		return this;
+	}
+
+	/** The visitor's TLS fingerprint as the node resolved it (2.16.0); null, the default, for none. */
+	public FakePluginRequest tlsFingerprint(String tlsFingerprint) {
+		this.tlsFingerprint = tlsFingerprint;
 		return this;
 	}
 
@@ -233,6 +240,11 @@ public final class FakePluginRequest implements PluginRequest {
 	@Override
 	public String visitorType() {
 		return (null != visitorType) ? visitorType : clientType;
+	}
+
+	@Override
+	public String tlsFingerprint() {
+		return tlsFingerprint;
 	}
 
 	@Override

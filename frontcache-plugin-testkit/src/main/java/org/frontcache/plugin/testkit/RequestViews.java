@@ -139,6 +139,7 @@ public final class RequestViews {
 		private String clientType;
 		private String visitorType;
 		private String requestType;
+		private String tlsFingerprint;
 
 		private Builder() {
 		}
@@ -201,16 +202,27 @@ public final class RequestViews {
 			return this;
 		}
 
+		/**
+		 * The visitor's TLS fingerprint as the node resolved it (2.16.0) - a JA4, which the node lower-cases; null, the
+		 * default, for every request it has none for. Set the value here, not a header: on the node the header itself
+		 * is hidden from {@code header()}.
+		 */
+		public Builder tlsFingerprint(String tlsFingerprint) {
+			this.tlsFingerprint = tlsFingerprint;
+			return this;
+		}
+
 		public RequestView build() {
 			return new View(method, uri, query, host, new TreeMap<>(headers),
 					(null == cookieNames) ? Set.of() : Collections.unmodifiableSet(new LinkedHashSet<>(cookieNames)),
-					clientAddress, clientType, (null != visitorType) ? visitorType : clientType, requestType);
+					clientAddress, clientType, (null != visitorType) ? visitorType : clientType, requestType,
+					tlsFingerprint);
 		}
 	}
 
 	private record View(String method, String uri, String query, String host, Map<String, String> headers,
-			Set<String> cookieNames, String clientAddress, String clientType, String visitorType, String requestType)
-			implements RequestView {
+			Set<String> cookieNames, String clientAddress, String clientType, String visitorType, String requestType,
+			String tlsFingerprint) implements RequestView {
 
 		@Override
 		public String header(String name) {

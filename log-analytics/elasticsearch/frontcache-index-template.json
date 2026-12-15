@@ -24,7 +24,8 @@
         "hystrix_error":    { "type": "keyword" },
         "browserBot":       { "type": "keyword" },
         "client_type_rule": { "type": "keyword" },
-        "guard":            { "type": "keyword" }
+        "guard":            { "type": "keyword" },
+        "tls_fingerprint":  { "type": "keyword" }
       }
     }
   }

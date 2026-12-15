@@ -30,8 +30,10 @@ import java.util.regex.Pattern;
 
 /**
  * {@code PluginContext.writeList} with the rules its javadoc states - the testkit's copy, so a plugin's test meets
- * every refusal the node would give it: the name, the entries (written whole or refused whole), the marker (a file
- * with no non-blank line is claimed, as on the node as of 2.15.0), the limit, the atomic replace.
+ * every refusal the node would give it: the name, the entries (written whole or refused whole; an address list or, as
+ * of 2.16.0, a fingerprint list of JA4 patterns, never both), the marker (a file with no non-blank line is claimed, as
+ * on the node as of 2.15.0), the limits, the atomic replace. The node's {@code Ja4Pattern} is mirrored by
+ * {@link #isJa4Pattern}: change one, change both.
  */
 public final class ManagedLists {
 
@@ -49,6 +51,11 @@ public final class ManagedLists {
 	private static final Pattern PREFIX = Pattern.compile("\\d{1,3}");
 	private static final int REPORTED = 10;
 
+	/** The most JA4 patterns with a wildcard one fingerprint list may have (exact ones are not counted). */
+	public static final int MAX_WILDCARDS = 1_000;
+
+	private static final int[] JA4_LENGTHS = { 10, 12, 12 };
+
 	private ManagedLists() {
 	}
 
@@ -58,8 +65,9 @@ public final class ManagedLists {
 	}
 
 	/**
-	 * @return how many address blocks the list now holds
-	 * @throws IllegalArgumentException naming the entries that are not addresses, or a name that is not one
+	 * @return how many entries - address blocks or JA4 patterns - the list now holds
+	 * @throws IllegalArgumentException naming the entries that are neither, a list of both kinds, or a name that is not
+	 *                                  one
 	 * @throws IOException when the file cannot be written, belongs to someone else, or there is no home
 	 */
 	public static synchronized int write(File home, String pluginId, String name, List<String> lines)
@@ -75,6 +83,8 @@ public final class ManagedLists {
 					+ MAX_LINES);
 
 		int blocks = 0;
+		int patterns = 0;
+		int wildcards = 0;
 		List<String> bad = new ArrayList<>();
 		int badCount = 0;
 		for (int i = 0; i < lines.size(); i++)
@@ -92,6 +102,12 @@ public final class ManagedLists {
 					continue;
 				if (isBlock(entry))
 					blocks++;
+				else if (isJa4Pattern(entry))
+				{
+					patterns++;
+					if (entry.indexOf('*') >= 0 || entry.indexOf('_') < 0)
+						wildcards++;
+				}
 				else
 					problem = "'" + entry + "'";
 			}
@@ -104,8 +120,14 @@ public final class ManagedLists {
 		}
 		if (0 < badCount)
 			throw new IllegalArgumentException("list '" + name + "' is refused whole: " + badCount
-					+ ((1 == badCount) ? " entry is" : " entries are") + " not an address or a CIDR block: "
+					+ ((1 == badCount) ? " entry is" : " entries are") + " not an address, a CIDR block or a JA4 pattern: "
 					+ String.join(", ", bad) + ((badCount > bad.size()) ? ", ..." : ""));
+		if (0 < blocks && 0 < patterns)
+			throw new IllegalArgumentException("list '" + name + "' is refused whole: a list is of one kind - it holds "
+					+ blocks + " address block(s) and " + patterns + " JA4 pattern(s)");
+		if (wildcards > MAX_WILDCARDS)
+			throw new IllegalArgumentException("list '" + name + "' is refused whole: " + wildcards
+					+ " wildcard JA4 patterns - at most " + MAX_WILDCARDS);
 
 		if (null == home)
 			throw new IOException("the node has no FRONTCACHE_HOME - list '" + name + "' cannot be written");
@@ -149,7 +171,56 @@ public final class ManagedLists {
 		} finally {
 			Files.deleteIfExists(temp);
 		}
-		return blocks;
+		return blocks + patterns;
+	}
+
+	/**
+	 * Whether the text is one JA4 pattern - {@code <a>[_<b>_<c>]}, each part exact, {@code *} or a prefix ending in
+	 * {@code *}; {@code a} shaped {@code [tqd][0-9a-z]{2}[di]\d{4}[0-9a-z]{2}}, {@code b} and {@code c} 12 hex; at least
+	 * one part not {@code *}. Case-insensitive. The node's {@code Ja4Pattern.parse}, mirrored.
+	 */
+	public static boolean isJa4Pattern(String text) {
+		if (null == text)
+			return false;
+		String pattern = text.strip().toLowerCase(java.util.Locale.ROOT);
+		if (pattern.isEmpty() || pattern.length() > 64)
+			return false;
+		String[] parts = pattern.split("_", -1);
+		if (1 != parts.length && 3 != parts.length)
+			return false;
+		boolean named = false;
+		for (int i = 0; i < parts.length; i++)
+		{
+			String part = parts[i];
+			if (part.isEmpty())
+				return false;
+			if ("*".equals(part))
+				continue;
+			int star = part.indexOf('*');
+			if (star >= 0 && star != part.length() - 1)
+				return false;
+			String body = (star >= 0) ? part.substring(0, star) : part;
+			if ((star >= 0) ? body.length() >= JA4_LENGTHS[i] : body.length() != JA4_LENGTHS[i])
+				return false;
+			for (int k = 0; k < body.length(); k++)
+				if (!ja4CharFits(i, k, body.charAt(k)))
+					return false;
+			named = true;
+		}
+		return named;
+	}
+
+	private static boolean ja4CharFits(int part, int k, char c) {
+		boolean digit = c >= '0' && c <= '9';
+		if (0 != part)
+			return digit || (c >= 'a' && c <= 'f');
+		if (0 == k)
+			return 't' == c || 'q' == c || 'd' == c;
+		if (3 == k)
+			return 'd' == c || 'i' == c;
+		if (k >= 4 && k <= 7)
+			return digit;
+		return digit || (c >= 'a' && c <= 'z');
 	}
 
 	/**

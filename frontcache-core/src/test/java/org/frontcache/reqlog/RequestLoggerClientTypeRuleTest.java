@@ -65,8 +65,12 @@ public class RequestLoggerClientTypeRuleTest {
 	static final int BASE_LINE_COLUMNS = 16;
 	/** the request line's visitor type, right after the base line */
 	static final int VISITOR_TYPE = BASE_LINE_COLUMNS + 1;
-	/** the request line: the base line, then the visitor type and (2.14.0) the guard column */
-	static final int REQUEST_LINE_COLUMNS = BASE_LINE_COLUMNS + 2;
+	/** the request line's guard column (2.14.0), after the visitor type */
+	static final int GUARD = BASE_LINE_COLUMNS + 2;
+	/** the request line's last column (2.16.0): the TLS fingerprint */
+	static final int TLS_FINGERPRINT = BASE_LINE_COLUMNS + 3;
+	/** the request line: the base line, then the visitor type, the guard column and the TLS fingerprint */
+	static final int REQUEST_LINE_COLUMNS = BASE_LINE_COLUMNS + 3;
 
 	private static final String BINGBOT =
 			"Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)";
@@ -181,7 +185,7 @@ public class RequestLoggerClientTypeRuleTest {
 
 		List<String> columns = onlyLine(failedAppender);
 
-		assertEquals(BASE_LINE_COLUMNS + 2, columns.size());
+		assertEquals(BASE_LINE_COLUMNS + 3, columns.size());
 		assertEquals("default", columns.get(CLIENT_TYPE_RULE - 1));
 		assertEquals("the reason stays where it was", "timeout", columns.get(BASE_LINE_COLUMNS));
 		assertEquals("the visitor type follows it, once", "guest", columns.get(BASE_LINE_COLUMNS + 1));
@@ -202,7 +206,7 @@ public class RequestLoggerClientTypeRuleTest {
 
 		List<String> columns = onlyLine(failedAppender);
 
-		assertEquals(BASE_LINE_COLUMNS + 3, columns.size());
+		assertEquals(BASE_LINE_COLUMNS + 4, columns.size());
 		assertEquals("bingbot", columns.get(CLIENT_TYPE_RULE - 1));
 		assertEquals("bad-request", columns.get(BASE_LINE_COLUMNS));
 		assertEquals("400", columns.get(BASE_LINE_COLUMNS + 1));
@@ -229,7 +233,8 @@ public class RequestLoggerClientTypeRuleTest {
 		RequestLogger.logGuardedRequest("https://www.example-site.com/login.htm", "bad-request", 400, "rejected", false, context);
 		columns = onlyLine(failedAppender);
 		assertEquals("400", columns.get(BASE_LINE_COLUMNS + 1));
-		assertEquals("bot-whitelisted", columns.get(columns.size() - 1));
+		assertEquals("bot-whitelisted", columns.get(BASE_LINE_COLUMNS + 2));
+		assertEquals("the TLS fingerprint is last (2.16.0)", "-", columns.get(columns.size() - 1));
 	}
 
 	/** The plugin-served line (/fc-x/) and its failed copy, which ends "plugin:<id>" <status> before the visitor type. */
@@ -246,7 +251,7 @@ public class RequestLoggerClientTypeRuleTest {
 		assertEquals("captcha-passed", columns.get(VISITOR_TYPE - 1));
 
 		columns = onlyLine(failedAppender);
-		assertEquals(BASE_LINE_COLUMNS + 3, columns.size());
+		assertEquals(BASE_LINE_COLUMNS + 4, columns.size());
 		assertEquals("plugin:challenge", columns.get(BASE_LINE_COLUMNS));
 		assertEquals("503", columns.get(BASE_LINE_COLUMNS + 1));
 		assertEquals("captcha-passed", columns.get(BASE_LINE_COLUMNS + 2));

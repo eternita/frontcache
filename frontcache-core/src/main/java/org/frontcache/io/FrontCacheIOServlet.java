@@ -349,6 +349,7 @@ public class FrontCacheIOServlet extends HttpServlet {
 		NodeStatsActionResponse stats = new NodeStatsActionResponse(cacheStats, FcNodeStats.current());
 		stats.setModules(FrontcachePlugins.ids());
 		stats.setPlugins(FrontcachePlugins.stats());
+		stats.setTlsFingerprint(TlsFingerprintStats.current());
 		return stats;
 	}
 

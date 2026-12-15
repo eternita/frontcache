@@ -85,7 +85,7 @@ public class StandaloneGuardPaceTests extends TestsBase {
 		assertEquals("one line a request: " + lines, 5, lines.size());
 		int paced = 0;
 		for (Line line : lines)
-			if (line.text.endsWith(" \"pace-e2e:paced\""))
+			if (line.text.endsWith(" \"pace-e2e:paced\" \"-\""))
 			{
 				paced++;
 				assertTrue("a paced line's runtime is what the client waited: " + line, INTERVAL_MILLIS / 2 <= line.runtimeMillis);
