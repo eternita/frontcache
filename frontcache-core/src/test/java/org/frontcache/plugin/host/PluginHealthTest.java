@@ -110,7 +110,7 @@ public class PluginHealthTest {
 		conf.mkdirs();
 		previousHome = System.getProperty(FCConfig.FRONT_CACHE_HOME_SYSTEM_KEY);
 		System.setProperty(FCConfig.FRONT_CACHE_HOME_SYSTEM_KEY, home.getAbsolutePath());
-		org.frontcache.guard.IpListsAccess.clear();
+		org.frontcache.guard.LiveListsAccess.clear();
 		Feeder.atStart = null;
 		Feeder.atStop = null;
 		Feeder.listAtStart = null;
@@ -122,7 +122,7 @@ public class PluginHealthTest {
 		Feeder.atStop = null;
 		FrontcachePlugins.install(List.of());
 		PluginHealth.clock(null);
-		org.frontcache.guard.IpListsAccess.clear();
+		org.frontcache.guard.LiveListsAccess.clear();
 		if (null == previousHome)
 			System.clearProperty(FCConfig.FRONT_CACHE_HOME_SYSTEM_KEY);
 		else

@@ -56,7 +56,7 @@ public class FilterGuardSlowLaneTests extends TestsBase {
 
 		List<Line> lines = SlowLaneE2e.toplevelLines(HOME, marker, 1);
 		assertEquals("one request, one line: " + lines, 1, lines.size());
-		assertTrue(lines.get(0).text, lines.get(0).text.endsWith(" \"slow-filter-e2e:delayed\""));
+		assertTrue(lines.get(0).text, lines.get(0).text.endsWith(" \"slow-filter-e2e:delayed\" \"-\""));
 		assertTrue(lines.get(0).text, HOLD_MILLIS - 50 <= lines.get(0).runtimeMillis);
 	}
 

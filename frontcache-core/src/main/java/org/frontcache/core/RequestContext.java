@@ -1002,6 +1002,35 @@ public class RequestContext extends ConcurrentHashMap<String, Object> {
         return (String) get(GUARD_SUMMARY);
     }
 
+    private static final String TLS_FINGERPRINT = "tlsFingerprint";
+
+    /**
+     * The visitor's TLS fingerprint as {@code FrontCacheEngine.init()} resolved it ({@link TlsFingerprint}) - once per
+     * request, on the request thread. An include logged on a copy of its page's context carries none
+     * ({@link #forInclude}): the fingerprint is the page's request's.
+     */
+    public void setTlsFingerprint(TlsFingerprint.Resolved resolved) {
+        if (null == resolved)
+            remove(TLS_FINGERPRINT);
+        else
+            set(TLS_FINGERPRINT, resolved);
+    }
+
+    /**
+     * @return the JA4 - lower case, 36 characters - when its state is {@link TlsFingerprint.State#PRESENT}; null in
+     *         every other state, so nothing can read a value that was dropped
+     */
+    public String getTlsFingerprint() {
+        Object resolved = get(TLS_FINGERPRINT);
+        return (resolved instanceof TlsFingerprint.Resolved r) ? r.value() : null;
+    }
+
+    /** @return what became of this request's fingerprint; {@code ABSENT} for a context the engine did not resolve */
+    public TlsFingerprint.State getTlsFingerprintState() {
+        Object resolved = get(TLS_FINGERPRINT);
+        return (resolved instanceof TlsFingerprint.Resolved r) ? r.state() : TlsFingerprint.State.ABSENT;
+    }
+
     private static final String GUARD_HELD_MILLIS = "guardHeldMillis";
 
     /**
@@ -1036,6 +1065,7 @@ public class RequestContext extends ConcurrentHashMap<String, Object> {
         copy.putAll(this);
         copy.remove(GUARD_SUMMARY);
         copy.remove(GUARD_HELD_MILLIS);
+        copy.remove(TLS_FINGERPRINT);
         copy.setRequestType(requestType);
         return copy;
     }

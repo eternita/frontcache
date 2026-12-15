@@ -49,13 +49,13 @@ final class CoreRequestView implements RequestView {
 		return view;
 	}
 
-	/** Whether the view hides a header. */
+	/** Whether the view hides a header - the TLS fingerprint's too: a plugin reads {@link #tlsFingerprint()}. */
 	static boolean hidden(String name) {
 		if (null == name)
 			return true;
 		String lower = name.trim().toLowerCase(Locale.ROOT);
 		return "authorization".equals(lower) || "proxy-authorization".equals(lower) || "cookie".equals(lower)
-				|| lower.startsWith("x-frontcache-");
+				|| lower.startsWith("x-frontcache-") || org.frontcache.core.TlsFingerprint.isFingerprintHeader(name);
 	}
 
 	@Override
@@ -126,6 +126,11 @@ final class CoreRequestView implements RequestView {
 	@Override
 	public String requestType() {
 		return safe(() -> context.getRequestType());
+	}
+
+	@Override
+	public String tlsFingerprint() {
+		return safe(() -> context.getTlsFingerprint());
 	}
 
 	private static <T> T safe(java.util.function.Supplier<T> value) {

@@ -110,6 +110,9 @@ public class GuardRuleEngine {
 		// Before the rules, because a rate: predicate is bound while they parse and the resolver
 		// decides what its counter is keyed on.
 		ClientIpResolver.reload();
+		// the fingerprint header is believed from the peers the resolver now trusts; and before the rules, whose
+		// header: predicate is refused on its name
+		org.frontcache.core.TlsFingerprint.reload();
 
 		// Before the rules too: loadConfiguredRules() hands this to the parser, and evaluate() reads
 		// it on every redirect whether or not configured rules were loaded at all.

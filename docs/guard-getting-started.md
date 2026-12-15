@@ -73,7 +73,8 @@ and `#` comments are ignored.
 | `cookie-hmac:<name>` | that cookie carries a value signed with this node's secret, not yet expired — evidence a client cannot forge (§4.1, since 2.13.0) |
 | `client-ip:<address or CIDR>[,…]` or `client-ip:@<file>` | the client's address (as resolved through `front-cache.client-ip.trusted-proxies`, §5.1) is in one of the blocks; `@<file>` is a list under `conf/`, one block per line — and `@lists/<file>` one that may change while the node runs (§4.3) |
 | `ext:<name>[:<argument>]` | a plugin's condition — `ext:geo:country=DE` — answered by a `decide` plugin the node runs (§4.3, since 2.13.0) |
-| `header:<name>` or `header:<name>~<regex>` | the header is present / matches |
+| `header:<name>` or `header:<name>~<regex>` | the header is present / matches. Refused on the header the node reads the TLS fingerprint from — write `ja4:` there (§4.5) |
+| `ja4:<pattern>[,…]`, `ja4:@<file>` or `ja4~<regex>` | the visitor's TLS fingerprint (JA4), as the TLS terminator forwarded it from a trusted proxy, matches — `t13d1516h2_8daaf6152771_02713d6af862`, `t12*`, `*_8daaf6152771_*`; `@lists/<file>` may change while the node runs. **With no fingerprint the rule does not match, negated or not** (§4.5, since 2.16.0) |
 | `request-type:<toplevel\|include\|include-async>` | `toplevel` is a request from a client; the others are `<fc:include>` fragments re-entering the engine |
 | `rate:<limit>/<window>` | one client IP has already sent `<limit>` requests in the current `<window>` — **§5**, and it needs one property set first |
 
@@ -440,7 +441,88 @@ impostor-limit | client-type:impostor ; rate:20/1m | reject:429 Too Many Request
 ```
 
 A scraper that copies a browser's headers passes all four; this catches the many that do
-not bother. Rate limits (§5) and a honeypot (§4.4) catch others.
+not bother. Rate limits (§5) and a honeypot (§4.4) catch others — and so does the TLS
+fingerprint, below.
+
+#### A fifth signal: the TLS fingerprint (`ja4:`, since 2.16.0)
+
+Headers are text a client chooses. The TLS handshake mostly is not: it is built by the TLS
+library the client links, so python-requests, Go, Java, Node and a headless browser each say
+what they are in the ciphers, extensions and ALPN they offer — whatever their `User-Agent`
+says. **JA4** (FoxIO's TLS-client fingerprint) condenses that handshake into 36 characters,
+`a_b_c`: `t13d1516h2` (TLS over TCP, version 1.3, a domain in SNI, 15 ciphers, 16 extensions,
+`h2` offered first), then a hash of the ciphers and a hash of the extensions. Ciphers and
+extensions are sorted first, so a browser that shuffles them still has one fingerprint.
+
+**Frontcache never computes one.** Only the hop that terminates the visitor's TLS sees the
+handshake: it computes the JA4 and forwards it in a header, and the node believes that header
+only from a trusted proxy, exactly as it believes `X-Forwarded-For` (§5.1):
+
+```properties
+# frontcache.properties - no default: unset, the node reads no fingerprint
+front-cache.tls-fingerprint.header = X-JA4
+front-cache.client-ip.trusted-proxies = 127.0.0.1/32, ::1/128
+```
+
+| in front of the node | fingerprint | how |
+| --- | --- | --- |
+| nginx terminates TLS | yes | nginx built with FoxIO's `ja4-nginx-module` (no distribution package carries it), and `proxy_set_header X-JA4 $http_ssl_ja4;` in every `location` — it replaces any `X-JA4` the client sent, and plain HTTP sends none. Check the variable name against your build |
+| CloudFront | yes | `CloudFront-Viewer-JA4-Fingerprint`, added only by an origin request policy that names it; HTTPS viewers only |
+| an AWS ALB | **no** | the ALB terminates TLS and forwards no fingerprint |
+| a CDN or proxy that terminates TLS, then nginx with the module | **wrong** | nginx fingerprints the CDN — one value for every visitor |
+
+```nginx
+location / {
+    proxy_set_header X-JA4 $http_ssl_ja4;   # replaces any X-JA4 the client sent
+    ...
+}
+```
+
+A request whose fingerprint is none of a current browser's but whose `User-Agent` names one
+is the strongest cheap impostor signal there is. Classify it, and a tool you found in the
+request log, the same way as above:
+
+```
+@type impostor like bot
+@type tool like bot
+
+impostor-tls | request-type:toplevel ; ua~(?i)(chrome|firefox|safari)/ ; !ua~(?i)(bot|crawl|spider|preview|monitor) ; !ja4~^[tq]13d\d{4}h[23]_ | impostor
+tool         | request-type:toplevel ; ja4:@lists/ja4-tools.txt | tool
+```
+
+```
+impostor-search | client-type:impostor ; uri~^/search | challenge pow else reject:403 | dry-run
+tool-pace       | client-type:tool ; uri~^/(search|catalog) | pace:6/1m else reject:429 Crawl slower | dry-run
+```
+
+- **No fingerprint is no answer.** A `ja4` condition on a request without a trusted fingerprint
+  — plain HTTP, a fragment, a node behind an ALB, a client that sent its own header — makes
+  its rule not match, **negated or not**: `!ja4~^[tq]13d…` is "has a fingerprint, and it is
+  not a browser's", never "or has none". So a terminator that stops fingerprinting switches
+  these rules off rather than classifying the whole site. There is deliberately no
+  `ja4:none`.
+- **TLS 1.3 + SNI + `h2`/`h3` is deliberately coarse**: every current browser offers it,
+  whatever its version. Matching a browser's exact stack is tighter, and breaks at its next
+  release.
+- **Never exempt on a fingerprint.** curl-impersonate, uTLS and a real headless browser
+  produce a real browser's JA4, so an `allow` rule with a positive `ja4` condition is refused
+  at load; a negated one (not a listed tool's stack) needs `| on-error=allow`, as an `ext:` one
+  does (§4.3).
+- **A fingerprint is a software stack, not a person**: every user of one browser version on
+  one platform shares it. Challenge or pace on it; never ban it. A corporate TLS-inspecting
+  proxy makes a person look like an impostor — which is why the guard rules above challenge.
+- **`header:` on the fingerprint header is refused** — it would read the raw header, which a
+  client reaching the node directly chooses.
+- **A list under `conf/lists/` is addresses or JA4 patterns, never both** — `ja4:@lists/…`
+  reads one a plugin may keep current; a list of both kinds is read as empty, with an ERROR.
+
+Then look before acting: `get-node-stats` (`tlsFingerprint`) and
+`frontcache_tls_fingerprint_requests_total{state}` count each request's fingerprint as
+`present`, `absent`, `untrusted` (sent by a peer that is not a trusted proxy — dropped) or
+`malformed` (dropped), and the request log's last column is the fingerprint itself. **One
+value across all your traffic means a TLS-terminating hop in front of the fingerprinting one**;
+`untrusted` growing means the node is reachable around its proxy. The top values of that
+column for the rows that came 300 times a minute are the fingerprints worth listing.
 
 ### 4.6 Holding a refusal: `delay:`
 
@@ -900,6 +982,7 @@ re-reads live:
 | `front-cache.max-request-uri-length` | `4096` | the built-in 414 rule; `0` or less disables it |
 | `front-cache.client-ip.trusted-proxies` | *(empty)* | CIDRs whose forwarding headers are believed. **Required behind a proxy or CDN before any `rate:` rule means anything** — §5.1 |
 | `front-cache.client-ip.header` | `X-Forwarded-For` | which header to read, when the peer is trusted |
+| `front-cache.tls-fingerprint.header` | *(empty)* | the header the TLS terminator puts the visitor's JA4 in, believed only from a trusted proxy. Unset, the node reads no fingerprint and every `ja4` condition has no answer (§4.5) |
 | `front-cache.guard-rules.rate-limit.enabled` | `true` | emergency off switch for rate limiting only; every `rate:` predicate returns false and the rules stay visible |
 | `front-cache.guard-rules.rate-limit.slots` | `262144` | counter slots per bucket, 8 bytes each — 2 MB. Undersizing costs accuracy, never a wrongly refused visitor |
 | `front-cache.guard-rules.rate-limit.max-total-slots` | `4194304` | ceiling across all buckets; a rule that would exceed it is skipped with an error |

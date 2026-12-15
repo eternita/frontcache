@@ -72,7 +72,7 @@ public final class CoreEvents {
 		try {
 			FcEventBus.publish(new GuardMatched(System.currentTimeMillis(), node(), site, context.getRequestId(), rule,
 					disposition, status, uri(context), context.getClientType(), context.getRateLimitKey(),
-					context.getVisitorType(), delayMillis));
+					context.getVisitorType(), delayMillis, context.getTlsFingerprint()));
 		} catch (RuntimeException e) {
 			// a request view that cannot answer (a recycled request) is no reason to fail the request
 		}

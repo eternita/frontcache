@@ -13,6 +13,7 @@ HTTP Header | Set by | Where | Description
 `x-frontcache-id` | Frontcache | response | frontcache server id (useful in case of geo balancing e.g. R53)
 `x-frontcache-request-id` | Frontcache | response | request UUID - the same value for top level request and all includes
 `x-frontcache-client-ip` | Frontcache | request | set in frontcache server for origin application
+`X-JA4` *(any name, configured)* | TLS terminator | request | the visitor's TLS fingerprint (JA4), named by `front-cache.tls-fingerprint.header` - read only from a trusted proxy, and only when it is a JA4; hidden from `header:` rules and plugins, which read the resolved value; forwarded to the origin unchanged. See [guard-getting-started.md](guard-getting-started.md) §4.5
 `x-frontcache-trace-request` | Frontcache | response | performance statistics for request and includes
 `x-frontcache-fallback-is-used` | Frontcache | response | is true when response has fallbacks included
 `x-frontcache-dynamic-request` | Frontcache | request | internal use

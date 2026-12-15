@@ -82,6 +82,7 @@ import org.frontcache.core.ApacheFcHttpClient;
 import org.frontcache.core.FcHttpClient;
 import org.frontcache.core.FrontCacheException;
 import org.frontcache.core.RequestContext;
+import org.frontcache.core.TlsFingerprint;
 import org.frontcache.core.WebResponse;
 import org.frontcache.resilience.FC_BypassCache;
 import org.frontcache.resilience.FC_Total;
@@ -1219,6 +1220,12 @@ public class FrontCacheEngine {
         // otherwise classify the loopback peer, 127.0.0.1. Before setClientType, which leaves a warm
         // request's type alone, and before the guard rules, which a warm request skips.
         WarmRequest.resolve(servletRequest, context);
+
+        // The visitor's TLS fingerprint (ja4: predicates, the request log): from the configured header, believed only
+        // from a trusted proxy. After WarmRequest.resolve - a warm request is the node's own loopback and has none, as
+        // an include has none - and before setClientType, whose bots.conf rules may read it.
+        context.setTlsFingerprint(TlsFingerprint.getInstance().resolve(servletRequest, ClientIpResolver.getInstance(),
+        		FCHeaders.COMPONENT_TOPLEVEL.equals(requestType) && !context.isWarmRequest()));
 
         // After WarmRequest.resolve: a warm request's X-Forwarded-Proto names the scheme of the key it
         // warms, and the origin call follows it under origin-scheme=match - see isVisitorSecureForOrigin.

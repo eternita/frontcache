@@ -81,11 +81,11 @@ final class CorePluginRequest implements PluginRequest {
 		return context.getRequest();
 	}
 
-	/** @return whether a header is one this view hides */
+	/** @return whether a header is one this view hides - the TLS fingerprint's too: {@link #tlsFingerprint()} */
 	static boolean hidden(String name) {
 		String lower = name.toLowerCase(Locale.ROOT);
 		return "authorization".equals(lower) || "proxy-authorization".equals(lower) || "cookie".equals(lower)
-				|| lower.startsWith("x-frontcache-");
+				|| lower.startsWith("x-frontcache-") || org.frontcache.core.TlsFingerprint.isFingerprintHeader(name);
 	}
 
 	@Override
@@ -168,6 +168,11 @@ final class CorePluginRequest implements PluginRequest {
 			return null;
 		List<String> values = context.getCookieValues(name);
 		return values.isEmpty() ? null : values.get(0);
+	}
+
+	@Override
+	public String tlsFingerprint() {
+		return context.getTlsFingerprint();
 	}
 
 	@Override

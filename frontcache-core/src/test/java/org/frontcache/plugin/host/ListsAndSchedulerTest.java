@@ -97,7 +97,7 @@ public class ListsAndSchedulerTest {
 		previousHome = System.getProperty(FCConfig.FRONT_CACHE_HOME_SYSTEM_KEY);
 		System.setProperty(FCConfig.FRONT_CACHE_HOME_SYSTEM_KEY, home.getAbsolutePath());
 		FCConfig.setProperty("front-cache.guard-rules.enabled", "true");
-		org.frontcache.guard.IpListsAccess.clear();
+		org.frontcache.guard.LiveListsAccess.clear();
 		Banner.runs.set(0);
 		Banner.ranTwice = new CountDownLatch(4);
 	}
@@ -106,7 +106,7 @@ public class ListsAndSchedulerTest {
 	public void tearDown() {
 		FrontcachePlugins.install(List.of());
 		PluginHealth.clock(null);
-		org.frontcache.guard.IpListsAccess.clear();
+		org.frontcache.guard.LiveListsAccess.clear();
 		if (null == previousHome)
 			System.clearProperty(FCConfig.FRONT_CACHE_HOME_SYSTEM_KEY);
 		else
@@ -188,6 +188,46 @@ public class ListsAndSchedulerTest {
 			fail("one entry, one line");
 		} catch (IllegalArgumentException expected) {
 		}
+	}
+
+	/** 2.16.0: a fingerprint list, written as an address list is - and never both in one. */
+	@Test
+	public void aFingerprintListIsWrittenAndReadLive() throws IOException {
+		installPlugins("banner", Banner.class.getName(), "manage");
+		String python = "t13d1312h2_e8f1e7e78f70_b26ce05bbdd6";
+		org.frontcache.guard.GuardPredicate tools = org.frontcache.guard.GuardPredicateFactory.parse("ja4:@lists/ja4-tools.txt");
+		org.frontcache.core.RequestContext context = new ServletFakes.Request().uri("/").context();
+		context.setTlsFingerprint(new org.frontcache.core.TlsFingerprint.Resolved(
+				org.frontcache.core.TlsFingerprint.State.PRESENT, python));
+		assertFalse(tools.test(context));
+
+		assertEquals(2, Banner.context.writeList("ja4-tools", List.of("# python-requests", python, "T12*")));
+		assertTrue("no reload", tools.test(context));
+
+		try {
+			Banner.context.writeList("ja4-tools", List.of(python, "203.0.113.7"));
+			fail("a list is of one kind");
+		} catch (IllegalArgumentException e) {
+			assertTrue(e.getMessage(), e.getMessage().contains("one kind"));
+		}
+		List<String> wildcards = new java.util.ArrayList<>();
+		for (int i = 0; i <= 1_000; i++)
+			wildcards.add(String.format("*_%012x_*", i));
+		try {
+			Banner.context.writeList("ja4-tools", wildcards);
+			fail("a fingerprint list is not a list of prefixes");
+		} catch (IllegalArgumentException e) {
+			assertTrue(e.getMessage(), e.getMessage().contains("at most 1000"));
+		}
+		try {
+			Banner.context.writeList("ja4-tools", List.of("1d8f1a3e1d8f1a3e1d8f1a3e1d8f1a3e"));
+			fail("a JA3 is neither an address nor a JA4 pattern");
+		} catch (IllegalArgumentException e) {
+			assertTrue(e.getMessage(), e.getMessage().contains("not an address, a CIDR block or a JA4 pattern"));
+		}
+		assertTrue("the list keeps what it had", tools.test(context));
+		assertFalse("an address rule reading it matches nothing", org.frontcache.guard.GuardPredicateFactory
+				.parse("client-ip:@lists/ja4-tools.txt").test(new ServletFakes.Request().from("203.0.113.7").context()));
 	}
 
 	@Test

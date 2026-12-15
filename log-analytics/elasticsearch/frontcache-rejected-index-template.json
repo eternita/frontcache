@@ -29,7 +29,8 @@
         "client_type_rule": { "type": "keyword" },
         "reject_reason":    { "type": "keyword" },
         "http_status":      { "type": "keyword" },
-        "failure_type":     { "type": "keyword" }
+        "failure_type":     { "type": "keyword" },
+        "tls_fingerprint":  { "type": "keyword" }
       }
     }
   }

@@ -32,6 +32,7 @@ import org.frontcache.core.EdgeToken;
 import org.frontcache.core.EvidenceCookies;
 import org.frontcache.core.FCHeaders;
 import org.frontcache.core.RequestContext;
+import org.frontcache.core.TlsFingerprint;
 import org.frontcache.guard.ratelimit.RateLimitPredicate;
 import org.frontcache.guard.ratelimit.RateLimitSpec;
 
@@ -56,6 +57,9 @@ import org.frontcache.guard.ratelimit.RateLimitSpec;
  *   [!] request-type:&lt;toplevel|include|include-async&gt;
  *   [!] edge-token                        (carries this node's front-cache.edge-token; guard-rules.conf only)
  *   [!] ext:&lt;name&gt;[:&lt;argument&gt;]           (a started plugin's predicate - see ExtPredicate)
+ *   [!] ja4:&lt;pattern&gt;[,&lt;pattern&gt;...]       (the visitor's TLS fingerprint - see TlsFingerprint, Ja4Pattern)
+ *   [!] ja4:@&lt;file&gt;                    (patterns, one per line; @lists/... is a live list)
+ *   [!] ja4~&lt;regex&gt;                    (find() over the 36-character normalised JA4)
  *       rate:&lt;limit&gt;/&lt;window&gt; [bucket=&lt;name&gt;] [scope=&lt;toplevel|all&gt;]   (never negated)
  *
  * Regexes are compiled once, here, and matched with find() semantics - the same behaviour as
@@ -103,6 +107,8 @@ public class GuardPredicateFactory {
 	private static final Pattern IPV4 = Pattern.compile("^\\d{1,3}(?:\\.\\d{1,3}){3}$");
 
 	private static final String EDGE_TOKEN = "edge-token";
+
+	private static final String JA4 = "ja4";
 
 	private GuardPredicateFactory() {
 	}
@@ -173,6 +179,13 @@ public class GuardPredicateFactory {
 			public ExtPredicate pluginPredicate() {
 				return delegate.pluginPredicate();
 			}
+
+			@Override
+			public boolean mayHaveNoAnswer() {
+				return delegate.mayHaveNoAnswer();
+			}
+
+			// a negated ja4 predicate exempts the requests whose stack is NOT a listed one - not anyone's to claim
 		};
 	}
 
@@ -208,6 +221,8 @@ public class GuardPredicateFactory {
 				return regexPredicate(expr, pattern, ctx -> ctx.getRequestQueryString());
 			case "url":
 				return regexPredicate(expr, pattern, ctx -> GuardAction.requestURL(ctx));
+			case JA4:
+				return fingerprintPredicate(expr, ja4 -> pattern.matcher(ja4).find());
 			default:
 				throw new GuardConfigException("unknown predicate '" + type + "' in '" + expr + "'");
 			}
@@ -272,11 +287,11 @@ public class GuardPredicateFactory {
 
 		case "client-ip":
 		{
-			if (arg.startsWith("@") && IpLists.isLive(arg.substring(1).trim()))
+			if (arg.startsWith("@") && LiveLists.isLive(arg.substring(1).trim()))
 			{
-				// a list under conf/lists/: read through IpLists, so a plugin's writeList reaches this rule at once
+				// a list under conf/lists/: read through LiveLists, so a plugin's writeList reaches this rule at once
 				checkConfPath(arg.substring(1).trim(), expr);
-				final IpLists.LiveList list = IpLists.get(arg.substring(1).trim(), expr);
+				final LiveLists.LiveList list = LiveLists.addresses(arg.substring(1).trim(), expr);
 				return simplePredicate(expr, ctx -> list.contains(ctx.getResolvedClientIP()));
 			}
 
@@ -304,6 +319,9 @@ public class GuardPredicateFactory {
 
 		case "cookie-hmac":
 			return parseCookieHmac(arg, expr);
+
+		case JA4:
+			return parseJa4(arg, expr);
 
 		case "ext":
 			// a plugin's predicate (E3): the name and argument here, the plugin's own parse once plugins have started
@@ -336,6 +354,7 @@ public class GuardPredicateFactory {
 		{
 			// header:<name> or header:<name>~<regex>
 			int headerTilde = arg.indexOf('~');
+			checkNotFingerprintHeader((-1 == headerTilde) ? arg : arg.substring(0, headerTilde), expr);
 			if (-1 == headerTilde)
 			{
 				final String headerName = arg;
@@ -529,6 +548,139 @@ public class GuardPredicateFactory {
 		try {
 			closeable.close();
 		} catch (Exception e) { /* ignored */ }
+	}
+
+	/**
+	 * {@code ja4:<pattern>[,<pattern>...]} or {@code ja4:@<file>} - the visitor's TLS fingerprint ({@link TlsFingerprint})
+	 * against JA4 patterns ({@link Ja4Pattern}). A file under {@code conf/lists/} is a live list
+	 * ({@link LiveLists#fingerprints}); any other is read here, and refused when missing or empty, as a
+	 * {@code client-ip:@file} is. Allowed in both files: it counts nothing.
+	 */
+	private static GuardPredicate parseJa4(String arg, String expr)
+	{
+		if (0 == arg.length())
+			throw new GuardConfigException("ja4 predicate needs a JA4 pattern or @file in '" + expr + "'");
+
+		if (arg.startsWith("@"))
+		{
+			String name = arg.substring(1).trim();
+			checkConfPath(name, expr);
+			if (LiveLists.isLive(name))
+			{
+				final LiveLists.LiveList list = LiveLists.fingerprints(name, expr);
+				return fingerprintPredicate(expr, list::matchesFingerprint);
+			}
+			final Ja4Pattern.PatternSet patterns = loadJa4File(name, expr);
+			return fingerprintPredicate(expr, patterns::matches);
+		}
+
+		List<Ja4Pattern> patterns = new ArrayList<Ja4Pattern>();
+		for (String token : arg.split(","))
+		{
+			if (0 == token.trim().length())
+				continue;
+			try {
+				patterns.add(Ja4Pattern.parse(token));
+			} catch (IllegalArgumentException e) {
+				throw new GuardConfigException(e.getMessage() + " in '" + expr + "'");
+			}
+		}
+		if (patterns.isEmpty())
+			throw new GuardConfigException("ja4 predicate needs a JA4 pattern or @file in '" + expr + "'");
+
+		final Ja4Pattern.PatternSet set;
+		try {
+			set = Ja4Pattern.PatternSet.of(patterns);
+		} catch (IllegalArgumentException e) {
+			throw new GuardConfigException(e.getMessage() + " in '" + expr + "'");
+		}
+		return fingerprintPredicate(expr, set::matches);
+	}
+
+	private static Ja4Pattern.PatternSet loadJa4File(String name, String expr)
+	{
+		List<Ja4Pattern> patterns = new ArrayList<Ja4Pattern>();
+		try (InputStream is = FCConfig.getConfigInputStream(name)) {
+			if (null == is)
+				throw new GuardConfigException("can't read conf/" + name + " named by '" + expr + "'");
+			BufferedReader reader = new BufferedReader(new InputStreamReader(is, "UTF-8"));
+			String line;
+			int lineNumber = 0;
+			while (null != (line = reader.readLine()))
+			{
+				lineNumber++;
+				String trimmed = line.trim();
+				if (0 == trimmed.length() || trimmed.startsWith("#"))
+					continue;
+				try {
+					patterns.add(Ja4Pattern.parse(trimmed));
+				} catch (IllegalArgumentException e) {
+					logger.error("Ignoring entry (conf/" + name + ":" + lineNumber + ") named by '" + expr + "': "
+							+ e.getMessage());
+				}
+			}
+		} catch (GuardConfigException e) {
+			throw e;
+		} catch (Exception e) {
+			// FCConfig.getConfigInputStream() signals "file absent" by throwing
+			throw new GuardConfigException("can't read conf/" + name + " named by '" + expr + "': " + e.getMessage(), e);
+		}
+
+		if (patterns.isEmpty())
+			throw new GuardConfigException("conf/" + name + " named by '" + expr + "' holds no usable JA4 patterns"
+					+ " - a ja4 rule with an empty list matches nothing, silently");
+		try {
+			return Ja4Pattern.PatternSet.of(patterns);
+		} catch (IllegalArgumentException e) {
+			throw new GuardConfigException("conf/" + name + " named by '" + expr + "': " + e.getMessage());
+		}
+	}
+
+	/**
+	 * A {@code ja4} predicate: <b>no answer</b> ({@link PredicateUndecided#NO_VALUE}) unless the request's fingerprint
+	 * is {@link TlsFingerprint.State#PRESENT} - so a rule naming one does not match, negated or not, for a plain-HTTP
+	 * request, an include, a node whose terminator does not fingerprint, and a client that sent its own header.
+	 * {@code !ja4~...} is "has a fingerprint, and it is not this one", never "or has none": a predicate that answered
+	 * false on absence would make every negated rule match the whole site the day the terminator stops fingerprinting.
+	 */
+	private static GuardPredicate fingerprintPredicate(String described, java.util.function.Predicate<String> test)
+	{
+		return new GuardPredicate() {
+			@Override
+			public boolean test(RequestContext context) {
+				String ja4 = context.getTlsFingerprint();
+				if (null == ja4)
+					throw PredicateUndecided.NO_VALUE;
+				return test.test(ja4);
+			}
+
+			@Override
+			public String describe() {
+				return described;
+			}
+
+			@Override
+			public boolean mayHaveNoAnswer() {
+				return true;
+			}
+
+			@Override
+			public boolean isFingerprintExemption() {
+				return true;
+			}
+		};
+	}
+
+	/**
+	 * {@code header:} on the configured fingerprint header is refused: it would read the raw value - a client's, when
+	 * the peer is not trusted - one predicate away from {@code ja4:}, which reads it only from a trusted proxy.
+	 */
+	private static void checkNotFingerprintHeader(String name, String expr)
+	{
+		if (TlsFingerprint.isFingerprintHeader(name))
+			throw new GuardConfigException("'" + expr + "' reads " + name + ", the header this node reads the TLS"
+					+ " fingerprint from (" + TlsFingerprint.HEADER_PROPERTY + ") - a header any client can send;"
+					+ " write ja4:<pattern> or ja4~<regex>, which read it only from a trusted proxy");
 	}
 
 	/**

@@ -87,12 +87,14 @@ public interface PluginContext {
 
 	/**
 	 * {@link PluginKind#MANAGE}: replaces {@code conf/lists/<name>.txt} atomically - the sanctioned way for a plugin to
-	 * change what the core decides. A guard or bot rule reading the list ({@code client-ip:@lists/<name>.txt}) sees the
-	 * new content at once, without a reload; the plugin decides nothing itself.
+	 * change what the core decides. A guard or bot rule reading the list ({@code client-ip:@lists/<name>.txt}, or
+	 * {@code ja4:@lists/<name>.txt}) sees the new content at once, without a reload; the plugin decides nothing itself.
 	 *
-	 * <p>Each line is an address or a CIDR block ({@code 203.0.113.7}, {@code 66.249.64.0/19}, IPv6 alike); blank lines
-	 * and {@code #} comments are kept as written. <b>Written whole or refused whole</b>: one entry that is not an
-	 * address refuses the write, and the list keeps what it had. The file starts with {@code # managed by plugin <id>}:
+	 * <p>A list is of one kind. An <b>address list</b>: each line an address or a CIDR block ({@code 203.0.113.7},
+	 * {@code 66.249.64.0/19}, IPv6 alike). A <b>fingerprint list</b> (2.16.0): each line a JA4 pattern
+	 * ({@code t13d1516h2_8daaf6152771_02713d6af862}, {@code *_8daaf6152771_*}; at most 1,000 with a wildcard) - a node
+	 * before 2.16.0 refuses one. Blank lines and {@code #} comments are kept as written. <b>Written whole or refused
+	 * whole</b>: one entry that is neither, or a list of both kinds, refuses the write, and the list keeps what it had. The file starts with {@code # managed by plugin <id>}:
 	 * a list another plugin manages, or one an operator wrote (a file whose first non-blank line is not the marker), is
 	 * never overwritten. A file with no non-blank line (empty, or white space only) is claimed, as a missing one is
 	 * (2.15.0): it holds nothing to protect.
@@ -104,8 +106,9 @@ public interface PluginContext {
 	 * @param name the list's name - lower case letters, digits, {@code .}, {@code _} and {@code -}, starting with a
 	 *             letter or digit, at most 64 characters; {@code .txt} is added
 	 * @param lines the entries, at most 100,000
-	 * @return how many address blocks the list now holds
-	 * @throws IllegalArgumentException naming the entries that are not addresses, or a name that is not one
+	 * @return how many entries - address blocks or JA4 patterns - the list now holds
+	 * @throws IllegalArgumentException naming the entries that are neither, a list of both kinds, or a name that is not
+	 *                                  one
 	 * @throws IOException when the file cannot be written, belongs to someone else, or the node has no FRONTCACHE_HOME
 	 */
 	default int writeList(String name, List<String> lines) throws IOException {

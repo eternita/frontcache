@@ -37,7 +37,7 @@ import org.slf4j.LoggerFactory;
  *  cacheable_flag - true/1 if request is run through FrontCache engine (e.g. GET method, text data). false/0 - otherwise (request forwarded to origin)
  *  dynamic_flag{1|0} - true if origin has been requested. false/0 - otherwise (it's cacheable & cached).
  *
- *	log-timestamp request-id    domain   http-method   is-fallback-error{success|error}   request-type {toplevel|include|include-async}   is-cacheable{cacheable|direct}   is-cached{dynamic|from-cache|dynamic-soft|plugin:<id>|rejected|redirected|challenged}     runtime-millis    datalength-bytes   url   client-IP    frontcache-ID    client-type{bot|guest}    client-type-rule    user-agent    visitor-type    guard
+ *	log-timestamp request-id    domain   http-method   is-fallback-error{success|error}   request-type {toplevel|include|include-async}   is-cacheable{cacheable|direct}   is-cached{dynamic|from-cache|dynamic-soft|plugin:<id>|rejected|redirected|challenged}     runtime-millis    datalength-bytes   url   client-IP    frontcache-ID    client-type{bot|guest}    client-type-rule    user-agent    visitor-type    guard    tls-fingerprint
  *
  *  EXAMPLE
  *  2016-06-03T15:06:35,092-0600 1649b11f-8acf-4718-8e0b-abdcf7356212 example.com GET success toplevel cacheable from-cache 0 50874 "http://myfc.example.com:8080/en/coin_definition-1_Thaler-Silver-Kingdom_of_Prussia_(1701_1918)-c_sK.GJAIx4AAAEvnTTi7NnT.htm" 0:0:0:0:0:0:0:1 front-cache-local-1 guest
@@ -78,6 +78,12 @@ import org.slf4j.LoggerFactory;
  *
  *  A request a {@code delay:<d>} rule held and then served (2.15.0, the slow lane) has one line, as any served request,
  *  with the hold in its runtime - what its client waited - and {@code <rule>:delayed} in the guard column.
+ *
+ *  <b>tls-fingerprint</b> (2.16.0) is appended last of all, on both logs: the visitor's JA4 as the node resolved it
+ *  ({@code RequestContext.getTlsFingerprint()} - from a trusted proxy, shaped like a JA4), or {@code -}. After the
+ *  guard column on this log, after the visitor type on the failed-requests log (see {@link #appendTlsFingerprint}).
+ *  Never a value the node dropped (an untrusted peer's, a malformed one), and never on an include logged under its
+ *  page's context. Never in the trace header.
  *
  */
 public class RequestLogger {
@@ -181,6 +187,7 @@ public class RequestLogger {
 		sb.append(SEPARATOR).append("\"").append(reason).append("\"")
 			.append(SEPARATOR).append(status);
 		appendVisitorType(sb, context);
+		appendTlsFingerprint(sb, context);
 		failedRequestLogger.trace(sb.toString());
 
 		if (toRequestLog)
@@ -188,6 +195,7 @@ public class RequestLogger {
 			sb.setLength(beforeReason);
 			appendVisitorType(sb, context);
 			appendGuard(sb, context);
+			appendTlsFingerprint(sb, context);
 			logger.trace(sb.toString());
 		}
 		return;
@@ -299,6 +307,19 @@ public class RequestLogger {
 	}
 
 	/**
+	 * The tls-fingerprint column (2.16.0) - the visitor's JA4 as the node resolved it, {@code -} when it has none - as
+	 * the LAST token of every line of both logs: after the guard column here, after the visitor type on the
+	 * failed-requests log. Appended, never inserted (the 2.7.0 contract). Only a {@code PRESENT} value is ever written
+	 * ({@link RequestContext#getTlsFingerprint}): a header from an untrusted peer or a malformed one was dropped before
+	 * anything read it. Quoted, like the columns before it; a JA4 holds no quote or space. Not in the trace header.
+	 */
+	private static void appendTlsFingerprint(StringBuilder sb, RequestContext context) {
+
+		String fingerprint = context.getTlsFingerprint();
+		sb.append(SEPARATOR).append("\"").append((null != fingerprint) ? fingerprint : "-").append("\"");
+	}
+
+	/**
 	 *
 	 * @param url - request URL
 	 * @param isCacheable - true if request is run through FrontCache engine (e.g. GET method, text data). false - otherwise (request forwarded to origin)
@@ -340,6 +361,7 @@ public class RequestLogger {
 		int beforeVisitorType = sb4file.length();
 		appendVisitorType(sb4file, context);
 		appendGuard(sb4file, context);
+		appendTlsFingerprint(sb4file, context);
 		logger.trace(sb4file.toString());
 
 		// the same line, as an event for a plugin that observes requests (sampled; top-level requests only)
@@ -353,6 +375,7 @@ public class RequestLogger {
 			sb4file.setLength(beforeVisitorType);
 			sb4file.append(SEPARATOR).append("\"").append(context.getFallbackReason()).append("\"");
 			appendVisitorType(sb4file, context);
+			appendTlsFingerprint(sb4file, context);
 			failedRequestLogger.trace(sb4file.toString());
 		}
 
@@ -393,6 +416,7 @@ public class RequestLogger {
 		int beforeVisitorType = sb.length();
 		appendVisitorType(sb, context);
 		appendGuard(sb, context);
+		appendTlsFingerprint(sb, context);
 		logger.trace(sb.toString());
 
 		CoreEvents.requestCompleted(context, false, answeredBy, runtimeMillis, lengthBytes);
@@ -402,6 +426,7 @@ public class RequestLogger {
 			sb.setLength(beforeVisitorType);
 			sb.append(SEPARATOR).append("\"").append(answeredBy).append("\"").append(SEPARATOR).append(status);
 			appendVisitorType(sb, context);
+			appendTlsFingerprint(sb, context);
 			failedRequestLogger.trace(sb.toString());
 		}
 	}

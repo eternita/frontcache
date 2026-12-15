@@ -66,7 +66,10 @@ public interface PluginRequest {
 	/** The body, bounded by the node's limit; an empty stream when there is none. Readable once. */
 	InputStream body() throws IOException;
 
-	/** A header's first value, or null - never one of the headers this view hides. Case-insensitive. */
+	/**
+	 * A header's first value, or null - never one of the headers this view hides, nor (2.16.0) the header the node reads
+	 * the TLS fingerprint from: that one is {@link #tlsFingerprint()}. Case-insensitive.
+	 */
 	String header(String name);
 
 	/** The names of the headers this view shows. */
@@ -102,4 +105,17 @@ public interface PluginRequest {
 	 * {@code front-cache.public-scheme}, else the connection's): {@code http} or {@code https}.
 	 */
 	String scheme();
+
+	/**
+	 * The visitor's TLS fingerprint - a JA4, lower case, 36 characters - as the node resolved it: from the header
+	 * {@code front-cache.tls-fingerprint.header} names, sent by a trusted proxy, and shaped like a JA4. Null otherwise
+	 * (no header configured, none sent, an untrusted peer, a malformed value, an include). The raw
+	 * header itself is hidden from {@link #header}. A software stack, never a person: every user of one browser
+	 * version on one platform shares it.
+	 *
+	 * @since 2.16.0; the default answers null, for a view built before it
+	 */
+	default String tlsFingerprint() {
+		return null;
+	}
 }

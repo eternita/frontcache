@@ -61,6 +61,8 @@ public class NodeStatsActionResponse extends ActionResponse {
 
 	private List<PluginStats> plugins = new ArrayList<>();
 
+	private TlsFingerprintStats tlsFingerprint;
+
 	public NodeStatsActionResponse() { // for JSON mapper
 
 	}
@@ -206,6 +208,18 @@ public class NodeStatsActionResponse extends ActionResponse {
 
 	public void setPlugins(List<PluginStats> plugins) {
 		this.plugins = (null == plugins) ? new ArrayList<>() : plugins;
+	}
+
+	/**
+	 * The TLS fingerprint's header and its states' counts (2.16.0) - null on a node that reads no fingerprint, and from
+	 * a node that predates it.
+	 */
+	public TlsFingerprintStats getTlsFingerprint() {
+		return tlsFingerprint;
+	}
+
+	public void setTlsFingerprint(TlsFingerprintStats tlsFingerprint) {
+		this.tlsFingerprint = tlsFingerprint;
 	}
 
 }
