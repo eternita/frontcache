@@ -299,6 +299,33 @@ check runs:
 googlebot-claim | ua~(?i)googlebot ; !client-ip:@lists/googlebot.txt | reject:403 | dry-run
 ```
 
+The reputation-feeder plugin
+([edge-plugins](https://github.com/eternita/edge-plugins/tree/main/plugins/reputation-feeder))
+keeps the opposite kind of list — addresses to restrict: Tor exits, the Spamhaus DROP
+lists, AWS, Google Cloud and Azure ranges, or any published list you name, several sources
+into one file. It fetches nothing until its config names a feed, and it fails open: a source
+that cannot be refreshed for its `max-age` leaves the list (the node then shows the plugin
+as `degraded`, so an alert on the plugins' state hears it), and the lists are emptied when
+the node shuts down. The order of the rules is the whole point — exemptions, then the
+crawlers you verify, then reputation — and each starts as a dry run:
+
+```
+googlebot-ok | ua~(?i)googlebot ; client-ip:@lists/googlebot.txt | allow
+
+# built to be dropped whole
+drop         | client-ip:@lists/spamhaus-drop.txt                | reject:403 | dry-run
+# Tor reads freely; it does not sign up or log in unchallenged
+tor-write    | client-ip:@lists/tor-exits.txt ; method:POST ; uri~^/(login|register) | challenge pow else reject:403 | dry-run
+# a rented machine on search gets a crawl rate (§4.7), not a page per millisecond
+dc-search    | client-ip:@lists/datacenter.txt ; uri~^/search    | pace:6/1m else reject:429 Crawl slower | dry-run
+```
+
+A datacenter address is a signal to combine with a path and a rate, never a verdict:
+those ranges also hold corporate proxies, monitors, payment callbacks and quite possibly
+your own back office. And if a dry run of such a rule matches most of your traffic, the
+node is behind a proxy it does not trust and sees every visitor as that proxy — fix
+`front-cache.client-ip.trusted-proxies` (§5.1) before the rule acts.
+
 Unlike any other `@file`, a missing `lists/` file is an empty list (a warning, not a
 skipped rule — the plugin may not have run yet), and an empty list is fine. A file a
 plugin writes starts with `# managed by plugin <id>`; a plugin never overwrites a list

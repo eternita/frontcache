@@ -63,8 +63,9 @@ import com.typesafe.config.ConfigParseOptions;
  * file), then starts it, then reads its listeners, endpoint, actions and predicates and <b>refuses</b> a contribution
  * of a kind the manifest does not declare ({@link PluginRefusedException});</li>
  * <li>{@link #reload()} is {@code stop(false)} then {@code start} on the same instance; stopping cancels the
- * scheduler's tasks; {@link #configure} on a running plugin is {@code reload-plugin-config}: the listeners are read
- * again.</li>
+ * scheduler's tasks and drops what the plugin reported of its health ({@code reportHealth}; a report made from
+ * {@code stop} is ignored), so every start begins clean; {@link #configure} on a running plugin is
+ * {@code reload-plugin-config}: the listeners are read again.</li>
  * </ul>
  * What it does differently: an exception the plugin throws reaches the test, where the node would log it and answer
  * for the plugin (a dropped plugin, a {@code 503}, a rule that does not match) - a test is better told.
@@ -206,6 +207,7 @@ public final class PluginHarness implements AutoCloseable {
 		if (running)
 			throw new IllegalStateException("plugin '" + manifest.id() + "' is already started");
 		context.newScheduler();
+		context.beginHealth();
 		if (null != manifest.config())
 		{
 			try {
@@ -256,6 +258,7 @@ public final class PluginHarness implements AutoCloseable {
 	public PluginHarness stop(boolean shutdown) {
 		if (!running)
 			return this;
+		context.endHealth(); // the node forgets a plugin's report before it stops it
 		try {
 			plugin.stop(shutdown);
 		} finally {

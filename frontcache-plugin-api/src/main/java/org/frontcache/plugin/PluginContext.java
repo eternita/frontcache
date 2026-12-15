@@ -111,4 +111,34 @@ public interface PluginContext {
 	default int writeList(String name, List<String> lines) throws IOException {
 		throw new UnsupportedOperationException("this node does not offer writeList");
 	}
+
+	/**
+	 * States that this plugin is running but not doing its job - the source it keeps a list from has not answered for
+	 * too long, the data its answers come from could not be loaded - or, with null, that it is doing it again (2.16.0).
+	 * It is how a plugin's own trouble reaches an operator: a plugin has no other way to say so that an alert can hear.
+	 *
+	 * <p>While a reason stands the node reports the plugin {@code degraded}, exactly as it does for a list that cannot
+	 * be written: {@code get-node-stats} and the console's Plugins screen show the state with the reason,
+	 * {@code frontcache_plugin_state} reads 0, and a {@code plugin.state} event says {@code degraded} - then
+	 * {@code started} when the plugin reports null (and every list it writes is being written). <b>Nothing else
+	 * changes</b>: the plugin stays started, and keeps its events, its endpoint, its actions and its tasks.
+	 *
+	 * <p>Call it when the state changes, or as often as is convenient: one event is emitted on entering the state and
+	 * one on leaving it, and a later reason replaces the one shown without a new event. The reason is for an
+	 * operator, and goes into the node's log, its stats and its alerts - one line, no secret and no visitor's address;
+	 * the node keeps its first 500 characters. A blank reason is still a report: only null takes one back.
+	 *
+	 * <p>A report lasts until it is taken back or the plugin stops - a {@code reload} included - so state it again in
+	 * {@link FrontcachePlugin#start} when it still holds; one made from {@link FrontcachePlugin#stop}, or after it, is
+	 * ignored.
+	 *
+	 * <p>Added to {@code plugin-api 1} in 2.16.0: a node before that does not have the method, and a plugin compiled
+	 * against it that calls it there gets a {@code NoSuchMethodError}. A plugin that must also run on an older node
+	 * looks the method up ({@code PluginContext.class.getMethod("reportHealth", String.class)}) or catches the error,
+	 * and goes without. A context that offers no health reporting (a test's own) ignores the call.
+	 *
+	 * @param reason what is wrong, for an operator; null when nothing is any more
+	 */
+	default void reportHealth(String reason) {
+	}
 }
