@@ -71,6 +71,9 @@ public class ChallengeRuleTest {
 
 	@Before
 	public void setUp() throws IOException {
+		// before the home moves: FCConfig reads frontcache.properties once, and a test class that runs first with a
+		// home of its own (which has none) leaves it unusable for every test after it in the JVM
+		FCConfig.getProperty("front-cache.id");
 		File home = folder.newFolder("home");
 		new File(home, "conf").mkdirs();
 		Files.writeString(new File(home, "conf/guard-rules.conf").toPath(), RULES, StandardCharsets.UTF_8);

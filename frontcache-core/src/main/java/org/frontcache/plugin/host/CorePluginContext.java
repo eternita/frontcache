@@ -141,6 +141,11 @@ final class CorePluginContext implements BundledPluginContext {
 	}
 
 	@Override
+	public void reportHealth(String reason) {
+		PluginHealth.reported(manifest.id(), reason);
+	}
+
+	@Override
 	public String property(String key) {
 		return FCConfig.getProperty(key);
 	}

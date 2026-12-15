@@ -105,7 +105,7 @@ public class ListsAndSchedulerTest {
 	@After
 	public void tearDown() {
 		FrontcachePlugins.install(List.of());
-		ListHealth.clock(null);
+		PluginHealth.clock(null);
 		org.frontcache.guard.IpListsAccess.clear();
 		if (null == previousHome)
 			System.clearProperty(FCConfig.FRONT_CACHE_HOME_SYSTEM_KEY);
@@ -280,13 +280,13 @@ public class ListsAndSchedulerTest {
 	@Test
 	public void anIoFailureDegradesOnlyOnceItHasLastedAMinute() throws Exception {
 		long[] now = { 1_000_000L };
-		ListHealth.clock(() -> now[0]);
+		PluginHealth.clock(() -> now[0]);
 		installPlugins("banner", Banner.class.getName(), "manage");
 		File stuck = new File(conf, "lists/stuck.txt");
 		assertTrue("a directory where the file should be: unreadable, not refused", stuck.mkdirs());
 
 		failToWrite("stuck");
-		now[0] += ListHealth.DEGRADED_AFTER_MILLIS - 1;
+		now[0] += PluginHealth.DEGRADED_AFTER_MILLIS - 1;
 		failToWrite("stuck");
 		assertEquals("a transient failure does not page", "started", FrontcachePlugins.stats("banner").getState());
 
@@ -295,7 +295,7 @@ public class ListsAndSchedulerTest {
 		assertEquals("degraded", FrontcachePlugins.stats("banner").getState());
 
 		FrontcachePlugins.stop(false);
-		assertEquals("a stop forgets it - the next start begins clean", 0, ListHealth.failingLists());
+		assertEquals("a stop forgets it - the next start begins clean", 0, PluginHealth.failingLists());
 		FrontcachePlugins.start(null, List::of);
 		assertEquals("started", FrontcachePlugins.stats("banner").getState());
 	}

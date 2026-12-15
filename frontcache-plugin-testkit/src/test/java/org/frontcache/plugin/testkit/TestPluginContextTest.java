@@ -198,6 +198,42 @@ public class TestPluginContextTest {
 	}
 
 	@Test
+	public void aHealthReportIsKeptAsTheNodeKeepsIt() {
+		TestPluginContext c = context(MANAGE);
+		assertNull(c.reportedHealth());
+		assertTrue(c.healthReports().isEmpty());
+
+		c.reportHealth("  feed aws expired\r\nits blocks are off the list ");
+		assertEquals("one line", "feed aws expired  its blocks are off the list", c.reportedHealth());
+		c.reportHealth("x".repeat(5_000));
+		assertEquals("x".repeat(TestPluginContext.MAX_HEALTH_REASON) + "...", c.reportedHealth());
+		c.reportHealth(" ");
+		assertEquals("a blank reason is still a report", "no reason given", c.reportedHealth());
+
+		c.reportHealth(null);
+		assertNull("only null takes a report back", c.reportedHealth());
+		assertEquals(4, c.healthReports().size());
+		assertNull(c.healthReports().get(3));
+	}
+
+	@Test
+	public void aStoppedPluginsReportIsDroppedAndALaterOneIgnored() {
+		TestPluginContext c = context(OBSERVE);
+		c.reportHealth("the webhook refuses everything");
+
+		c.endHealth();
+		assertNull(c.reportedHealth());
+		c.reportHealth("said from stop");
+		assertNull(c.reportedHealth());
+		assertEquals("what the start reported stays readable", List.of("the webhook refuses everything"), c.healthReports());
+
+		c.beginHealth();
+		assertTrue(c.healthReports().isEmpty());
+		c.reportHealth("again");
+		assertEquals("again", c.reportedHealth());
+	}
+
+	@Test
 	public void aThrowingPeriodicTaskIsLoggedAndKeepsItsSchedule() throws Exception {
 		TestPluginContext c = context(MANAGE);
 		PluginScheduler s = c.newScheduler();

@@ -129,6 +129,50 @@ public class PluginHarnessTest {
 		}
 	}
 
+	/** Reports its health from start and from stop, as told. */
+	public static class Reporter implements FrontcachePlugin {
+		PluginContext context;
+		String atStart;
+		String atStop;
+
+		@Override
+		public void start(PluginContext c) {
+			context = c;
+			if (null != atStart)
+				c.reportHealth(atStart);
+		}
+
+		@Override
+		public void stop(boolean shutdown) {
+			if (null != atStop)
+				context.reportHealth(atStop);
+		}
+	}
+
+	@Test
+	public void aHealthReportLastsUntilThePluginStopsAndEveryStartBeginsClean() throws Exception {
+		Reporter r = new Reporter();
+		try (PluginHarness h = PluginHarness.of(r, PluginHarness.manifest("id = reporter\nclass = "
+				+ Reporter.class.getName() + "\nversion = 1\nplugin-api = 1\nkinds = manage\n"))) {
+			r.atStart = "nothing fetched for a week";
+			h.start();
+			assertEquals("a report made in start counts", "nothing fetched for a week", h.context().reportedHealth());
+
+			r.atStart = null;
+			r.atStop = "going down";
+			h.reload();
+			assertNull("the node forgets a report when the plugin stops, and takes none made from stop",
+					h.context().reportedHealth());
+			assertTrue(h.context().healthReports().isEmpty());
+
+			r.context.reportHealth("a feed expired");
+			assertEquals("a feed expired", h.context().reportedHealth());
+			h.stop(true);
+			assertNull(h.context().reportedHealth());
+			assertEquals(List.of("a feed expired"), h.context().healthReports());
+		}
+	}
+
 	@Test
 	public void aRefusedConfigKeepsThePreviousOne() throws Exception {
 		try (PluginHarness h = recorder("observe, serve, manage")) {

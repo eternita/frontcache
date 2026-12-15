@@ -44,7 +44,7 @@ import org.slf4j.LoggerFactory;
  *     another plugin's is never overwritten. A file with no non-blank line is claimed, as a missing one is (2.15.0):
  *     it holds nothing of an operator's to protect, and it is what an install script's {@code : >}, a {@code touch}
  *     or a copy cut short leaves - refusing it left a plugin's list empty, and its bans unenforced, for good.</li>
- * <li><b>Watched</b>: each outcome goes to {@link ListHealth}, which reports a plugin that cannot write a list as
+ * <li><b>Watched</b>: each outcome goes to {@link PluginHealth}, which reports a plugin that cannot write a list as
  *     {@code degraded}.</li>
  * </ul>
  */
@@ -105,13 +105,13 @@ final class PluginLists {
 		try {
 			replace(plugin, name, relative, content, blocks);
 		} catch (Refused e) {
-			ListHealth.failed(plugin, name, true, e.getMessage());
+			PluginHealth.failed(plugin, name, true, e.getMessage());
 			throw e;
 		} catch (IOException | RuntimeException e) {
-			ListHealth.failed(plugin, name, false, String.valueOf(e.getMessage()));
+			PluginHealth.failed(plugin, name, false, String.valueOf(e.getMessage()));
 			throw e;
 		}
-		ListHealth.written(plugin, name);
+		PluginHealth.written(plugin, name);
 
 		logger.info("Plugin '{}' wrote conf/{}: {} address block(s)", plugin, relative, blocks.size());
 		CoreEvents.configReloaded(relative, true, blocks.size(), List.of());

@@ -86,4 +86,9 @@ final class DroppedInPluginContext implements PluginContext {
 	public int writeList(String name, List<String> lines) throws IOException {
 		return delegate.writeList(name, lines);
 	}
+
+	@Override
+	public void reportHealth(String reason) {
+		delegate.reportHealth(reason);
+	}
 }

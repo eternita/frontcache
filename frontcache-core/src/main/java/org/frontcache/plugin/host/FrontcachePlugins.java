@@ -391,6 +391,7 @@ public final class FrontcachePlugins {
 
 		CoreEvents.setSite(publicDomain);
 		running = true;
+		PluginHealth.open(); // a plugin may report its health from start() on
 		runningDomain = publicDomain;
 		runningGuardRules = (null == guardRules) ? List::of : guardRules;
 
@@ -414,7 +415,27 @@ public final class FrontcachePlugins {
 		FcEventBus.startGuardSummary(guardRules, GUARD_SUMMARY_INTERVAL_MILLIS);
 
 		for (Slot slot : loaded())
-			CoreEvents.pluginStateChanged(slot.id, slot.state.label(), slot.reason);
+			announce(slot);
+	}
+
+	/**
+	 * The state a plugin is reported in, and why: its slot's - or, for a started plugin that is not doing its job
+	 * ({@link PluginHealth}), {@code degraded} with the reason. The slot itself stays {@code STARTED}.
+	 */
+	private static String[] reported(Slot slot) {
+		String degraded = (State.STARTED == slot.state) ? PluginHealth.degradedReason(slot.id) : null;
+		return (null != degraded) ? new String[] { PluginHealth.DEGRADED, degraded }
+				: new String[] { slot.state.label(), slot.reason };
+	}
+
+	/**
+	 * The {@code plugin.state} event of a start. A plugin that became degraded inside its own {@code start} - a list
+	 * it could not write, a report of its own - is announced as that, not as {@code started}: the listeners were not
+	 * subscribed yet when it happened, and a {@code started} after it would clear an alert that should fire.
+	 */
+	private static void announce(Slot slot) {
+		String[] state = reported(slot);
+		CoreEvents.pluginStateChanged(slot.id, state[0], state[1]);
 	}
 
 	private static boolean startOne(Slot slot, String publicDomain, Map<String, ManagementAction> byName,
@@ -422,6 +443,7 @@ public final class FrontcachePlugins {
 
 		FrontcachePlugin plugin = slot.plugin;
 		slot.failedOnConfig = false;
+		PluginHealth.forget(slot.id); // a start begins clean: what an earlier start of it left is not this one's
 		if (null != slot.manifest.config() && !configure(slot))
 		{
 			slot.failedOnConfig = true;
@@ -731,7 +753,7 @@ public final class FrontcachePlugins {
 					PluginPredicates.install(offered(started));
 				actions = Collections.unmodifiableMap(byName);
 				FcEventBus.startGuardSummary(runningGuardRules, GUARD_SUMMARY_INTERVAL_MILLIS);
-				CoreEvents.pluginStateChanged(slot.id, slot.state.label(), slot.reason);
+				announce(slot);
 			}
 		}
 		else
@@ -846,7 +868,7 @@ public final class FrontcachePlugins {
 		PluginEndpoints.clear();
 		PluginPredicates.clear();
 		FcEventBus.stopAll();
-		ListHealth.clear();
+		PluginHealth.clear();
 
 		for (Slot slot : started)
 			if (stopQuietly(slot, shutdown))
@@ -992,10 +1014,10 @@ public final class FrontcachePlugins {
 			stats.setKinds(kinds);
 			stats.setRequestPath(manifest.isRequestPath());
 		}
-		// a started plugin whose lists are not reaching their files is reported degraded - the slot stays STARTED
-		String degraded = (State.STARTED == slot.state) ? ListHealth.degradedReason(slot.id) : null;
-		stats.setState((null != degraded) ? ListHealth.DEGRADED : slot.state.label());
-		stats.setReason((null != degraded) ? degraded : slot.reason);
+		// a started plugin that is not doing its job is reported degraded - the slot stays STARTED
+		String[] state = reported(slot);
+		stats.setState(state[0]);
+		stats.setReason(state[1]);
 		stats.setLegacy(slot.legacy);
 		if (slot.isDroppedIn())
 		{

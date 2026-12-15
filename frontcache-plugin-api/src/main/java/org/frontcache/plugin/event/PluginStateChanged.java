@@ -17,8 +17,10 @@ package org.frontcache.plugin.event;
 
 /**
  * A plugin started, failed, was refused or stopped - or, while started, became {@code degraded} (2.15.0: a list it
- * writes through {@code PluginContext.writeList} cannot be written) or {@code over-budget} (a {@code decide} plugin's
- * predicates switched off), and then {@code started} again when that ended.
+ * writes through {@code PluginContext.writeList} cannot be written; 2.16.0: or the plugin says so itself, through
+ * {@code PluginContext.reportHealth}) or {@code over-budget} (a {@code decide} plugin's predicates switched off), and
+ * then {@code started} again when that ended. A plugin already degraded when its start ends is announced as
+ * {@code degraded}, not {@code started}.
  *
  * @param plugin the plugin's id
  * @param state  {@code started}, {@code failed}, {@code refused}, {@code stopped}, {@code degraded} or

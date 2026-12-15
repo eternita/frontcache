@@ -550,7 +550,7 @@ public class FcMetricsExport {
 			Tags tags = Tags.of("plugin", id);
 			Gauge.builder("plugin.state", id, p -> pluginStarted(p))
 					.description("1 while the plugin is started, 0 when it failed, was refused, is stopped or is degraded (a list it"
-							+ " writes cannot be written)")
+							+ " writes cannot be written, or it reports that it is not doing its job)")
 					.tags(tags)
 					.register(registry);
 			FunctionCounter.builder("plugin.errors", id, p -> pluginStat(p, org.frontcache.io.PluginStats::getErrors))

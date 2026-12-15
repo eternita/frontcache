@@ -304,7 +304,8 @@ The reputation-feeder plugin
 keeps the opposite kind of list — addresses to restrict: Tor exits, the Spamhaus DROP
 lists, AWS, Google Cloud and Azure ranges, or any published list you name, several sources
 into one file. It fetches nothing until its config names a feed, and it fails open: a source
-that cannot be refreshed for its `max-age` leaves the list, and the lists are emptied when
+that cannot be refreshed for its `max-age` leaves the list (the node then shows the plugin
+as `degraded`, so an alert on the plugins' state hears it), and the lists are emptied when
 the node shuts down. The order of the rules is the whole point — exemptions, then the
 crawlers you verify, then reputation — and each starts as a dry run:
 

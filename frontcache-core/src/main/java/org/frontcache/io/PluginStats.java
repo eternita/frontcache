@@ -152,8 +152,9 @@ public class PluginStats {
 
 	/**
 	 * {@code loaded}, {@code started}, {@code failed}, {@code refused}, {@code stopped}, {@value #STATE_NOT_ENABLED}, or
-	 * {@code degraded} (2.15.0): started, but a list it writes ({@code writeList}) cannot be written - {@link #getReason()}
-	 * says which and why.
+	 * {@code degraded}: started, but a list it writes ({@code writeList}) cannot be written (2.15.0), or the plugin
+	 * reports itself that it is not doing its job ({@code reportHealth}, 2.16.0) - {@link #getReason()} says which and
+	 * why.
 	 */
 	public String getState() {
 		return state;

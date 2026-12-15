@@ -99,6 +99,15 @@ public class DroppedInPluginsTest {
 				+ "      public ActionResponse handle(ManagementRequest request) {\n"
 				+ "        String name = request.parameter(\"class\");\n"
 				+ "        String seen = \"-\";\n"
+				+ "        if (null != name && name.startsWith(\"health=\")) {\n"
+				+ "          // as a plugin that must also run on a node before 2.16.0 reaches it: by name, on the interface\n"
+				+ "          String reason = name.substring(7);\n"
+				+ "          try {\n"
+				+ "            PluginContext.class.getMethod(\"reportHealth\", String.class)\n"
+				+ "                .invoke(context, reason.isEmpty() ? null : reason);\n"
+				+ "            seen = \"reported\";\n"
+				+ "          } catch (Throwable t) { seen = String.valueOf(t); }\n"
+				+ "        } else\n"
 				+ "        if (null != name) {\n"
 				+ "          try { Class.forName(name, true, Plugin.class.getClassLoader()); seen = \"visible\"; }\n"
 				+ "          catch (Throwable t) { seen = \"invisible\"; }\n"
@@ -197,6 +206,27 @@ public class DroppedInPluginsTest {
 	}
 
 	// ---- tests -------------------------------------------------------------------------------------------------
+
+	/**
+	 * {@code reportHealth} from where a dropped-in plugin really is: a class loader of its own, holding the wrapper
+	 * context - whose class it cannot name - and reaching the method by name, as one built for older nodes does.
+	 */
+	@Test
+	public void aDroppedInPluginReportsItsHealthThroughTheApi() throws IOException {
+		jar("alpha", "alpha", "1");
+		FCConfig.setProperty(PluginDirectory.ENABLED_PROPERTY, "alpha");
+		load();
+		FrontcachePlugins.start(null, List::of);
+		assertEquals("started", stats("alpha").getState());
+
+		assertTrue(probe("alpha", "health=feed tor-exits expired").contains("|reported|"));
+		assertEquals("degraded", stats("alpha").getState());
+		assertEquals("feed tor-exits expired", stats("alpha").getReason());
+
+		assertTrue(probe("alpha", "health=").contains("|reported|"));
+		assertEquals("started", stats("alpha").getState());
+		assertNull(stats("alpha").getReason());
+	}
 
 	@Test
 	public void anEnabledPluginIsLoadedFromItsDirectoryAndSeesOnlyTheApi() throws IOException {
