@@ -615,8 +615,9 @@ public class GuardRuleEngine {
 		if (rulesNow.isEmpty())
 			return GuardOutcome.CONTINUE;
 
-		// a request's scores are this evaluation's: a context evaluated again must not sum twice
+		// a request's scores and marks are this evaluation's: a context evaluated again must not sum or tell twice
 		GuardScores.clear(context);
+		GuardMarks.clear(context);
 
 		List<GuardRule> dryRunMatches = null;
 		SlowLane slowLane = null; // the slow-lane and pace rules that held the request - null until one does
@@ -653,6 +654,22 @@ public class GuardRuleEngine {
 				if (!rule.isDryRun())
 					GuardScores.of(context).add(action.getScoreName(), action.getWeight(), rule);
 				continue;
+			}
+
+			// A mark tells observing plugins the rule matched, and that is all: evaluation goes on, nothing is answered, no
+			// failed-requests line. A client's own request only, as a score - an include and a probe are marked by nobody.
+			// A dry-run one is a dry run like any other (below): its line, its event as dry-run.
+			if (GuardAction.Type.MARK == action.getType())
+			{
+				if (context.isGuardProbe() || !isHoldable(context))
+					continue;
+				if (!rule.isDryRun())
+				{
+					if (countHits)
+						rule.countHit();
+					GuardMarks.add(context, rule);
+					continue;
+				}
 			}
 
 			// The slow lane only holds, so on a request that is never held - an include - it does nothing at all: no

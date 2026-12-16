@@ -193,6 +193,35 @@ public class GuardRuleParserTest {
 	}
 
 	@Test
+	public void aMarkParsesAndReadsBackAsWritten() {
+		GuardRule mark = parser.parse("seen | uri~^/fc-x/challenge/static/seen\\.css$ | mark");
+		assertEquals(GuardAction.Type.MARK, mark.getAction().getType());
+		assertEquals(GuardAction.DISPOSITION_MARKED, mark.getAction().getDisposition());
+		assertEquals("mark", mark.getAction().toString());
+		assertFalse(mark.isDryRun());
+		assertEquals(GuardAction.Type.MARK, parser.parse("seen | uri~^/x | MARK").getAction().getType());
+		assertTrue("a dry-run mark is a dry run", parser.parse("seen | uri~^/x | mark | dry-run").isDryRun());
+		assertEquals(GuardAction.Type.MARK, parser.parse(mark.toString()).getAction().getType());
+	}
+
+	@Test
+	public void aMarkAnswersNothingSoItIsNeitherATrapNorHeldNorAnElse() {
+		for (String line : new String[] {
+				"seen | uri~^/x | mark | trap",
+				"seen | uri~^/x | delay:2s => mark",
+				"seen | uri~^/x | challenge pow else mark",
+				"seen | uri~^/x | pace:6/1m else mark" })
+		{
+			try {
+				parser.parse(line);
+				fail("refused: " + line);
+			} catch (GuardConfigException expected) {
+				// as designed
+			}
+		}
+	}
+
+	@Test
 	public void unparseableLineNeverEscapesAsSomethingElse() {
 		// every rejection is a GuardConfigException so the engine can skip exactly one line
 		try {

@@ -251,6 +251,36 @@ public class CoreEventsTest {
 	}
 
 	@Test
+	public void aMarkIsOneGuardMatchedEventMarkedAndAnUnmarkedRequestNone() throws Exception {
+		List<FcEvent> received = Collections.synchronizedList(new ArrayList<>());
+		PluginCounters counters = new PluginCounters();
+		FcEventBus.subscribe("test", FcEventBusTest.listener(Set.of(GuardMatched.class), received::addAll), 100,
+				counters);
+
+		GuardRuleEngine engine = engine(String.join("\n",
+				"seen   | uri~^/search | mark",
+				"other  | uri~^/plain  | mark",
+				""));
+		RequestContext context = request("203.0.113.7");
+		engine.evaluate(context);
+		CoreEvents.marked(context);
+
+		RequestContext unmarked = request("203.0.113.7");
+		unmarked.setRequestURI("/nothing");
+		engine.evaluate(unmarked);
+		CoreEvents.marked(unmarked);
+
+		FcEventBusTest.waitFor(() -> 1 == counters.delivered.sum());
+		Thread.sleep(100);
+		assertEquals(1, received.size());
+		GuardMatched event = (GuardMatched) received.get(0);
+		assertEquals("seen", event.rule());
+		assertEquals("marked", event.disposition());
+		assertEquals(0, event.status());
+		assertEquals("203.0.113.7", event.clientKey());
+	}
+
+	@Test
 	public void theEventOfBefore2_16IsAnAddressBuckets() {
 		RateLimitExceeded old = new RateLimitExceeded(0, "n", "s", null, "b", "r", 1, 1000, "/", "203.0.113.7");
 		assertEquals(RateLimitExceeded.KEY_IP, old.keyKind());

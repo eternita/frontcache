@@ -48,6 +48,7 @@ import org.frontcache.guard.ratelimit.RateLimitSpec;
  *   pace:&lt;n&gt;/&lt;window&gt; [burst=&lt;n&gt;] [max-wait=&lt;d&gt;] [bucket=&lt;name&gt;] [key=&lt;key&gt;] [else &lt;reject:...|redirect:...&gt;]
  *                                                        (2.15.0: an enforced rate - see {@link #parsePace})
  *   score &lt;name&gt; [+&lt;n&gt;|-&lt;n&gt;]                        (ideas O3: adds to the request's score - see {@link #parseScore})
+ *   mark                                                  (tells observing plugins the rule matched - nothing else)
  *
  * Every score read ({@code score:<name>>=<n>}) must be added to by a rule above the reader, and no rule may add to a
  * score a rule above it already read - see {@link #checkScores}.
@@ -181,6 +182,9 @@ public class GuardRuleParser {
 		if (trap && GuardAction.Type.SCORE == action.getType())
 			throw new GuardConfigException("'" + TRAP + "' is for a rule that answers the request - reject, redirect or"
 					+ " challenge, or a dry run of one - not a score, which answers nothing, in '" + line + "'");
+		if (trap && GuardAction.Type.MARK == action.getType())
+			throw new GuardConfigException("'" + TRAP + "' is for a rule that answers the request - reject, redirect or"
+					+ " challenge, or a dry run of one - not a mark, which answers nothing, in '" + line + "'");
 
 		GuardRule rule = new GuardRule(name, predicates, action, dryRun, onErrorAllow, trap);
 		checkScores(rule, line);
@@ -475,6 +479,9 @@ public class GuardRuleParser {
 		if ("allow".equalsIgnoreCase(action))
 			return GuardAction.allow();
 
+		if ("mark".equalsIgnoreCase(action))
+			return GuardAction.mark();
+
 		if (action.regionMatches(true, 0, DELAY, 0, DELAY.length()))
 			return parseDelay(action.substring(DELAY.length()).trim(), line);
 
@@ -667,6 +674,9 @@ public class GuardRuleParser {
 					+ " catches as much as for the bot, and every one of them would wait; hold a reject or a redirect");
 		if (GuardAction.Type.SCORE == held.getType())
 			throw new GuardConfigException("a score is not held, in '" + line + "' - it answers nothing; a delay holds a"
+					+ " reject or a redirect");
+		if (GuardAction.Type.MARK == held.getType())
+			throw new GuardConfigException("a mark is not held, in '" + line + "' - it answers nothing; a delay holds a"
 					+ " reject or a redirect");
 
 		return held.withDelay(min, max);
