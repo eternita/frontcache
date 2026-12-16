@@ -38,8 +38,9 @@ package org.frontcache.plugin.event;
  *                     {@value #KEY_PREFIX}; null otherwise. Personal data, as the address is
  * @param counts       what the bucket counts (2.16.0): {@value #COUNTS_REQUESTS} - every request arriving, as before;
  *                     {@value #COUNTS_STATUS} - answers of the statuses its rule's {@code count-if=status:} names;
- *                     {@value #COUNTS_MISS} - cache misses. More may follow - a reader that does not know one reads it as
- *                     the rule's own business
+ *                     {@value #COUNTS_MISS} - cache misses; {@value #COUNTS_ORIGIN_TIME} - the milliseconds the origin
+ *                     spent on each request ({@code cost=origin-time}), when {@code limit} is milliseconds too. More may
+ *                     follow - a reader that does not know one reads it as the rule's own business
  */
 public record RateLimitExceeded(long time, String node, String site, String requestId, String bucket, String rule,
 		int limit, long windowMillis, String uri, String clientKey, String keyKind, String keyNetwork, String counts)
@@ -73,6 +74,9 @@ public record RateLimitExceeded(long time, String node, String site, String requ
 
 	/** {@code count-if=miss} - a bucket counting answers the cache should have had and did not. */
 	public static final String COUNTS_MISS = "miss";
+
+	/** {@code cost=origin-time} - a bucket adding the origin's milliseconds per request; {@code limit} is milliseconds. */
+	public static final String COUNTS_ORIGIN_TIME = "origin-time";
 
 	/**
 	 * The event as it was before 2.16.0 - a bucket counting by address. Kept so a plugin's tests (and the testkit's

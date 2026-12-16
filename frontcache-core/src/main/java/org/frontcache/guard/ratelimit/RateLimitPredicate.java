@@ -165,7 +165,7 @@ public class RateLimitPredicate implements GuardPredicate {
 	{
 		RateKey rateKey = spec.getKey();
 		CoreEvents.rateLimitExceeded(context, counted.getBucket(), ruleName, counted.getLimit(), counted.getWindowMillis(),
-				context.getRateLimitKey(), rateKey.kind(), rateKey.networkOf(context), spec.getCountIf().kind());
+				context.getRateLimitKey(), rateKey.kind(), rateKey.networkOf(context), spec.countsKind());
 	}
 
 	@Override

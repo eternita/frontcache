@@ -133,6 +133,55 @@ public final class RateOutcomeE2e {
 				+ " loaded on " + base + "?");
 	}
 
+	/** must match the cost=origin-time rules: 1 second of origin time per 5-second slot; slow.jsp takes 600 ms */
+	public static final long COST_WINDOW_MILLIS = 5000L;
+
+	/**
+	 * {@code cached.jsp} - a hit once fetched - is free however often it is asked for; two {@code slow.jsp} (600 ms of
+	 * origin time each) take the client over its second; its next request, a hit, is refused.
+	 *
+	 * @param dir the rule's directory, ending in {@code /}, holding {@code cached.jsp} and {@code slow.jsp}
+	 */
+	public static void assertOriginTimeIsCountedAndHitsAreFree(CloseableHttpClient client, String base, String dir)
+			throws Exception
+	{
+		String cached = base + dir + "cached.jsp";
+		status(client, cached); // cached now - its one fetch falls in a slot the sleep below leaves
+
+		for (int attempt = 1; attempt <= 4; attempt++)
+		{
+			Thread.sleep(COST_WINDOW_MILLIS + 200);
+
+			boolean straddled = false;
+			for (int i = 0; i < 20; i++)
+				if (200 != status(client, cached))
+				{
+					straddled = true;
+					break;
+				}
+			if (straddled)
+				continue;
+
+			for (int i = 0; i < 2; i++)
+				if (200 != status(client, base + dir + "slow.jsp?n=" + i))
+				{
+					straddled = true;
+					break;
+				}
+			if (straddled)
+				continue;
+
+			int next = refusedOrServed(client, cached);
+			if (200 == next)
+				continue; // the slot rolled over between the two slow pages
+
+			assertEquals("after 1.2 s of origin time the client's next request - a hit - is refused", 429, next);
+			return;
+		}
+		fail("no request was refused after 4 bursts of two 600 ms pages - is the cost=origin-time rule for " + dir
+				+ " loaded on " + base + "?");
+	}
+
 	/** @return the status, after checking that a 429 carries its Retry-After */
 	private static int refusedOrServed(CloseableHttpClient client, String url) throws Exception
 	{

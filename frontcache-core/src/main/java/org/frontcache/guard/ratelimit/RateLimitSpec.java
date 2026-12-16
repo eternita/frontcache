@@ -33,9 +33,11 @@ import org.frontcache.guard.GuardConfigException;
  *   rate:20/1m count-if=status:404      20 404s per client, then its next request is refused (2.16.0,
  *                                       {@link RateOutcome}) - counted after the answer, not on arrival
  *   rate:60/1m count-if=miss            60 pages the cache keeps but did not have
+ *   rate:20s/1m cost=origin-time        20 seconds of origin time per client and minute (2.16.0) - the limit is a time
+ *   rate:5s/1m count-if=miss cost=origin-time   what a client's misses cost the origin
  * </pre>
  *
- * A {@code count-if=} rule is <b>deferred</b> ({@link #isDeferred()}): its predicate only reads the counter
+ * A {@code count-if=} or {@code cost=origin-time} rule is <b>deferred</b> ({@link #isDeferred()}): its predicate only reads the counter
  * ({@link WindowLimiter#peek}) and matches once the client has had {@code limit} counted answers in the window; the
  * request is counted after it was served, by {@link OutcomeCounts#settle}. So the limit is the outcomes a client may
  * have, and the request after them is refused whatever it would have been.
@@ -56,18 +58,32 @@ public class RateLimitSpec {
 	private final boolean toplevelOnly;
 	private final RateKey key;
 	private final RateOutcome countIf;  // null - counted on arrival; else counted after the answer, by it (2.16.0)
+	private final boolean originTime;  // cost=origin-time: adds the origin's milliseconds, not 1 (2.16.0); limit in ms
 	private final String source;       // the predicate exactly as written, for describe()
 
 	private RateLimitSpec(int limit, long windowMillis, String bucket, boolean toplevelOnly, RateKey key,
-			RateOutcome countIf, String source) {
+			RateOutcome countIf, boolean originTime, String source) {
 		this.limit = limit;
 		this.windowMillis = windowMillis;
 		this.bucket = bucket;
 		this.toplevelOnly = toplevelOnly;
 		this.key = key;
 		this.countIf = countIf;
+		this.originTime = originTime;
 		this.source = source;
 	}
+
+	/** {@code cost=request} - every counted request adds 1, the default. */
+	public static final String COST_REQUEST = "request";
+
+	/** {@code cost=origin-time} - a counted request adds the milliseconds the origin spent on it (2.16.0). */
+	public static final String COST_ORIGIN_TIME = "origin-time";
+
+	/**
+	 * The longest {@code cost=origin-time} limit: {@link WindowLimiter#MAX_LIMIT} milliseconds, 17m28s - the packed count
+	 * is 20 bits, and the unit is the millisecond.
+	 */
+	static final String MAX_TIME_LIMIT = "17m28s";
 
 	/**
 	 * @param arg  everything after "rate:"
@@ -83,13 +99,14 @@ public class RateLimitSpec {
 		if (-1 == slash)
 			throw new GuardConfigException("rate predicate needs <limit>/<window>, e.g. rate:100/10s, in '" + expr + "'");
 
-		int limit = parseLimit(tokens[0].substring(0, slash).trim(), expr);
+		String limitText = tokens[0].substring(0, slash).trim(); // a count, or (cost=origin-time) a time - read below
 		long windowMillis = parseWindow(tokens[0].substring(slash + 1).trim(), expr, "rate");
 
 		String bucket = null;
 		boolean toplevelOnly = true;
 		RateKey key = null;
 		RateOutcome countIf = null;
+		String cost = null;
 
 		for (int i = 1; i < tokens.length; i++)
 		{
@@ -134,6 +151,15 @@ public class RateLimitSpec {
 				countIf = RateOutcome.parse(value, expr);
 				break;
 
+			case "cost":
+				if (null != cost)
+					throw new GuardConfigException("cost is repeated in '" + expr + "' - a counter adds one kind of amount");
+				if (!COST_REQUEST.equals(value) && !COST_ORIGIN_TIME.equals(value))
+					throw new GuardConfigException("unknown cost '" + value + "' in '" + expr + "' (expected " + COST_REQUEST
+							+ " or " + COST_ORIGIN_TIME + ")");
+				cost = value;
+				break;
+
 			default:
 				throw new GuardConfigException("unknown rate attribute '" + name + "' in '" + expr + "'");
 			}
@@ -147,8 +173,56 @@ public class RateLimitSpec {
 			throw new GuardConfigException("count-if=" + countIf + " counts what a client's request was answered, so it"
 					+ " counts client requests only - scope=all is refused in '" + expr + "'");
 
+		boolean originTime = COST_ORIGIN_TIME.equals(cost);
+		if (originTime && !toplevelOnly)
+			throw new GuardConfigException("cost=" + COST_ORIGIN_TIME + " counts what a client's request cost the origin,"
+					+ " includes and all, so it counts client requests only - scope=all is refused in '" + expr + "'");
+
+		int limit = originTime ? parseTimeLimit(limitText, expr) : parseLimit(limitText, expr);
+
 		return new RateLimitSpec(limit, windowMillis, bucket, toplevelOnly, (null != key) ? key : RateKey.ADDRESS, countIf,
-				expr);
+				originTime, expr);
+	}
+
+	/**
+	 * A {@code cost=origin-time} limit - origin time per window: {@code 500ms}, {@code 20s}, {@code 2m}, at most
+	 * {@value #MAX_TIME_LIMIT}. A bare number is refused: {@code rate:20/1m cost=origin-time} would read as 20 ms, which
+	 * nobody means.
+	 *
+	 * @return the limit in milliseconds
+	 */
+	private static int parseTimeLimit(String text, String expr)
+	{
+		long multiplier;
+		String amount;
+		if (text.endsWith("ms")) {
+			multiplier = 1L;
+			amount = text.substring(0, text.length() - 2);
+		} else if (text.endsWith("s")) {
+			multiplier = 1000L;
+			amount = text.substring(0, text.length() - 1);
+		} else if (text.endsWith("m")) {
+			multiplier = 60000L;
+			amount = text.substring(0, text.length() - 1);
+		} else {
+			throw new GuardConfigException("with cost=" + COST_ORIGIN_TIME + " the limit is a time - write '" + text
+					+ "' with its unit, e.g. rate:20s/1m, in '" + expr + "' (ms, s or m)");
+		}
+
+		long millis;
+		try {
+			millis = Long.parseLong(amount.trim()) * multiplier;
+		} catch (NumberFormatException e) {
+			throw new GuardConfigException("'" + text + "' is not a time in '" + expr + "' (e.g. 500ms, 20s, 2m)");
+		}
+
+		if (1 > millis)
+			throw new GuardConfigException("rate limit must be at least 1ms in '" + expr + "'");
+		if (WindowLimiter.MAX_LIMIT < millis)
+			throw new GuardConfigException("a cost=" + COST_ORIGIN_TIME + " limit must be at most " + MAX_TIME_LIMIT + " ("
+					+ WindowLimiter.MAX_LIMIT + "ms) in '" + expr + "' - the counter counts milliseconds in 20 bits");
+
+		return (int) millis;
 	}
 
 	private static int parseLimit(String text, String expr)
@@ -157,6 +231,9 @@ public class RateLimitSpec {
 		try {
 			limit = Integer.parseInt(text);
 		} catch (NumberFormatException e) {
+			if (text.matches("\\d+(ms|s|m)"))
+				throw new GuardConfigException("'" + text + "' is a time - a time limit needs cost=" + COST_ORIGIN_TIME
+						+ " in '" + expr + "'");
 			throw new GuardConfigException("'" + text + "' is not a request count in '" + expr + "'");
 		}
 
@@ -224,7 +301,8 @@ public class RateLimitSpec {
 	 * @return a copy with the bucket resolved, called by the rule parser once the rule name is known
 	 */
 	public RateLimitSpec withDefaultBucket(String ruleName) {
-		return (null != bucket) ? this : new RateLimitSpec(limit, windowMillis, ruleName, toplevelOnly, key, countIf, source);
+		return (null != bucket) ? this
+				: new RateLimitSpec(limit, windowMillis, ruleName, toplevelOnly, key, countIf, originTime, source);
 	}
 
 	public int getLimit() {
@@ -256,17 +334,35 @@ public class RateLimitSpec {
 		return countIf;
 	}
 
-	/** @return true when the request is counted after it was served, by its answer - not on arrival */
+	/**
+	 * @return true when the request is counted after it was served - by its answer ({@code count-if=}) or by what it cost
+	 *         the origin ({@code cost=origin-time}) - not on arrival
+	 */
 	public boolean isDeferred() {
-		return null != countIf;
+		return null != countIf || originTime;
+	}
+
+	/** @return true for {@code cost=origin-time}: a counted request adds the origin's milliseconds, and the limit is ms */
+	public boolean isOriginTime() {
+		return originTime;
 	}
 
 	/**
 	 * @return what the bucket counts, as the registry and the parser compare it: {@value #COUNTS_REQUESTS} for arrivals,
-	 *         else the outcome's {@link RateOutcome#id()} - part of a bucket's identity, like its key
+	 *         the outcome's {@link RateOutcome#id()}, {@value #COST_ORIGIN_TIME}, or {@code origin-time+<outcome>} - part
+	 *         of a bucket's identity, like its key
 	 */
 	public String countsId() {
+		if (originTime)
+			return (null == countIf) ? COST_ORIGIN_TIME : COST_ORIGIN_TIME + "+" + countIf.id();
 		return (null == countIf) ? COUNTS_REQUESTS : countIf.id();
+	}
+
+	/** @return what the {@code RateLimitExceeded} event says the bucket counts: requests, status, miss or origin-time */
+	public String countsKind() {
+		if (originTime)
+			return COST_ORIGIN_TIME;
+		return (null == countIf) ? COUNTS_REQUESTS : countIf.kind();
 	}
 
 	/** What a counter of arrivals counts - {@link #countsId()} of every rule without {@code count-if=}. */

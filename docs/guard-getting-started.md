@@ -671,7 +671,7 @@ the arriving one starts from its own arrival — so undersizing lets a client wa
 New in **2.8.0**. One predicate, usable in any rule, alongside every condition above:
 
 ```
-rate:<limit>/<window> [bucket=<name>] [scope=<toplevel|all>] [key=<key>] [count-if=<outcome>]
+rate:<limit>/<window> [bucket=<name>] [scope=<toplevel|all>] [key=<key>] [count-if=<outcome>] [cost=request|origin-time]
 ```
 
 It is true once **one client IP** — or, with `key=`, one network, one API key, one session — has sent
@@ -689,6 +689,7 @@ and a five-minute version you can run locally — is in
 | `<window>` | `<n>s`, `<n>m` or `<n>h`; a bare unit means 1, so `/s` is `/1s`. Max 1h | — |
 | `bucket=<name>` | counter namespace; rules sharing a name share one counter | the rule name |
 | `scope=` | `toplevel` counts client requests only; `all` also counts includes | `toplevel` |
+| `cost=` | what a counted request adds: `request` 1; `origin-time` the milliseconds the origin spent on it, its includes summed — the limit is then a time, `500ms`, `20s` or `2m`, at most `17m28s`. Refuses `scope=all`; rules sharing a `bucket=` must share it. See §5.2 (since 2.16.0) | `request` |
 | `count-if=` | count a request after it was served, by its answer: `status:<s>[,<s>…]` — codes 200–499 or a class `4xx` / `3xx` / `2xx` (a 5xx is refused) — or `miss`, a page the cache keeps for the client type and did not have. Refuses `scope=all`; rules sharing a `bucket=` must share it. See §5.2 (since 2.16.0) | every request, on arrival |
 | `key=` | what is counted: `ip` each address; `prefix` each network — an IPv4 `/24`, an IPv6 `/64`; `prefix:<v4>,<v6>` other widths (IPv4 16–32, IPv6 32–128); `ip-ua` each address and User-Agent; `header:<name>` each value of a request header; `cookie:<name>` each value of a cookie; `ja4` each TLS fingerprint, only in a rule with a positive `ja4` condition (§4.5). A request without the header, cookie or fingerprint is counted by its address. The last four refuse `scope=all`. See §5.2 (since 2.16.0) | `ip` |
 
@@ -831,6 +832,19 @@ debugging a 429 asks.
   not. The requests already in flight when a client reaches the limit are served, so keep an
   arrival rule beside an answer rule. A `bucket=` counts one thing: rules sharing one must have
   the same `count-if=` (or none) — refused at load otherwise. Client requests only.
+- **A counter can add what a request cost the origin** (since 2.16.0): `cost=origin-time` adds the
+  milliseconds the origin spent on each request — its own fetch and its includes, summed; a cache
+  hit adds nothing — and the limit is then a time
+  ([rate-limit-howto.md](rate-limit-howto.md) §4.13):
+
+  ```
+  heavy | uri~^/search ; rate:20s/1m cost=origin-time | reject:429 Slow down
+  ```
+
+  It is counted after the request was served, as `count-if=` is, and combines with it
+  (`count-if=miss cost=origin-time`). An async include, a soft refresh, a `delay:` hold and a
+  fallback add nothing. The limit is at most `17m28s`; a bare number with `cost=origin-time`, and a
+  time without it, are refused at load.
 - **Includes do not spend a visitor's budget.** A page stitched from twelve `<fc:include>`
   fragments costs its visitor one request, not thirteen — that is what the default
   `scope=toplevel` is for. Use `scope=all` only on a node fronted by another Frontcache,

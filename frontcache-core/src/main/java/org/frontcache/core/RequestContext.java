@@ -1102,6 +1102,7 @@ public class RequestContext extends ConcurrentHashMap<String, Object> {
 		copy.remove(GUARD_PENDING_COUNTS);
 		copy.remove(TOPLEVEL_MISS);
 		copy.remove(ORIGIN_SENT_ERROR);
+		copy.remove(ORIGIN_TIME);
 		copy.setRequestId(UUID.randomUUID().toString());
 
 		return copy;
@@ -1145,6 +1146,31 @@ public class RequestContext extends ConcurrentHashMap<String, Object> {
     private static final String TOPLEVEL_MISS = "ToplevelMiss";
 
     private static final String ORIGIN_SENT_ERROR = "originSentError";
+
+    private static final String ORIGIN_TIME = "originTime";
+
+    /**
+     * Starts metering what this request costs the origin ({@link OriginTimeMeter}) - called by the guard for a
+     * {@code cost=origin-time} rule (2.16.0), and by nothing else, so a request no such rule reads pays nothing.
+     * {@link #forInclude} shares the meter (an include fetched for the page is the page's cost); {@link #copy} drops it,
+     * so a soft refresh - background work any visitor would have caused - is never charged to this one.
+     */
+    public void meterOriginTime() {
+        putIfAbsent(ORIGIN_TIME, new OriginTimeMeter());
+    }
+
+    /** Adds an origin call's milliseconds - a no-op unless the request is metered. */
+    public void addOriginTime(long millis) {
+        Object meter = get(ORIGIN_TIME);
+        if (meter instanceof OriginTimeMeter)
+            ((OriginTimeMeter) meter).add(millis);
+    }
+
+    /** @return the origin milliseconds metered so far, closing the meter; 0 for a request that was not metered */
+    public long closeOriginTime() {
+        Object meter = get(ORIGIN_TIME);
+        return (meter instanceof OriginTimeMeter) ? ((OriginTimeMeter) meter).close() : 0;
+    }
 
     /**
      * Filter mode: the application behind the filter answered with {@code sendError} - or the container did, for a path

@@ -191,8 +191,8 @@ public class GuardRuleParser {
 	}
 
 	/**
-	 * A bucket counts one thing (2.16.0, {@code count-if=}): two rules on one bucket, one counting arrivals and one answers -
-	 * or two different answers - would add up quantities that mean nothing together, and the registry, whose identity of a
+	 * A bucket counts one thing (2.16.0, {@code count-if=}, {@code cost=}): two rules on one bucket, one counting arrivals and
+	 * one answers - or two different answers, or requests and milliseconds - would add up quantities that mean nothing together, and the registry, whose identity of a
 	 * bucket includes what it counts, would rebuild it for every second rule bound. Refused, naming the first rule.
 	 */
 	private void checkBucketCounts(RateLimitSpec spec, String name, String line)
@@ -205,7 +205,14 @@ public class GuardRuleParser {
 	}
 
 	private static String counted(String countsId) {
-		return RateLimitSpec.COUNTS_REQUESTS.equals(countsId) ? "every request (no count-if)" : "count-if=" + countsId;
+		if (RateLimitSpec.COUNTS_REQUESTS.equals(countsId))
+			return "every request (no count-if, no cost)";
+		String cost = RateLimitSpec.COST_ORIGIN_TIME;
+		if (countsId.equals(cost))
+			return "cost=" + cost;
+		if (countsId.startsWith(cost + "+"))
+			return "cost=" + cost + " count-if=" + countsId.substring(cost.length() + 1);
+		return "count-if=" + countsId;
 	}
 
 	/** Remembers the buckets of a rule that parsed - after every check, so a refused line claims no bucket. */

@@ -25,8 +25,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * The counts a deferred ({@code count-if=}) {@code rate:} rule leaves on a request, and their settling once it was
- * served (2.16.0, ideas O2). A deferred predicate {@link #register registers} one when it is tested - whether or not
+ * The counts a deferred ({@code count-if=}, {@code cost=origin-time}) {@code rate:} rule leaves on a request, and their
+ * settling once it was served (2.16.0, ideas O2). A {@code cost=origin-time} rule adds the milliseconds the origin spent
+ * on the request ({@link RequestContext#meterOriginTime}, summed over its own fetch and its includes), else 1. A deferred predicate {@link #register registers} one when it is tested - whether or not
  * the client is over, since a dry run or a rule that did not act still lets the request be served - and the engine
  * {@link #settle settles} them at the end of {@code FrontCacheEngine.serve}, the one place every request the guard let
  * through passes, in server and filter mode, held or not. Silent when broken:
@@ -34,7 +35,10 @@ import org.slf4j.LoggerFactory;
  * <li><b>Settled only from {@code serve}</b>: a response the guard wrote (a reject, a redirect, a challenge, a held
  *     answer) never reaches it, so a rule's own {@code reject:403} cannot feed {@code count-if=status:403} and extend
  *     itself.</li>
- * <li><b>A fallback settles nothing</b>: the origin failing is not the client's answer.</li>
+ * <li><b>A fallback settles nothing</b>: the origin failing is not the client's answer, nor its timeout the client's
+ *     cost.</li>
+ * <li><b>The origin time is read once, here, and the meter closed</b>: an async include or a soft refresh finishing
+ *     later is never charged (and neither is metered in the first place - {@code FcCommand.isClientOriginCall}).</li>
  * <li><b>Settled in a {@code finally}</b>: a client hanging up after the headers is still counted. The status is read
  *     only when the request returned or its response was committed - otherwise it is the container's default 200.</li>
  * <li><b>One count per bucket per request</b>: an answer is one fact, and two rules sharing a bucket must not count it
@@ -80,6 +84,10 @@ public final class OutcomeCounts {
 					return;
 		}
 		pending.add(new Pending(predicate, limiter, keyHash));
+
+		// cost=origin-time: meter what this request costs the origin from now on - only for a request such a rule counts
+		if (predicate.getSpec().isOriginTime())
+			context.meterOriginTime();
 	}
 
 	/**
@@ -105,13 +113,16 @@ public final class OutcomeCounts {
 				status = response.getStatus();
 
 			boolean miss = context.isToplevelMiss();
+			long originMillis = context.closeOriginTime(); // closed now: a fetch finishing later is not this answer's
 			long now = WindowLimiter.nowMillis();
 
 			for (Pending p : pending)
 			{
-				if (!p.predicate.getSpec().getCountIf().matches(status, miss))
+				RateLimitSpec spec = p.predicate.getSpec();
+				if (null != spec.getCountIf() && !spec.getCountIf().matches(status, miss))
 					continue;
-				if (p.limiter.add(p.keyHash, now, 1))
+				long amount = spec.isOriginTime() ? originMillis : 1L; // a hit costs the origin nothing, and adds nothing
+				if (p.limiter.add(p.keyHash, now, amount))
 					p.predicate.crossed(context, p.limiter);
 			}
 		} catch (RuntimeException e) {

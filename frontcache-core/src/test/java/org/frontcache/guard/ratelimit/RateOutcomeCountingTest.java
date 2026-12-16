@@ -274,6 +274,135 @@ public class RateOutcomeCountingTest {
 		assertNull(context.get(RequestContext.GUARD_PENDING_COUNTS));
 	}
 
+	// ---- cost=origin-time ----------------------------------------------------------------------------
+
+	@Test
+	public void costOriginTimeTakesATimeLimitAndIsDeferred() {
+		RateLimitSpec spec = specOf(bound("heavy | uri~^/search ; rate:20s/1m cost=origin-time | reject:429"));
+		assertTrue(spec.isDeferred());
+		assertTrue(spec.isOriginTime());
+		assertEquals(20_000, spec.getLimit());
+		assertEquals("origin-time", spec.countsId());
+		assertEquals("origin-time", spec.countsKind());
+		assertEquals("rate:20s/1m cost=origin-time", spec.getSource());
+
+		assertEquals(500, specOf(bound("a | rate:500ms/1m cost=origin-time | reject:429")).getLimit());
+		assertEquals(120_000, specOf(bound("b | rate:2m/1h cost=origin-time | reject:429")).getLimit());
+		assertEquals(WindowLimiter.MAX_LIMIT,
+				specOf(bound("c | rate:" + WindowLimiter.MAX_LIMIT + "ms/1h cost=origin-time | reject:429")).getLimit());
+		assertEquals("origin-time+miss",
+				specOf(bound("d | rate:5s/1m count-if=miss cost=origin-time | reject:429")).countsId());
+		assertFalse("cost=request is the default", specOf(bound("e | rate:5/1m cost=request | reject:429")).isDeferred());
+	}
+
+	@Test
+	public void aTimeLimitAndCostOriginTimeGoTogether() {
+		refused("s | rate:20/1m cost=origin-time | reject:429", "the limit is a time");
+		refused("s | rate:20s/1m | reject:429", "a time limit needs cost=origin-time");
+		refused("s | rate:18m/1h cost=origin-time | reject:429", "at most 17m28s");
+		refused("s | rate:" + (WindowLimiter.MAX_LIMIT + 1) + "ms/1h cost=origin-time | reject:429", "at most 17m28s");
+		refused("s | rate:0ms/1m cost=origin-time | reject:429", "at least 1ms");
+		refused("s | rate:xs/1m cost=origin-time | reject:429", "not a time");
+		refused("s | rate:20s/1m cost=bytes | reject:429", "unknown cost");
+		refused("s | rate:20s/1m cost=origin-time cost=origin-time | reject:429", "repeated");
+		refused("s | rate:20s/1m scope=all cost=origin-time | reject:429", "scope=all");
+	}
+
+	@Test
+	public void aBucketAddsOneKindOfAmount() {
+		GuardRuleParser file = new GuardRuleParser(Collections.<String>emptySet());
+		file.parse("a | uri~^/a ; rate:20s/1m bucket=shared cost=origin-time | reject:429");
+		try {
+			file.parse("b | uri~^/b ; rate:20/1m bucket=shared | reject:429");
+			fail("requests were let into a bucket adding milliseconds");
+		} catch (GuardConfigException e) {
+			assertTrue(e.getMessage(), e.getMessage().contains("cost=origin-time"));
+		}
+	}
+
+	@Test
+	public void theOriginsMillisecondsAreAddedAndTheRequestAfterTheLimitIsRefused() {
+		GuardRule rule = bound("heavy | rate:1s/1m cost=origin-time | reject:429");
+
+		assertFalse(serveCosting(rule, 600));
+		assertFalse("600 + 300 ms: below the second", serveCosting(rule, 300));
+		assertFalse("a hit costs nothing", serveCosting(rule, 0));
+		assertFalse("this one takes the client to 1 s - and is served", serveCosting(rule, 200));
+		assertTrue("the next request is refused, whatever it would cost", rule.matches(request()));
+		assertEquals(1, limiterOf(rule).getOverLimitCount());
+	}
+
+	@Test
+	public void aCheapClientIsNeverRefusedHoweverOftenItAsks() {
+		GuardRule rule = bound("heavy | rate:1s/1m cost=origin-time | reject:429");
+		for (int i = 0; i < 1000; i++)
+			assertFalse("cached pages cost the origin nothing", serveCosting(rule, 0));
+	}
+
+	@Test
+	public void countIfWithCostAddsTheMillisecondsOfTheMatchingAnswersOnly() {
+		GuardRule rule = bound("misses | rate:1s/1m count-if=miss cost=origin-time | reject:429");
+
+		RequestContext hit = request();
+		assertFalse(rule.matches(hit));
+		hit.addOriginTime(5_000); // a page that is dynamic for the client: costly, but not a miss
+		hit.setResponse(response(200, true));
+		OutcomeCounts.settle(hit, true);
+		assertFalse(rule.matches(request()));
+
+		RequestContext miss = request();
+		assertFalse(rule.matches(miss));
+		miss.addOriginTime(1_000);
+		miss.setToplevelMiss();
+		miss.setResponse(response(200, true));
+		OutcomeCounts.settle(miss, true);
+		assertTrue(rule.matches(request()));
+	}
+
+	@Test
+	public void aRequestThatFailedBeforeItsAnswerStillCostTheOriginButAFallbackDidNot() {
+		GuardRule rule = bound("heavy | rate:1s/1m cost=origin-time | reject:429");
+
+		RequestContext fallback = request();
+		assertFalse(rule.matches(fallback));
+		fallback.addOriginTime(5_000);
+		fallback.setFallbackUsed();
+		OutcomeCounts.settle(fallback, true);
+		assertFalse("an origin timing out is not the client's cost", rule.matches(request()));
+
+		RequestContext failed = request();
+		assertFalse(rule.matches(failed));
+		failed.addOriginTime(1_000);
+		failed.setResponse(response(200, false));
+		OutcomeCounts.settle(failed, false);
+		assertTrue("no status to read, but the origin did the work", rule.matches(request()));
+	}
+
+	@Test
+	public void onlyACostRuleMetersTheRequest() {
+		RequestContext context = request();
+		bound("flood | rate:5/1m | reject:429").matches(context);
+		bound("scanner | rate:5/1m count-if=status:404 | reject:403").matches(context);
+		context.addOriginTime(100);
+		assertEquals("no meter, nothing kept", 0, context.closeOriginTime());
+
+		RequestContext metered = request();
+		bound("heavy | rate:5s/1m cost=origin-time | reject:429").matches(metered);
+		metered.addOriginTime(100);
+		assertEquals(100, metered.closeOriginTime());
+	}
+
+	/** Matched, served as 200 at {@code originMillis} of origin time, settled. */
+	private static boolean serveCosting(GuardRule rule, long originMillis)
+	{
+		RequestContext context = request();
+		boolean matched = rule.matches(context);
+		context.addOriginTime(originMillis);
+		context.setResponse(response(200, true));
+		OutcomeCounts.settle(context, true);
+		return matched;
+	}
+
 	// ---- helpers --------------------------------------------------------------------------------------
 
 	/** The engine's path for a request the guard let through: matched, served with {@code status}, settled. */

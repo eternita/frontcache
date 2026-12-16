@@ -70,6 +70,11 @@ public class StandaloneRateLimitOutcomeTests extends TestsBase {
 	}
 
 	@Test
+	public void originTimeIsCountedAndHitsAreFree() throws Exception {
+		RateOutcomeE2e.assertOriginTimeIsCountedAndHitsAreFree(client, BASE, "common/rate-cost/");
+	}
+
+	@Test
 	public void aPageDynamicForTheClientIsNeverAMiss() throws Exception {
 		Thread.sleep(RateOutcomeE2e.WINDOW_MILLIS + 200); // out of any slot another test left over the limit
 		for (int i = 0; i < 4 * RateOutcomeE2e.LIMIT; i++)
@@ -87,6 +92,7 @@ public class StandaloneRateLimitOutcomeTests extends TestsBase {
 			assertTrue("the condition as written, count-if included:\n" + json,
 					json.contains("uri~^/common/rate-status/ ; rate:3/2s count-if=status:404"));
 			assertTrue(json, json.contains("uri~^/common/rate-miss/ ; rate:3/2s count-if=miss"));
+			assertTrue(json, json.contains("uri~^/common/rate-cost/ ; rate:1s/5s cost=origin-time"));
 		}
 	}
 

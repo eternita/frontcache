@@ -173,6 +173,20 @@ public class FC_ThroughCache_HttpClient extends FcCommand<WebResponse> {
     }
 
 	@Override
+	protected boolean isClientOriginCall()
+	{
+		// the page's fetch, or an include fetched for it - but never an async include (the client is not waiting for it)
+		// nor a soft refresh (background work any visitor would have caused; its context is a copy without the meter)
+		return !isTrue(FCHeaders.X_FRONTCACHE_ASYNC_INCLUDE) && !isTrue(FCHeaders.X_FRONTCACHE_SOFT_REFRESH);
+	}
+
+	private boolean isTrue(String header)
+	{
+		List<String> values = (null == requestHeaders) ? null : requestHeaders.get(header);
+		return null != values && values.contains("true");
+	}
+
+	@Override
 	protected RequestContext eventContext()
 	{
 		return context;

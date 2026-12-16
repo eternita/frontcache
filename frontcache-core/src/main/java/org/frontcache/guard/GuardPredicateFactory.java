@@ -61,7 +61,8 @@ import org.frontcache.guard.ratelimit.RateLimitSpec;
  *   [!] ja4:@&lt;file&gt;                    (patterns, one per line; @lists/... is a live list)
  *   [!] ja4~&lt;regex&gt;                    (find() over the 36-character normalised JA4)
  *       rate:&lt;limit&gt;/&lt;window&gt; [bucket=&lt;name&gt;] [scope=&lt;toplevel|all&gt;] [key=&lt;key&gt;] [count-if=&lt;outcome&gt;]
- *                                                     (never negated; RateKey, RateOutcome)
+ *                                         [cost=request|origin-time]   (never negated; RateKey, RateOutcome; with
+ *                                         cost=origin-time the limit is a time, e.g. rate:20s/1m)
  *
  * Regexes are compiled once, here, and matched with find() semantics - the same behaviour as
  * dynamic-urls.conf patterns.

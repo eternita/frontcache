@@ -92,6 +92,13 @@ public class FC_ThroughCache_WebFilter extends FcCommand<WebResponse> {
 		return webResponse;
     }
 
+	/** The application behind the filter, on the request's own thread - the client's cost (cost=origin-time). */
+	@Override
+	protected boolean isClientOriginCall()
+	{
+		return true;
+	}
+
 	@Override
 	protected RequestContext eventContext()
 	{

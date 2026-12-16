@@ -57,7 +57,7 @@ ip-flood | rate:100/10s | reject:429 Too Many Requests | dry-run
 condition:
 
 ```
-rate:<limit>/<window> [bucket=<name>] [scope=<toplevel|all>] [key=<key>] [count-if=<outcome>]
+rate:<limit>/<window> [bucket=<name>] [scope=<toplevel|all>] [key=<key>] [count-if=<outcome>] [cost=request|origin-time]
 ```
 
 | Field | Meaning | Default |
@@ -68,6 +68,7 @@ rate:<limit>/<window> [bucket=<name>] [scope=<toplevel|all>] [key=<key>] [count-
 | `scope=` | `toplevel` counts client requests only; `all` also counts `<fc:include>` fragments | `toplevel` |
 | `key=` | what one counter is: an address, a network, a header's value… (§4.9–§4.11) | `ip` |
 | `count-if=` | count a request by **its answer**, after it was served: `status:<codes>` or `miss` (§4.12) | every request, on arrival |
+| `cost=` | what a counted request adds: `request` 1, `origin-time` the milliseconds the origin spent on it — the limit is then a time, `20s/1m` (§4.13) | `request` |
 
 It is true on the request that would be the **`limit`+1-th** inside the current window, and on
 every further request until the window rolls over. The window is a fixed slot on a grid, not a
@@ -546,6 +547,42 @@ cache-buster | client-type:bot ; rate:60/1m count-if=miss                       
 - **Per node**, like every limit (§5.2 of the guard reference): a node counts the answers it
   served.
 
+### 4.13 Charge by what a request costs the origin
+
+A request counter treats a cached page and a ten-second search alike. Since 2.16.0 a rule can
+add up what each request **cost the origin** instead, and the limit is then a time:
+
+```
+heavy         | uri~^/search ; rate:20s/1m cost=origin-time          | reject:429 Slow down
+bot-budget    | client-type:bot ; rate:2m/10m cost=origin-time        | delay:2s
+miss-budget   | client-type:bot ; rate:30s/1m count-if=miss cost=origin-time | reject:429 Slow down
+```
+
+| # | Request | Origin time | `heavy` total | Result |
+| --- | --- | --- | --- | --- |
+| 1–100 | searches served from the cache | 0 | 0 | 200 — a hit costs the origin nothing |
+| 101–108 | searches that reach the origin, 2.5 s each | 20 s | 20 s | 200 |
+| 109 | any search | — | 20 s | **429** until the minute ends |
+
+- **The limit is written as a time**: `500ms`, `20s`, `2m` — at most `17m28s` (the counter counts
+  milliseconds in 20 bits). A bare number with `cost=origin-time` is refused (`20` would be 20 ms),
+  and so is a time without it.
+- **Origin time is summed over everything the client waited for**: the page's own fetch and every
+  include fetched for it — four includes taking 2 s each, in parallel, cost 8 s. A cache hit adds
+  nothing; an origin call under a millisecond adds 1 ms. An async include (the client does not
+  wait for it) and a soft refresh (background work any visitor would have caused) add nothing, and
+  neither does the time a `delay:` held the request.
+- **It is the command latency** the realtime monitor shows. Standalone, a request passed through to
+  the origin (a POST, a dynamic URL) is timed to the origin's response headers; in filter mode, the
+  application's whole run behind the filter.
+- **With `count-if=`** only the matching answers' time is added: `count-if=miss cost=origin-time`
+  is what a client's misses cost.
+- **Everything else is as §4.12**: counted after the request was served, so the request after the
+  limit is refused and the requests in flight are served; a fallback adds nothing (an origin timing
+  out is not the client's cost); a client that hangs up is charged what it cost; client requests
+  only; one kind of amount per `bucket=`. The `ratelimit.exceeded` event says `counts` =
+  `origin-time`, and its `limit` is then milliseconds.
+
 ---
 
 ## 5. Try it on your laptop in five minutes
@@ -749,9 +786,11 @@ limiter actually buys is where people get hurt.
 - **Slow, expensive requests.** One query per second that each cost the origin two seconds is
   invisible to a request *counter*. That is a concurrency limit, and it is what the circuit
   breakers in [resilience-command-flow.md](resilience-command-flow.md) are for. What a counter
-  *can* see since 2.16.0 is the answer: a client collecting 404s, refused logins or cache misses
-  is counted by them (§4.12), a few requests late — the requests already in flight when it
-  reaches the limit are served.
+  *can* see since 2.16.0 is the answer and its cost: a client collecting 404s, refused logins or
+  cache misses is counted by them (§4.12), and one whose requests are expensive by the origin time
+  they took (§4.13) — a few requests late: the requests already in flight when it reaches the
+  limit are served. Many slow requests at once from one client are still not limited until they
+  finish.
 - **Bursts across a window boundary.** Up to `2 × limit` in a short span, by construction
   (§4.7).
 - **Anything content-based** — injection, payload inspection, credential validity. Not a WAF.

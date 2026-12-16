@@ -52,4 +52,11 @@ public class FilterRateLimitOutcomeTests extends TestsBase {
 				TestConfig.FRONTCACHE_FILTER_TEST_BASE_URI_LOOPBACK, "common/rate-status-filter/", "missing");
 	}
 
+	/** cost=origin-time in filter mode: the application's time behind the filter, a hit free. */
+	@Test
+	public void originTimeIsCountedAndHitsAreFree() throws Exception {
+		RateOutcomeE2e.assertOriginTimeIsCountedAndHitsAreFree(client, TestConfig.FRONTCACHE_FILTER_TEST_BASE_URI_LOOPBACK,
+				"common/rate-cost-filter/");
+	}
+
 }
