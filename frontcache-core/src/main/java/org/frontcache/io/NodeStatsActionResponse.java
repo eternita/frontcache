@@ -56,6 +56,7 @@ public class NodeStatsActionResponse extends ActionResponse {
 	private long heapMaxBytes = FcNodeStats.UNKNOWN;
 	private double cpuProcessLoad = FcNodeStats.UNKNOWN_LOAD;
 	private long uptimeMillis = FcNodeStats.UNKNOWN;
+	private long availableProcessors = FcNodeStats.UNKNOWN;
 
 	private List<String> modules = new ArrayList<>();
 
@@ -87,6 +88,7 @@ public class NodeStatsActionResponse extends ActionResponse {
 			this.heapMaxBytes = nodeStats.getHeapMaxBytes();
 			this.cpuProcessLoad = nodeStats.getCpuProcessLoad();
 			this.uptimeMillis = nodeStats.getUptimeMillis();
+			this.availableProcessors = nodeStats.getAvailableProcessors();
 		}
 	}
 
@@ -168,7 +170,10 @@ public class NodeStatsActionResponse extends ActionResponse {
 		this.heapMaxBytes = heapMaxBytes;
 	}
 
-	/** 0..1 across all cores, or {@code -1} when the JVM does not report it. */
+	/**
+	 * 0..1 across all {@link #getAvailableProcessors()} cores, or {@code -1} when the JVM does not report
+	 * it - {@code top}'s per-process figure is this times the core count.
+	 */
 	public double getCpuProcessLoad() {
 		return cpuProcessLoad;
 	}
@@ -183,6 +188,15 @@ public class NodeStatsActionResponse extends ActionResponse {
 
 	public void setUptimeMillis(long uptimeMillis) {
 		this.uptimeMillis = uptimeMillis;
+	}
+
+	/** The cores {@link #getCpuProcessLoad()} is a fraction of (2.16.0), or {@code -1} - absent from an older node. */
+	public long getAvailableProcessors() {
+		return availableProcessors;
+	}
+
+	public void setAvailableProcessors(long availableProcessors) {
+		this.availableProcessors = availableProcessors;
 	}
 
 	/**

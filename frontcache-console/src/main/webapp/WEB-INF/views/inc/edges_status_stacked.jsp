@@ -46,7 +46,7 @@
                     <dt>JVM heap</dt>
                     <dd data-field="heap">&mdash;</dd>
 
-                    <dt title="this JVM, across all cores">JVM CPU</dt>
+                    <dt title="this JVM's share of all cores - top shows a process per core, so it reads this times the core count">JVM CPU</dt>
                     <dd data-field="cpu">&mdash;</dd>
                 </dl>
                 <div class="fc-edge-offline" data-field="offline" style="display: none">not reachable</div>

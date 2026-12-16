@@ -66,6 +66,13 @@ public class FcNodeStatsTest {
 				FcNodeStats.UNKNOWN_LOAD == load || (load >= 0.0 && load <= 1.0));
 	}
 
+	/** The divisor of the CPU load: the console shows it so the load is not read as top's per-core figure. */
+	@Test
+	public void availableProcessorsIsTheJvmsOwnCount()
+	{
+		assertEquals(Runtime.getRuntime().availableProcessors(), FcNodeStats.current().getAvailableProcessors());
+	}
+
 	/** It sits behind a polled endpoint: a reading must never be the thing that fails the response. */
 	@Test
 	public void readingIsRepeatableAndNeverThrows()
@@ -94,6 +101,7 @@ public class FcNodeStatsTest {
 		assertEquals(FcNodeStats.UNKNOWN, stats.getHeapMaxBytes());
 		assertEquals(FcNodeStats.UNKNOWN, stats.getUptimeMillis());
 		assertEquals(FcNodeStats.UNKNOWN_LOAD, stats.getCpuProcessLoad(), 0.0);
+		assertEquals(FcNodeStats.UNKNOWN, stats.getAvailableProcessors());
 
 		assertFalse(stats.isTracked(stats.getHeapUsedBytes()));
 		assertFalse(stats.isTracked(stats.getCpuProcessLoad()));
@@ -112,6 +120,13 @@ public class FcNodeStatsTest {
 		assertFalse("an undefined maximum is not a tracked number", unbounded.isTracked(unbounded.getHeapMaxBytes()));
 		assertEquals("and it is not zero either", FcNodeStats.UNKNOWN, unbounded.getHeapMaxBytes());
 		assertTrue("while the used figure beside it stays tracked", unbounded.isTracked(unbounded.getHeapUsedBytes()));
+	}
+
+	/** The four-number constructor is a node that does not say how many cores: unknown, never 1. */
+	@Test
+	public void withoutAProcessorCountItIsUnknown()
+	{
+		assertEquals(FcNodeStats.UNKNOWN, new FcNodeStats(1L, 2L, 0.5, 3L).getAvailableProcessors());
 	}
 
 	/** Zero CPU is a real reading on an idle node, and must not be confused with "no reading". */

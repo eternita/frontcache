@@ -58,18 +58,26 @@ public class FcNodeStats {
 	public static final double UNKNOWN_LOAD = -1.0;
 
 	public static final FcNodeStats NOT_TRACKED =
-			new FcNodeStats(UNKNOWN, UNKNOWN, UNKNOWN_LOAD, UNKNOWN);
+			new FcNodeStats(UNKNOWN, UNKNOWN, UNKNOWN_LOAD, UNKNOWN, UNKNOWN);
 
 	private final long heapUsedBytes;
 	private final long heapMaxBytes;
 	private final double cpuProcessLoad;
 	private final long uptimeMillis;
+	private final long availableProcessors;
 
+	/** Without a processor count ({@link #UNKNOWN}) - what a node before 2.16.0 reports. */
 	public FcNodeStats(long heapUsedBytes, long heapMaxBytes, double cpuProcessLoad, long uptimeMillis) {
+		this(heapUsedBytes, heapMaxBytes, cpuProcessLoad, uptimeMillis, UNKNOWN);
+	}
+
+	public FcNodeStats(long heapUsedBytes, long heapMaxBytes, double cpuProcessLoad, long uptimeMillis,
+			long availableProcessors) {
 		this.heapUsedBytes = heapUsedBytes;
 		this.heapMaxBytes = heapMaxBytes;
 		this.cpuProcessLoad = cpuProcessLoad;
 		this.uptimeMillis = uptimeMillis;
+		this.availableProcessors = availableProcessors;
 	}
 
 	/** Heap currently in use, or {@link #UNKNOWN}. */
@@ -95,6 +103,13 @@ public class FcNodeStats {
 	 * Process CPU, not system CPU: on a shared host the system figure answers a question about the
 	 * neighbours, not about this node.
 	 *
+	 * <b>Not {@code top}'s figure.</b> {@code top} (Irix mode, its default) shows a process as a share of
+	 * ONE core, so a JVM busy on both cores of a 2-core host reads 200 % there and 1.0 here: the same
+	 * consumption, divided by {@link #getAvailableProcessors()}. This one is kept because it is what
+	 * {@code frontcache_process_cpu_usage} exports (Micrometer reads the same bean) and because "how much
+	 * of the machine is left" is the question the console answers; the console shows the core count
+	 * beside it so the two are not mistaken for a disagreement.
+	 *
 	 * The HotSpot bean computes this over its own internal window and returns a negative value until it
 	 * has two samples, so the first reading after a restart is {@link #UNKNOWN_LOAD}. That is why the
 	 * number is taken from the bean rather than from a {@code getProcessCpuTime()} delta kept here: a
@@ -110,6 +125,14 @@ public class FcNodeStats {
 		return uptimeMillis;
 	}
 
+	/**
+	 * The processors this JVM may use - the divisor of {@link #getCpuProcessLoad()} - or {@link #UNKNOWN}
+	 * (as of 2.16.0). Container-aware, like the load: a CPU quota narrows both.
+	 */
+	public long getAvailableProcessors() {
+		return availableProcessors;
+	}
+
 	public boolean isTracked(long value) {
 		return UNKNOWN != value;
 	}
@@ -120,7 +143,7 @@ public class FcNodeStats {
 
 	/** Reads the JVM now. Never throws, never blocks. */
 	public static FcNodeStats current() {
-		return new FcNodeStats(heapUsed(), heapMax(), processCpuLoad(), uptime());
+		return new FcNodeStats(heapUsed(), heapMax(), processCpuLoad(), uptime(), availableProcessors());
 	}
 
 	private static long heapUsed() {
@@ -207,6 +230,16 @@ public class FcNodeStats {
 		return UNKNOWN_LOAD;
 	}
 
+	private static long availableProcessors() {
+		try {
+			int processors = Runtime.getRuntime().availableProcessors();
+			return (processors < 1) ? UNKNOWN : processors;
+
+		} catch (Exception e) {
+			return UNKNOWN;
+		}
+	}
+
 	private static long uptime() {
 		try {
 			RuntimeMXBean runtime = ManagementFactory.getRuntimeMXBean();
@@ -220,7 +253,8 @@ public class FcNodeStats {
 	@Override
 	public String toString() {
 		return "FcNodeStats{heapUsedBytes=" + heapUsedBytes + ", heapMaxBytes=" + heapMaxBytes
-				+ ", cpuProcessLoad=" + cpuProcessLoad + ", uptimeMillis=" + uptimeMillis + "}";
+				+ ", cpuProcessLoad=" + cpuProcessLoad + ", uptimeMillis=" + uptimeMillis
+				+ ", availableProcessors=" + availableProcessors + "}";
 	}
 
 }

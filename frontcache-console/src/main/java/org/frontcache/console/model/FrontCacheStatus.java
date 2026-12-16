@@ -52,6 +52,7 @@ public class FrontCacheStatus {
 	private long heapMaxBytes = FcNodeStats.UNKNOWN;
 	private double cpuProcessLoad = FcNodeStats.UNKNOWN_LOAD;
 	private long uptimeMillis = FcNodeStats.UNKNOWN;
+	private long availableProcessors = FcNodeStats.UNKNOWN;
 
 	private static DecimalFormat formater = new DecimalFormat("###,###,###,###");
 
@@ -114,6 +115,7 @@ public class FrontCacheStatus {
 		this.heapMaxBytes = stats.getHeapMaxBytes();
 		this.cpuProcessLoad = stats.getCpuProcessLoad();
 		this.uptimeMillis = stats.getUptimeMillis();
+		this.availableProcessors = stats.getAvailableProcessors();
 	}
 
 	public long getL1Entries() {
@@ -186,6 +188,14 @@ public class FrontCacheStatus {
 
 	public void setUptimeMillis(long uptimeMillis) {
 		this.uptimeMillis = uptimeMillis;
+	}
+
+	public long getAvailableProcessors() {
+		return availableProcessors;
+	}
+
+	public void setAvailableProcessors(long availableProcessors) {
+		this.availableProcessors = availableProcessors;
 	}
 
 
