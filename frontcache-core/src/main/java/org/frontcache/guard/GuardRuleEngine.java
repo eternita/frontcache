@@ -140,6 +140,7 @@ public class GuardRuleEngine {
 		warnOnRewrittenLogNames();
 		warnOnMissingExemptions();
 		warnOnRateLimitWithoutTrustedProxies();
+		warnOnUnreadScores();
 		checkChallengeProviders();
 		checkPluginPredicates();
 
@@ -157,6 +158,25 @@ public class GuardRuleEngine {
 			if (rule.isLogNameRewritten())
 				logger.warn("Guard rule '" + rule.getName() + "' is written as '" + rule.getLogName()
 						+ "' in the request log's guard column - a name without white space, '\"', ',' or '\\' reads the same in both");
+	}
+
+	/**
+	 * A score no rule reads (ideas O3): accepted - adding the signals first and watching their hits is how a score is
+	 * built - but said, once per load, since a score nobody reads decides nothing.
+	 */
+	private void warnOnUnreadScores()
+	{
+		Set<String> read = new HashSet<String>();
+		for (GuardRule rule : this.rules)
+			read.addAll(rule.getReadScores());
+		Set<String> warned = new HashSet<String>();
+		for (GuardRule rule : this.rules)
+		{
+			String fed = rule.getAction().getScoreName();
+			if (null != fed && !read.contains(fed) && warned.add(fed))
+				logger.warn("Guard score '" + fed + "' is added to (rule '" + rule.getName() + "') but read by no rule - it"
+						+ " decides nothing until a rule below its signals reads it: score:" + fed + ">=<n>");
+		}
 	}
 
 	/**
@@ -595,6 +615,9 @@ public class GuardRuleEngine {
 		if (rulesNow.isEmpty())
 			return GuardOutcome.CONTINUE;
 
+		// a request's scores are this evaluation's: a context evaluated again must not sum twice
+		GuardScores.clear(context);
+
 		List<GuardRule> dryRunMatches = null;
 		SlowLane slowLane = null; // the slow-lane and pace rules that held the request - null until one does
 		java.util.Map<GuardRule, Long> dryRunHolds = null; // a dry-run pace's would-be wait - null until one has one
@@ -616,6 +639,21 @@ public class GuardRuleEngine {
 				continue;
 
 			GuardAction action = rule.getAction();
+
+			// A score rule (ideas O3) is a signal: it adds its weight to the request's score and evaluation goes on. A
+			// client's own request only - an include and a probe are scored by nobody. It counts a hit, and that is all
+			// anyone hears of it: no log line, no event, not a dry-run match (a signal fires on much of normal traffic).
+			// A dry-run one counts its hits and adds nothing - how a signal joins a score already enforced.
+			if (GuardAction.Type.SCORE == action.getType())
+			{
+				if (context.isGuardProbe() || !isHoldable(context))
+					continue;
+				if (countHits)
+					rule.countHit();
+				if (!rule.isDryRun())
+					GuardScores.of(context).add(action.getScoreName(), action.getWeight(), rule);
+				continue;
+			}
 
 			// The slow lane only holds, so on a request that is never held - an include - it does nothing at all: no
 			// hit, no dry-run line. A probe is let through, for the exemption warnings.
@@ -656,6 +694,10 @@ public class GuardRuleEngine {
 
 			if (countHits)
 				rule.countHit();
+
+			// a rule reading a score matched: the request log names what added to it
+			if (!rule.getReadScores().isEmpty())
+				GuardScores.named(context, rule);
 
 			if (rule.isDryRun())
 			{

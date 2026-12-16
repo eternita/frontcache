@@ -76,6 +76,7 @@ import org.frontcache.guard.GuardHold;
 import org.frontcache.guard.GuardOutcome;
 import org.frontcache.guard.GuardRule;
 import org.frontcache.guard.GuardRuleEngine;
+import org.frontcache.guard.GuardScores;
 import org.frontcache.guard.GuardStep;
 import org.frontcache.guard.ratelimit.OutcomeCounts;
 import org.frontcache.core.FCUtils;
@@ -1334,7 +1335,7 @@ public class FrontCacheEngine {
 		GuardOutcome guardOutcome = guardRuleEngine.evaluate(context);
 
 		// the request log's guard column: every line this request writes names the rules that matched it
-		context.setGuardSummary(guardOutcome.logSummary());
+		context.setGuardSummary(GuardScores.withContributors(context, guardOutcome.logSummary()));
 
 		// dry-run rules only observe: they are logged, then the request carries on (and its own request-log line
 		// names them)

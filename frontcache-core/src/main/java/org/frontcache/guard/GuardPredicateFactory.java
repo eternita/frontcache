@@ -187,6 +187,11 @@ public class GuardPredicateFactory {
 				return delegate.mayHaveNoAnswer();
 			}
 
+			@Override
+			public String readsScore() {
+				return delegate.readsScore();
+			}
+
 			// a negated ja4 predicate exempts the requests whose stack is NOT a listed one - not anyone's to claim
 		};
 	}
@@ -340,6 +345,12 @@ public class GuardPredicateFactory {
 						+ " or " + FCHeaders.COMPONENT_ASYNC_INCLUDE + ")");
 			return simplePredicate(expr, ctx -> requestType.equals(ctx.getRequestType()));
 		}
+
+		case "score":
+			if (Scope.BOTS == scope)
+				throw new GuardConfigException("'" + expr + "' cannot be used in " + scope.getFile()
+						+ " - a score is added to by guard rules, which run after classification. Read it in guard-rules.conf");
+			return ScorePredicate.parse(arg, expr);
 
 		case "rate":
 			if (Scope.BOTS == scope)

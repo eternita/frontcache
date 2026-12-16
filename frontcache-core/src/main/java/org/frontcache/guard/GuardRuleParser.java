@@ -47,6 +47,10 @@ import org.frontcache.guard.ratelimit.RateLimitSpec;
  *   delay:&lt;d&gt;[..&lt;d&gt;]                                  (2.15.0: the slow lane - held, then served)
  *   pace:&lt;n&gt;/&lt;window&gt; [burst=&lt;n&gt;] [max-wait=&lt;d&gt;] [bucket=&lt;name&gt;] [key=&lt;key&gt;] [else &lt;reject:...|redirect:...&gt;]
  *                                                        (2.15.0: an enforced rate - see {@link #parsePace})
+ *   score &lt;name&gt; [+&lt;n&gt;|-&lt;n&gt;]                        (ideas O3: adds to the request's score - see {@link #parseScore})
+ *
+ * Every score read ({@code score:<name>>=<n>}) must be added to by a rule above the reader, and no rule may add to a
+ * score a rule above it already read - see {@link #checkScores}.
  *
  * A bucket has one key (2.16.0, {@code key=} on {@code rate:} and {@code pace:} - {@link RateKey}): a parser is one
  * file's, and refuses a rule naming a bucket an earlier rule of the file counts by another key - see
@@ -59,6 +63,8 @@ import org.frontcache.guard.ratelimit.RateLimitSpec;
 public class GuardRuleParser {
 
 	private static final String CHALLENGE = "challenge";
+
+	private static final String SCORE = "score";
 
 	private static final String DELAY = "delay:";
 
@@ -115,6 +121,11 @@ public class GuardRuleParser {
 	private final Map<String, String[]> rateBucketKeys = new HashMap<String, String[]>();
 	private final Map<String, String[]> paceBucketKeys = new HashMap<String, String[]>();
 
+	/** the scores rules of this file added to so far, in order (ideas O3) */
+	private final Set<String> scoresFed = new java.util.LinkedHashSet<String>();
+	/** score -> the first rule of this file that read it */
+	private final Map<String, String> scoreReaders = new HashMap<String, String>();
+
 	public GuardRule parse(String line)
 	{
 		List<String> parts = splitFields(line);
@@ -167,9 +178,14 @@ public class GuardRuleParser {
 		if (trap && GuardAction.Type.PACE == action.getType())
 			throw new GuardConfigException("'" + TRAP + "' is for a rule that answers the request - reject, redirect or"
 					+ " challenge, or a dry run of one - not a pace that serves it, in '" + line + "'");
+		if (trap && GuardAction.Type.SCORE == action.getType())
+			throw new GuardConfigException("'" + TRAP + "' is for a rule that answers the request - reject, redirect or"
+					+ " challenge, or a dry run of one - not a score, which answers nothing, in '" + line + "'");
 
 		GuardRule rule = new GuardRule(name, predicates, action, dryRun, onErrorAllow, trap);
+		checkScores(rule, line);
 		recordBucketKeys(rule);
+		recordScores(rule);
 		return rule;
 	}
 
@@ -213,6 +229,44 @@ public class GuardRuleParser {
 		if (countsId.startsWith(cost + "+"))
 			return "cost=" + cost + " count-if=" + countsId.substring(cost.length() + 1);
 		return "count-if=" + countsId;
+	}
+
+	/**
+	 * Rules run top to bottom (ideas O3, §4.6): a rule reading a score above one adding to it would read part of it, and
+	 * a reader of a score nothing adds to never matches - a misspelt name, most likely. So every score read must be added
+	 * to by a rule ABOVE the reader, a rule may not add to a score a rule above it already read, and a file names at most
+	 * {@link GuardScores#MAX_SCORES} scores. A rule that reads a score and adds to it is allowed: it reads what the rules
+	 * above added. A check of the file alone, as {@link #checkBucketKey} is.
+	 */
+	private void checkScores(GuardRule rule, String line)
+	{
+		for (String read : rule.getReadScores())
+			if (!scoresFed.contains(read))
+				throw new GuardConfigException("rule '" + rule.getName() + "' reads score '" + read + "', which no rule above"
+						+ " it adds to, in '" + line + "' - a score is the sum of the 'score " + read + " <weight>' rules above"
+						+ " the rule reading it");
+
+		GuardAction action = rule.getAction();
+		if (GuardAction.Type.SCORE != action.getType())
+			return;
+
+		String fed = action.getScoreName();
+		String reader = scoreReaders.get(fed);
+		if (null != reader)
+			throw new GuardConfigException("rule '" + reader + "' reads score '" + fed + "' above rule '" + rule.getName()
+					+ "', which adds to it, in '" + line + "' - move this rule above '" + reader + "'");
+		if (!scoresFed.contains(fed) && GuardScores.MAX_SCORES <= scoresFed.size())
+			throw new GuardConfigException("rule '" + rule.getName() + "' adds to score '" + fed + "', but this file already"
+					+ " names " + GuardScores.MAX_SCORES + " scores " + scoresFed + ", the most it may, in '" + line + "'");
+	}
+
+	/** Remembers the scores a rule that parsed added to and read - after every check, as {@link #recordBucketKeys}. */
+	private void recordScores(GuardRule rule)
+	{
+		for (String read : rule.getReadScores())
+			scoreReaders.putIfAbsent(read, rule.getName());
+		if (GuardAction.Type.SCORE == rule.getAction().getType())
+			scoresFed.add(rule.getAction().getScoreName());
 	}
 
 	/** Remembers the buckets of a rule that parsed - after every check, so a refused line claims no bucket. */
@@ -425,6 +479,10 @@ public class GuardRuleParser {
 		if (action.regionMatches(true, 0, PACE, 0, PACE.length()))
 			return parsePace(action.substring(PACE.length()).trim(), line);
 
+		if (action.regionMatches(true, 0, SCORE, 0, SCORE.length())
+				&& (action.length() == SCORE.length() || Character.isWhitespace(action.charAt(SCORE.length()))))
+			return parseScore(action.substring(SCORE.length()).trim(), line);
+
 		if (action.regionMatches(true, 0, CHALLENGE, 0, CHALLENGE.length())
 				&& (action.length() == CHALLENGE.length() || Character.isWhitespace(action.charAt(CHALLENGE.length()))))
 			return parseChallenge(action.substring(CHALLENGE.length()).trim(), line);
@@ -469,6 +527,44 @@ public class GuardRuleParser {
 		}
 
 		throw new GuardConfigException("unknown action '" + verb + "' in '" + line + "'");
+	}
+
+	/**
+	 * {@code score <name> [<weight>]} (ideas O3): a signal - a match adds the weight ({@code +<n>} or {@code -<n>}, a bare
+	 * {@code <n>} read as {@code +<n>}; default {@code +1}) to the request's score {@code <name>}, and evaluation goes on.
+	 * A negative weight is a discount, for evidence the client cannot forge ({@code cookie-hmac:}, a verified crawler's
+	 * type) - the docs say so; the parser cannot tell evidence from a claim.
+	 */
+	private GuardAction parseScore(String rest, String line)
+	{
+		if (0 == rest.length())
+			throw new GuardConfigException("score needs a name in '" + line + "' - e.g. 'score suspicion +2'");
+
+		String[] tokens = rest.split("\\s+");
+		if (2 < tokens.length)
+			throw new GuardConfigException("score takes a name and a weight, got '" + rest + "' in '" + line
+					+ "' - e.g. 'score suspicion +2'");
+
+		String name = tokens[0];
+		if (!GuardScores.NAME.matcher(name).matches())
+			throw new GuardConfigException("'" + name + "' is not a score name in '" + line
+					+ "' (lower-case letters, digits and '-', starting with a letter)");
+
+		int weight = 1;
+		if (2 == tokens.length)
+		{
+			String text = tokens[1].startsWith("+") ? tokens[1].substring(1) : tokens[1];
+			try {
+				weight = Integer.parseInt(text);
+			} catch (NumberFormatException e) {
+				throw new GuardConfigException("'" + tokens[1] + "' is not a weight in '" + line + "' - e.g. +2 or -4");
+			}
+			if (0 == weight || GuardAction.MAX_SCORE_WEIGHT < Math.abs(weight))
+				throw new GuardConfigException("a score's weight is -" + GuardAction.MAX_SCORE_WEIGHT + "..-1 or +1..+"
+						+ GuardAction.MAX_SCORE_WEIGHT + ", got " + tokens[1] + " in '" + line + "'");
+		}
+
+		return GuardAction.score(name, weight);
 	}
 
 	/**
@@ -567,6 +663,9 @@ public class GuardRuleParser {
 		if (GuardAction.Type.CHALLENGE == held.getType())
 			throw new GuardConfigException("a challenge is not held, in '" + line + "' - the page is for the people the rule"
 					+ " catches as much as for the bot, and every one of them would wait; hold a reject or a redirect");
+		if (GuardAction.Type.SCORE == held.getType())
+			throw new GuardConfigException("a score is not held, in '" + line + "' - it answers nothing; a delay holds a"
+					+ " reject or a redirect");
 
 		return held.withDelay(min, max);
 	}

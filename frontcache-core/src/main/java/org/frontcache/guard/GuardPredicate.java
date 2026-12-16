@@ -69,4 +69,13 @@ public interface GuardPredicate {
 		return false;
 	}
 
+	/**
+	 * The score this predicate reads ({@code score:<name>>=<n>}, negated or not - ideas O3), or null. The parser checks
+	 * that every score read is added to by a rule above the reader, and the request log names its contributors when the
+	 * reader matched.
+	 */
+	default String readsScore() {
+		return null;
+	}
+
 }

@@ -77,6 +77,7 @@ and `#` comments are ignored.
 | `ja4:<pattern>[,…]`, `ja4:@<file>` or `ja4~<regex>` | the visitor's TLS fingerprint (JA4), as the TLS terminator forwarded it from a trusted proxy, matches — `t13d1516h2_8daaf6152771_02713d6af862`, `t12*`, `*_8daaf6152771_*`; `@lists/<file>` may change while the node runs. **With no fingerprint the rule does not match, negated or not** (§4.5, since 2.16.0) |
 | `request-type:<toplevel\|include\|include-async>` | `toplevel` is a request from a client; the others are `<fc:include>` fragments re-entering the engine |
 | `rate:<limit>/<window>` | one client IP — or, with `key=`, its network, one API key, one session — has already sent `<limit>` requests in the current `<window>` — **§5**, and it needs one property set first |
+| `score:<name>>=<n>` | the request's score `<name>` — the weights of the `score` rules above that matched it — is at least `<n>`; `!score:<name>>=<n>` is "below" (§4.8, since 2.16.0) |
 
 Regexes are Java regexes, matched anywhere in the value (`find()` semantics) — the
 same behaviour as `dynamic-urls.conf`. Anchor with `^` when you mean "starts with".
@@ -92,6 +93,7 @@ same behaviour as `dynamic-urls.conf`. Anchor with `^` when you mean "starts wit
 | `delay:<d> => <reject:…\|redirect:…>` | the same answer, held for `<d>` first (`5s`, `500ms`, or a range `2s..8s`, at most `20s`) — a brake on a client that waits for each answer (§4.6, since 2.15.0) |
 | `delay:<d>` | the slow lane: hold the request for `<d>`, then serve it as usual; checking goes on past the rule (§4.6, since 2.15.0) |
 | `pace:<n>/<window> [burst=<n>] [max-wait=<d>] [bucket=<name>] [key=<key>] [else <reject:…\|redirect:…>]` | an enforced rate per client address (or what `key=` names): within it served at once, over it held for its turn, past `max-wait` the `else` (§4.7, since 2.15.0) |
+| `score <name> [+<n>\|-<n>]` | a signal: add the weight (default `+1`, at most `100` either way) to the request's score `<name>`; it answers nothing, and checking goes on past it (§4.8, since 2.16.0) |
 
 A redirect target can be relative (`/login.htm`) or absolute. Absolute targets must
 point at a host you serve — see §8 if a rule is refused.
@@ -663,6 +665,65 @@ per bucket (§9), counted against `rate-limit.max-total-slots`. They survive `re
 unless the rate (`n` or the window) or the key changed. Two addresses sharing a slot do not share a schedule —
 the arriving one starts from its own arrival — so undersizing lets a client wait less, never more.
 `front-cache.guard-rules.delay.enabled=false` turns every pace off: served at once, never refused.
+
+### 4.8 Weak signals in pairs: `score`
+
+Some signals are worth something only together. A datacenter address is a person on a VPN as often as
+a scraper; a missing `Accept-Language` is a privacy browser as often as a library. Refusing on either
+alone locks people out, and ignoring both lets through the client that has both. A **score** says it
+(since 2.16.0): `score` rules add a weight to the request's score and decide nothing, and a rule reading
+`score:<name>>=<n>` decides on the sum.
+
+```
+# signals - each adds its weight to this request's score 'suspicion', and answers nothing
+s-impostor | client-type:impostor                   | score suspicion +3
+s-dc       | client-ip:@bot-networks/cloud.txt      | score suspicion +2
+s-no-lang  | !header:Accept-Language                | score suspicion +2
+s-404s     | rate:5/1m count-if=status:404          | score suspicion +2
+s-pass     | cookie-hmac:fc_pass                    | score suspicion -4
+
+# the decision - weak alone, strong in pairs
+suspicious | score:suspicion>=4                     | challenge pow
+```
+
+A datacenter address alone is 2, and is served; with no `Accept-Language` too it is 4, and is
+challenged. An impostor (§4.5) with either is over. A visitor who solved a challenge (`fc_pass`) is
+4 lower. The score is a sum of rules you wrote — there is no model and no hidden input — and every
+decision names them (below).
+
+```
+score <name> [+<n>|-<n>]        weight 1..100 either way, default +1; a bare <n> is +<n>
+score:<name>>=<n>               <n> is 1..10000; negate for "below": !score:suspicion>=4
+```
+
+- **Per request.** A score is this request's alone: nothing is remembered between requests, so one
+  weak signal never adds up to a refusal however often it fires. (A score over a window — "how much
+  suspicious traffic has this client sent" — is the next step, not yet built.)
+- **Signals above, readers below.** Rules run top to bottom, so every rule reading a score must sit
+  below every rule adding to it. The parser checks: a reader with no signal above it (a misspelt name,
+  usually) and a signal below a rule that already read its score are refused at load, each line on its
+  own, saying which rule to move. A score nothing reads loads, with a WARN — adding the signals first
+  and watching their hits is how a score is built. A file names at most 16 scores.
+- **A negative weight is a discount** — give it only to evidence a client cannot forge:
+  `cookie-hmac:`, a crawler verified by address. On `cookie:` or a header it is a discount any client can
+  claim by sending it.
+- **A signal answers nothing and says little.** It counts a hit (`get-guard-rules`, the console's Guard
+  screen, `frontcache_guard_actions_total{result="scored"}`) — how often it fires, the first thing to
+  look at when choosing weights — and writes no log line and fires no event: a signal fires on much of
+  your normal traffic. An include and a load-time probe are scored by nobody. A signal whose condition
+  fails to evaluate adds nothing (for a negative weight: no discount).
+- **A decision names its signals.** When a rule reading a score matches — acting or dry-run — the
+  request log's guard column names the signals that added to it, before the rule:
+  `s-dc:scored,s-no-lang:scored,suspicious:challenged`. The failed-requests line's reason has the total:
+  `suspicious#score:suspicion=4`. A request whose score no rule acted on names no signal, so ordinary
+  lines do not grow.
+- **Rolling out.** A new score: signals enforced (they decide nothing), the reader `| dry-run`, and read
+  its lines. A new signal for a score already enforced: the signal `| dry-run` — it counts its hits and
+  adds nothing — until its hit rate looks right.
+- **`allow` rules above the signals exempt from them**, as from every rule — keep the health check and
+  the management paths there (§3): a GSLB polling from a cloud range scores as a datacenter address.
+  `trap` is refused on a signal, and so is holding one (`delay:<d> => score …`).
+- `score:` is a guard-rules.conf condition only — `bots.conf` runs before any score exists.
 
 ---
 

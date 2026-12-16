@@ -43,6 +43,10 @@ import org.frontcache.guard.ratelimit.PaceSpec;
  * within the rate is served at once, one over it waits for its turn on the client's schedule ({@link PaceSchedule}),
  * and one whose turn is past {@code max-wait} gets the {@code else} answer ({@link #getPaceElse}). It decides when, not
  * whether, so it is not terminal either, except for that refusal.
+ *
+ * {@code score <name> <weight>} adds the weight to the request's score {@code <name>} ({@link #score}, type
+ * {@link Type#SCORE}, ideas O3): a signal, which decides nothing - a rule reading the score ({@code score:<name>>=<n>})
+ * does. Never terminal, and it writes no log line and fires no event: a signal fires on a large share of normal traffic.
  */
 public class GuardAction {
 
@@ -51,7 +55,9 @@ public class GuardAction {
 		/** {@code delay:<d>} alone - held, then served; never terminal */
 		DELAY,
 		/** {@code pace:<n>/<window>} - served at once, held for its turn, or refused past max-wait (its else) */
-		PACE
+		PACE,
+		/** {@code score <name> <weight>} - adds to the request's score; never terminal, never logged */
+		SCORE
 	}
 
 	/** disposition written to the failed-requests log (the is_cached column) */
@@ -63,6 +69,11 @@ public class GuardAction {
 	public static final String DISPOSITION_DELAYED = "delayed";
 	/** a pace's: a request that waited for its turn ({@code bot-pace:paced}); one served at once is not named */
 	public static final String DISPOSITION_PACED = "paced";
+	/** a score rule's: the request log's guard column names it only beside a rule that read its score ({@code s-dc:scored}) */
+	public static final String DISPOSITION_SCORED = "scored";
+
+	/** The largest weight a score rule adds or takes away. */
+	public static final int MAX_SCORE_WEIGHT = 100;
 
 	/** What a pace answers a request whose turn is past max-wait when the rule names no {@code else}. */
 	public static final GuardAction PACE_DEFAULT_ELSE = reject(429, "429 Too Many Requests");
@@ -82,9 +93,18 @@ public class GuardAction {
 	private final long delayMaxMillis;
 	private final PaceSpec pace;              // PACE only
 	private volatile PaceSchedule paceSchedule; // PACE only: bound by the engine at load; null - paces nothing
+	private final String scoreName;           // SCORE only
+	private final int weight;                 // SCORE only: non-zero, -MAX_SCORE_WEIGHT..MAX_SCORE_WEIGHT
 
 	private GuardAction(Type type, int status, String body, String target, String provider, GuardAction otherwise,
 			long delayMinMillis, long delayMaxMillis, PaceSpec pace) {
+		this(type, status, body, target, provider, otherwise, delayMinMillis, delayMaxMillis, pace, null, 0);
+	}
+
+	private GuardAction(Type type, int status, String body, String target, String provider, GuardAction otherwise,
+			long delayMinMillis, long delayMaxMillis, PaceSpec pace, String scoreName, int weight) {
+		this.scoreName = scoreName;
+		this.weight = weight;
 		this.type = type;
 		this.status = status;
 		this.body = body;
@@ -162,6 +182,31 @@ public class GuardAction {
 		if (null != otherwise && ((Type.REJECT != otherwise.type && Type.REDIRECT != otherwise.type) || otherwise.hasDelay()))
 			throw new IllegalArgumentException("a pace's else is a reject or a redirect, answered at once, not " + otherwise);
 		return new GuardAction(Type.PACE, 0, null, null, null, otherwise, 0, 0, spec);
+	}
+
+	/**
+	 * {@code score <name> <weight>}: a match adds {@code weight} to the request's score {@code name} and evaluation goes
+	 * on. The name is checked by the parser ({@code GuardScores.NAME}).
+	 *
+	 * @throws IllegalArgumentException for a weight of 0 or beyond {@value #MAX_SCORE_WEIGHT} either way
+	 */
+	public static GuardAction score(String name, int weight) {
+		if (null == name || 0 == name.length())
+			throw new IllegalArgumentException("a score needs a name");
+		if (0 == weight || MAX_SCORE_WEIGHT < Math.abs(weight))
+			throw new IllegalArgumentException("a score's weight is -" + MAX_SCORE_WEIGHT + "..-1 or 1.." + MAX_SCORE_WEIGHT
+					+ ", got " + weight);
+		return new GuardAction(Type.SCORE, 0, null, null, null, null, 0, 0, null, name, weight);
+	}
+
+	/** @return the score a score rule adds to, or null for any other action */
+	public String getScoreName() {
+		return scoreName;
+	}
+
+	/** @return what a score rule adds (negative: takes away); 0 for any other action */
+	public int getWeight() {
+		return weight;
 	}
 
 	/** @return a pace's spec, or null for any other action */
@@ -273,6 +318,8 @@ public class GuardAction {
 			return DISPOSITION_DELAYED;
 		case PACE:
 			return DISPOSITION_PACED;
+		case SCORE:
+			return DISPOSITION_SCORED;
 		default:
 			return null;
 		}
@@ -447,6 +494,8 @@ public class GuardAction {
 			return "challenge " + provider + ((null != otherwise) ? " else " + otherwise : "");
 		case PACE:
 			return pace + ((null != otherwise) ? " else " + otherwise : "");
+		case SCORE:
+			return "score " + scoreName + " " + ((0 < weight) ? "+" : "") + weight;
 		default:
 			return "allow";
 		}
