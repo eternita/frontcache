@@ -579,9 +579,12 @@ were not there. It is the graduated response: an address you suspect but have no
 gets its page, late, and a sequential scraper on it gets one page per hold:
 
 ```
-slowed  | client-ip:@lists/slow.txt                  | delay:2s..4s
-ai-slow | client-type:bot ; visitor-type:ai-crawler  | delay:1s
+slowed  | client-ip:@lists/slow.txt | delay:2s..4s
+ai-slow | client-type:ai-crawler    | delay:1s
 ```
+
+`ai-crawler` is a type `bots.conf` declares (`@type ai-crawler like bot`); `client-type:` names it, as
+it names a root (§2's conditions table).
 
 - **It answers nothing, so checking goes on past it**, as past a `dry-run` rule. A later rule may
   still answer — and then that answer is held. An `allow` rule *above* it exempts the request; one
@@ -610,7 +613,7 @@ A `rate:` rule with `reject:429` *polices*: a crawler over budget gets a burst o
 on. `pace:` *shapes* (since 2.15.0): requests within the rate are served at once, requests over it
 wait for their turn, and only a request whose turn is too far away is refused. It is the guard's
 `Crawl-delay` that cannot be ignored — and nginx's `limit_req … burst= delay=`, with the guard's
-vocabulary (`client-type:`, `visitor-type:`, address lists, `cookie-hmac:`):
+vocabulary (`client-type:` — a root or a declared type —, address lists, `cookie-hmac:`):
 
 ```
 bot-pace    | client-type:bot                                               | pace:10/1s burst=30
