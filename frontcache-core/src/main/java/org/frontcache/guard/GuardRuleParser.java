@@ -190,6 +190,24 @@ public class GuardRuleParser {
 					+ " give this rule a bucket of its own");
 	}
 
+	/**
+	 * A bucket counts one thing (2.16.0, {@code count-if=}): two rules on one bucket, one counting arrivals and one answers -
+	 * or two different answers - would add up quantities that mean nothing together, and the registry, whose identity of a
+	 * bucket includes what it counts, would rebuild it for every second rule bound. Refused, naming the first rule.
+	 */
+	private void checkBucketCounts(RateLimitSpec spec, String name, String line)
+	{
+		String[] first = rateBucketKeys.get(spec.getBucket());
+		if (null != first && !first[2].equals(spec.countsId()))
+			throw new GuardConfigException("rule '" + name + "' counts rate bucket '" + spec.getBucket() + "' as "
+					+ counted(spec.countsId()) + ", but rule '" + first[0] + "' counts it as " + counted(first[2]) + ", in '"
+					+ line + "' - a bucket counts one thing: give this rule a bucket of its own");
+	}
+
+	private static String counted(String countsId) {
+		return RateLimitSpec.COUNTS_REQUESTS.equals(countsId) ? "every request (no count-if)" : "count-if=" + countsId;
+	}
+
 	/** Remembers the buckets of a rule that parsed - after every check, so a refused line claims no bucket. */
 	private void recordBucketKeys(GuardRule rule)
 	{
@@ -197,7 +215,7 @@ public class GuardRuleParser {
 			if (predicate instanceof RateLimitPredicate)
 			{
 				RateLimitSpec spec = ((RateLimitPredicate) predicate).getSpec();
-				rateBucketKeys.putIfAbsent(spec.getBucket(), new String[] { rule.getName(), spec.getKey().id() });
+				rateBucketKeys.putIfAbsent(spec.getBucket(), new String[] { rule.getName(), spec.getKey().id(), spec.countsId() });
 			}
 		if (GuardAction.Type.PACE == rule.getAction().getType())
 		{
@@ -325,6 +343,7 @@ public class GuardRuleParser {
 
 		RateLimitSpec spec = rateLimit.getSpec().withDefaultBucket(ruleName);
 		checkBucketKey(rateBucketKeys, "rate", spec.getBucket(), spec.getKey(), ruleName, line);
+		checkBucketCounts(spec, ruleName, line);
 
 		predicates.remove(index);
 		predicates.add(rateLimit.named(ruleName));

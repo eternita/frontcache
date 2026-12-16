@@ -67,8 +67,9 @@ public class GuardRateLimiterRegistry {
 
 	/**
 	 * The limiter for one bucket, created on first use and reused across reloads when its limit,
-	 * window and key are unchanged - which is what makes counts survive a reload. A changed key
-	 * rebuilds it: counts of one keyspace mean nothing in another (2.16.0).
+	 * window, key and count-if are unchanged - which is what makes counts survive a reload. A changed key
+	 * rebuilds it: counts of one keyspace mean nothing in another (2.16.0); so does a changed count-if (counts of
+	 * 404s mean nothing to a rule counting misses).
 	 *
 	 * @throws GuardConfigException when allocating it would exceed max-total-slots, so the offending
 	 *                              rule is skipped with an error instead of the node running out of heap
@@ -82,7 +83,8 @@ public class GuardRateLimiterRegistry {
 		if (null != existing
 				&& existing.getLimit() == spec.getLimit()
 				&& existing.getWindowMillis() == spec.getWindowMillis()
-				&& existing.getKey().equals(key))
+				&& existing.getKey().equals(key)
+				&& existing.getCounts().equals(spec.countsId()))
 			return existing;
 
 		int slotCount = slotCount();
@@ -98,13 +100,15 @@ public class GuardRateLimiterRegistry {
 					+ " slots on top of " + inUse + " already allocated, over the " + maxTotal + " allowed by "
 					+ MAX_TOTAL_SLOTS_PROPERTY);
 
-		WindowLimiter limiter = new WindowLimiter(bucket, key, spec.getLimit(), spec.getWindowMillis(), slotCount);
+		WindowLimiter limiter = new WindowLimiter(bucket, key, spec.countsId(), spec.getLimit(), spec.getWindowMillis(),
+				slotCount);
 		limiters.put(bucket, limiter);
 
-		String keyed = RateKey.IP.equals(key) ? "" : " by " + key;
+		String keyed = (RateKey.IP.equals(key) ? "" : " by " + key)
+				+ (spec.isDeferred() ? ", counting " + spec.countsId() : "");
 		if (null != existing)
 			logger.info("Rate-limit bucket '" + bucket + "' rebuilt for " + spec.getLimit() + " per "
-					+ spec.getWindowMillis() + "ms" + keyed + " - its counts were reset because its limit, window or key changed");
+					+ spec.getWindowMillis() + "ms" + keyed + " - its counts were reset because its limit, window, key or count-if changed");
 		else
 			logger.info("Rate-limit bucket '" + bucket + "' allocated: " + spec.getLimit() + " per "
 					+ spec.getWindowMillis() + "ms" + keyed + ", " + slotCount + " slots");

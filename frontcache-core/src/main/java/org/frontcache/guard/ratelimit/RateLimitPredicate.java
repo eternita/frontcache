@@ -43,6 +43,10 @@ import org.frontcache.plugin.host.CoreEvents;
  * Counting also stops at {@code scope=toplevel} (the default): an include re-enters the engine
  * carrying the original visitor's address, so metering includes would spend a visitor's budget once
  * per fragment of the page they asked for.
+ *
+ * <b>A deferred rule</b> ({@code count-if=}, 2.16.0) counts nothing here: it reads its counter
+ * ({@link WindowLimiter#peek}) and leaves a count on the request ({@link OutcomeCounts}), which the engine
+ * settles once the request was served, by its answer. Its crossing event is fired then, after the response.
  */
 public class RateLimitPredicate implements GuardPredicate {
 
@@ -124,7 +128,19 @@ public class RateLimitPredicate implements GuardPredicate {
 		if (null == key)
 			return false; // address undecidable (recycled request, unparseable header) - fail open
 
-		long answer = current.checkAndCountFlagged(WindowLimiter.hash(spec.getBucket(), key), WindowLimiter.nowMillis());
+		long keyHash = WindowLimiter.hash(spec.getBucket(), key);
+		if (spec.isDeferred())
+		{
+			// counted by its answer, once served - even when over: a dry run, or a rule that does not act, still serves it
+			OutcomeCounts.register(context, this, current, keyHash);
+			long retryMillis = current.peek(keyHash, WindowLimiter.nowMillis());
+			if (0 == retryMillis)
+				return false;
+			context.setGuardRetryAfterSeconds((int) Math.max(1, (retryMillis + 999) / 1000));
+			return true;
+		}
+
+		long answer = current.checkAndCountFlagged(keyHash, WindowLimiter.nowMillis());
 		long retryMillis = answer & ~WindowLimiter.FIRST_OVER_LIMIT;
 		if (0 == retryMillis)
 			return false;
@@ -133,11 +149,23 @@ public class RateLimitPredicate implements GuardPredicate {
 		// key is the ADDRESS whatever the rule counts by: the defense plugin bans it, the alerts plugin hashes it
 		if (0 != (answer & WindowLimiter.FIRST_OVER_LIMIT))
 			CoreEvents.rateLimitExceeded(context, current.getBucket(), ruleName, current.getLimit(),
-					current.getWindowMillis(), context.getRateLimitKey(), rateKey.kind(), rateKey.networkOf(context));
+					current.getWindowMillis(), context.getRateLimitKey(), rateKey.kind(), rateKey.networkOf(context),
+					RateLimitSpec.COUNTS_REQUESTS);
 
 		// carried to applyGuardAction, which turns it into Retry-After on the 429
 		context.setGuardRetryAfterSeconds((int) Math.max(1, (retryMillis + 999) / 1000));
 		return true;
+	}
+
+	/**
+	 * A deferred rule's count took its client to the limit ({@link OutcomeCounts#settle}) - the event, once per client and
+	 * window, as the arrival path fires it on the crossing request. After the response, as every event is.
+	 */
+	void crossed(RequestContext context, WindowLimiter counted)
+	{
+		RateKey rateKey = spec.getKey();
+		CoreEvents.rateLimitExceeded(context, counted.getBucket(), ruleName, counted.getLimit(), counted.getWindowMillis(),
+				context.getRateLimitKey(), rateKey.kind(), rateKey.networkOf(context), spec.getCountIf().kind());
 	}
 
 	@Override

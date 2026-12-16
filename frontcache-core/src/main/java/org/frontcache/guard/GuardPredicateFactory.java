@@ -60,7 +60,8 @@ import org.frontcache.guard.ratelimit.RateLimitSpec;
  *   [!] ja4:&lt;pattern&gt;[,&lt;pattern&gt;...]       (the visitor's TLS fingerprint - see TlsFingerprint, Ja4Pattern)
  *   [!] ja4:@&lt;file&gt;                    (patterns, one per line; @lists/... is a live list)
  *   [!] ja4~&lt;regex&gt;                    (find() over the 36-character normalised JA4)
- *       rate:&lt;limit&gt;/&lt;window&gt; [bucket=&lt;name&gt;] [scope=&lt;toplevel|all&gt;] [key=&lt;key&gt;]   (never negated; RateKey)
+ *       rate:&lt;limit&gt;/&lt;window&gt; [bucket=&lt;name&gt;] [scope=&lt;toplevel|all&gt;] [key=&lt;key&gt;] [count-if=&lt;outcome&gt;]
+ *                                                     (never negated; RateKey, RateOutcome)
  *
  * Regexes are compiled once, here, and matched with find() semantics - the same behaviour as
  * dynamic-urls.conf patterns.

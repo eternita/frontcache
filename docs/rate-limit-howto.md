@@ -57,7 +57,7 @@ ip-flood | rate:100/10s | reject:429 Too Many Requests | dry-run
 condition:
 
 ```
-rate:<limit>/<window> [bucket=<name>] [scope=<toplevel|all>]
+rate:<limit>/<window> [bucket=<name>] [scope=<toplevel|all>] [key=<key>] [count-if=<outcome>]
 ```
 
 | Field | Meaning | Default |
@@ -66,6 +66,8 @@ rate:<limit>/<window> [bucket=<name>] [scope=<toplevel|all>]
 | `<window>` | `<n>s`, `<n>m`, `<n>h`; a bare unit means 1, so `/s` is `/1s`. Max `1h` | — |
 | `bucket=<name>` | counter namespace — rules naming the same bucket share one counter | the rule name |
 | `scope=` | `toplevel` counts client requests only; `all` also counts `<fc:include>` fragments | `toplevel` |
+| `key=` | what one counter is: an address, a network, a header's value… (§4.9–§4.11) | `ip` |
+| `count-if=` | count a request by **its answer**, after it was served: `status:<codes>` or `miss` (§4.12) | every request, on arrival |
 
 It is true on the request that would be the **`limit`+1-th** inside the current window, and on
 every further request until the window rolls over. The window is a fixed slot on a grid, not a
@@ -229,7 +231,8 @@ login-flood | uri~^/login\.htm$ ; method:POST ; rate:10/1m | reject:429 Slow dow
 Ten attempts a minute is generous for a human and hopeless for a stuffing script. Two things
 worth knowing before you tighten it further: an office behind one NAT address shares the
 budget, and Frontcache never reads a cookie's *value*, so this cannot be scoped per account —
-it is per address, and only per address.
+it is per address, and only per address. If your login answers a wrong password with a 401 or
+403, count those instead and leave successful logins alone (§4.12).
 
 ### 4.4 The crawler you want to slow down, not block
 
@@ -495,6 +498,54 @@ old-tls     | ja4:t12* ; uri~^/api/ ; rate:300/1m key=ja4    | reject:429 Too Ma
 - **A tool can change its stack** — curl-impersonate and uTLS exist to present a browser's. The
   key counts a tool that does not bother; keep the per-address rules beside it.
 
+### 4.12 Count what the answer was: 404 walks, refused logins, cache-busting
+
+Every counter above is fed by a request **arriving**. Some clients are told apart only by what
+they were **answered**: a scanner walking `/wp-admin`, `/.env`, `/backup.zip` collects 404s; a
+stuffing script collects 401s; a crawler appending a random query string to every URL turns
+every cached page into a cache miss. Since 2.16.0 a rule can count those answers instead:
+
+```
+scanner      | rate:20/1m count-if=status:404                                   | reject:403 Forbidden | trap
+stuffing     | uri~^/login ; method:POST ; rate:10/10m count-if=status:401,403  | challenge turnstile
+cache-buster | client-type:bot ; rate:60/1m count-if=miss                       | delay:2s
+```
+
+| # | Request | Answer | `scanner` count | Result |
+| --- | --- | --- | --- | --- |
+| 1–50 | pages that exist | 200 | 0 | 200 — a 200 is never counted |
+| 51–70 | 20 paths that do not | 404 | 20 | 404, from your origin |
+| 71 | `GET /` | — | 20 | **403** — refused whatever it asks for, until the window ends |
+
+- **`count-if=status:<s>[,<s>…]`** — codes from 200 to 499, or a class: `4xx`, `3xx`, `2xx`.
+  A **5xx is refused** at load: counting the origin's failures against its clients would refuse
+  everyone during an outage. **`count-if=miss`** — the cache was asked for a page it keeps for
+  this client type, and did not have it. A hit, a stale page served while it refreshes, and a
+  page that is dynamic for the client (`maxage=0`, or cached for bots only) are never misses; a
+  request that is never cached (a POST) is never one either.
+- **The limit is the answers a client may have**, and the request after them is refused,
+  whatever it would have been — `rate:20/1m count-if=status:404` lets a scanner have 20 404s.
+  The predicate reads the counter when the request arrives; the request is counted once it was
+  served.
+- **Only answers the client was served count.** A refusal, redirect or challenge the guard wrote
+  — this rule's own `reject:403` included — is never counted, so a refusal never extends itself.
+  A fallback served while the origin fails is not counted either: that is not the client's answer.
+- **A client that hangs up after the headers is still counted.**
+- **The counter lags by what is in flight.** Requests already on their way when the client
+  reaches the limit are served: a scanner with 50 connections open can have up to ~70 404s on a
+  `20/1m` rule. Keep an arrival rule (§4.1) beside an answer rule — it caps the rate, the answer
+  rule catches the client whose answers give it away.
+- **A bucket counts one thing**: rules sharing `bucket=` must have the same `count-if=` (or none);
+  a mismatch is refused at load, naming both rules. Changing a rule's `count-if=` resets its
+  counts.
+- **Client requests only** — `scope=all` is refused.
+- **The rest is as for any rate rule**: `key=` applies (`count-if=status:401 key=prefix`), the
+  log line reads `<rule>#<address>`, the 429 carries `Retry-After`, `dry-run` counts and refuses
+  nothing, and the `ratelimit.exceeded` event names the address whose answer took it over the
+  limit, with `counts` = `status` or `miss` — published after that answer was served.
+- **Per node**, like every limit (§5.2 of the guard reference): a node counts the answers it
+  served.
+
 ---
 
 ## 5. Try it on your laptop in five minutes
@@ -697,7 +748,10 @@ limiter actually buys is where people get hurt.
   rotator inside it through.
 - **Slow, expensive requests.** One query per second that each cost the origin two seconds is
   invisible to a request *counter*. That is a concurrency limit, and it is what the circuit
-  breakers in [resilience-command-flow.md](resilience-command-flow.md) are for.
+  breakers in [resilience-command-flow.md](resilience-command-flow.md) are for. What a counter
+  *can* see since 2.16.0 is the answer: a client collecting 404s, refused logins or cache misses
+  is counted by them (§4.12), a few requests late — the requests already in flight when it
+  reaches the limit are served.
 - **Bursts across a window boundary.** Up to `2 × limit` in a short span, by construction
   (§4.7).
 - **Anything content-based** — injection, payload inspection, credential validity. Not a WAF.

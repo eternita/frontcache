@@ -1086,6 +1086,8 @@ public class RequestContext extends ConcurrentHashMap<String, Object> {
         copy.remove(GUARD_SUMMARY);
         copy.remove(GUARD_HELD_MILLIS);
         copy.remove(TLS_FINGERPRINT);
+        copy.remove(GUARD_PENDING_COUNTS);
+        copy.remove(TOPLEVEL_MISS);
         copy.setRequestType(requestType);
         return copy;
     }
@@ -1096,6 +1098,8 @@ public class RequestContext extends ConcurrentHashMap<String, Object> {
 
 		copy.putAll(this);
 		copy.remove(GUARD_HELD_MILLIS);
+		copy.remove(GUARD_PENDING_COUNTS);
+		copy.remove(TOPLEVEL_MISS);
 		copy.setRequestId(UUID.randomUUID().toString());
 
 		return copy;
@@ -1127,6 +1131,29 @@ public class RequestContext extends ConcurrentHashMap<String, Object> {
 
     public String getIncludeLevel() {
         return get("IncludeLevel") != null ? (String) get("IncludeLevel") : "0";
+    }
+
+    /**
+     * The deferred {@code rate:} counts the guard left on this request ({@code count-if=}, 2.16.0) - written and settled by
+     * {@code org.frontcache.guard.ratelimit.OutcomeCounts} only. A copy ({@link #copy}, {@link #forInclude}) never carries
+     * them: a request settles its counts once, and an include has none of the page's.
+     */
+    public static final String GUARD_PENDING_COUNTS = "guardPendingCounts";
+
+    private static final String TOPLEVEL_MISS = "ToplevelMiss";
+
+    /**
+     * Marks the answer as a miss: the cache was asked for a page it keeps for this client type, and the origin was
+     * (2.16.0, {@code count-if=miss}). Set by {@code CacheProcessorBase.processRequest} on the request's own fetch only;
+     * a copy does not carry it.
+     */
+    public void setToplevelMiss() {
+        set(TOPLEVEL_MISS, true);
+    }
+
+    /** @return true when this request's own answer was a miss - see {@link #setToplevelMiss()} */
+    public boolean isToplevelMiss() {
+        return getBoolean(TOPLEVEL_MISS, false);
     }
 
     public void setToplevelCached() {

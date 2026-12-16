@@ -671,12 +671,13 @@ the arriving one starts from its own arrival — so undersizing lets a client wa
 New in **2.8.0**. One predicate, usable in any rule, alongside every condition above:
 
 ```
-rate:<limit>/<window> [bucket=<name>] [scope=<toplevel|all>] [key=<key>]
+rate:<limit>/<window> [bucket=<name>] [scope=<toplevel|all>] [key=<key>] [count-if=<outcome>]
 ```
 
 It is true once **one client IP** — or, with `key=`, one network, one API key, one session — has sent
 `<limit>` requests inside the current `<window>`, and for every further request until the window
-rolls over.
+rolls over. With `count-if=` it counts the client's **answers** of one kind instead, once each was
+served — and is true once the client has had `<limit>` of them (§5.2, since 2.16.0).
 
 A step-by-step walkthrough of this predicate — motivation, a worked scenario per abuse shape,
 and a five-minute version you can run locally — is in
@@ -688,6 +689,7 @@ and a five-minute version you can run locally — is in
 | `<window>` | `<n>s`, `<n>m` or `<n>h`; a bare unit means 1, so `/s` is `/1s`. Max 1h | — |
 | `bucket=<name>` | counter namespace; rules sharing a name share one counter | the rule name |
 | `scope=` | `toplevel` counts client requests only; `all` also counts includes | `toplevel` |
+| `count-if=` | count a request after it was served, by its answer: `status:<s>[,<s>…]` — codes 200–499 or a class `4xx` / `3xx` / `2xx` (a 5xx is refused) — or `miss`, a page the cache keeps for the client type and did not have. Refuses `scope=all`; rules sharing a `bucket=` must share it. See §5.2 (since 2.16.0) | every request, on arrival |
 | `key=` | what is counted: `ip` each address; `prefix` each network — an IPv4 `/24`, an IPv6 `/64`; `prefix:<v4>,<v6>` other widths (IPv4 16–32, IPv6 32–128); `ip-ua` each address and User-Agent; `header:<name>` each value of a request header; `cookie:<name>` each value of a cookie; `ja4` each TLS fingerprint, only in a rule with a positive `ja4` condition (§4.5). A request without the header, cookie or fingerprint is counted by its address. The last four refuse `scope=all`. See §5.2 (since 2.16.0) | `ip` |
 
 Both numbers live in the rule, so `reload-guard-rules` changes them without a restart.
@@ -808,6 +810,27 @@ debugging a 429 asks.
   A request without a trusted fingerprint is not counted: the `ja4` condition has no answer,
   so the rule does not match (§4.5). The log line and the event name the address, as for
   every key.
+- **A counter can be fed by the answer** (since 2.16.0): `count-if=status:404` counts the 404s
+  a client was served, `count-if=status:401,403` its refused logins, `count-if=miss` the pages
+  it made the cache fetch — a crawler defeating the cache with a random query string per URL
+  ([rate-limit-howto.md](rate-limit-howto.md) §4.12):
+
+  ```
+  scanner      | rate:20/1m count-if=status:404                 | reject:403 Forbidden | trap
+  cache-buster | client-type:bot ; rate:60/1m count-if=miss     | delay:2s
+  ```
+
+  The condition reads the counter when the request arrives — true once the client has had
+  `<limit>` such answers in the window, so its next request is answered by the rule whatever
+  it asks for — and the request is counted after it was served. **Only answers the client was
+  served count**: a refusal, redirect or challenge the guard wrote (the rule's own included) and
+  a fallback served while the origin fails are never counted, and a 5xx is refused at load —
+  counting the origin's failures against its clients would refuse everyone in an outage. A miss
+  is a page the cache keeps for the client type and did not have: a hit, a stale page served
+  while it refreshes, a page dynamic for the client and a request the cache never stores are
+  not. The requests already in flight when a client reaches the limit are served, so keep an
+  arrival rule beside an answer rule. A `bucket=` counts one thing: rules sharing one must have
+  the same `count-if=` (or none) — refused at load otherwise. Client requests only.
 - **Includes do not spend a visitor's budget.** A page stitched from twelve `<fc:include>`
   fragments costs its visitor one request, not thirteen — that is what the default
   `scope=toplevel` is for. Use `scope=all` only on a node fronted by another Frontcache,

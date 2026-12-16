@@ -109,14 +109,15 @@ public final class CoreEvents {
 	 * @param clientKey  the address, whatever the bucket counts by
 	 * @param keyKind    what it counts by - {@link org.frontcache.guard.ratelimit.RateKey#kind()}
 	 * @param keyNetwork the network counted for {@code prefix}, else null
+	 * @param counts     what the bucket counts - {@code requests}, or a deferred rule's {@code status} / {@code miss}
 	 */
 	public static void rateLimitExceeded(RequestContext context, String bucket, String rule, int limit,
-			long windowMillis, String clientKey, String keyKind, String keyNetwork) {
+			long windowMillis, String clientKey, String keyKind, String keyNetwork, String counts) {
 		if (!FcEventBus.wants(FcEventBus.RATE_LIMIT_EXCEEDED))
 			return;
 		try {
 			FcEventBus.publish(new RateLimitExceeded(System.currentTimeMillis(), node(), site, context.getRequestId(),
-					bucket, rule, limit, windowMillis, uri(context), clientKey, keyKind, keyNetwork));
+					bucket, rule, limit, windowMillis, uri(context), clientKey, keyKind, keyNetwork, counts));
 		} catch (RuntimeException e) {
 			// as above
 		}

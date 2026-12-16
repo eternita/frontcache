@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Set;
 
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 
 import org.frontcache.core.ClientIpResolver;
 import org.frontcache.core.FCHeaders;
@@ -32,6 +33,7 @@ import org.frontcache.core.RequestContext;
 import org.frontcache.guard.GuardRule;
 import org.frontcache.guard.GuardRuleParser;
 import org.frontcache.guard.ratelimit.GuardRateLimiterRegistry;
+import org.frontcache.guard.ratelimit.OutcomeCounts;
 import org.frontcache.plugin.event.FcEvent;
 import org.frontcache.plugin.event.GuardSummary;
 import org.frontcache.plugin.event.RateLimitExceeded;
@@ -107,6 +109,58 @@ public class CoreEventsTest {
 		assertEquals("the address that crossed", "2001:db8:1:2:0:0:0:3", event.clientKey());
 		assertEquals(RateLimitExceeded.KEY_PREFIX, event.keyKind());
 		assertEquals("2001:db8:1:2:0:0:0:0/64", event.keyNetwork());
+	}
+
+	@Test
+	public void aDeferredBucketsEventComesWhenTheAnswerCrossesAndSaysWhatItCounts() throws InterruptedException {
+		List<FcEvent> received = Collections.synchronizedList(new ArrayList<>());
+		PluginCounters counters = new PluginCounters();
+		FcEventBus.subscribe("test", FcEventBusTest.listener(Set.of(RateLimitExceeded.class), received::addAll), 100,
+				counters);
+
+		GuardRule rule = bound("scanner | rate:2/1m count-if=status:404 | reject:403");
+		for (int i = 0; i < 2; i++)
+		{
+			RequestContext context = request("203.0.113.7");
+			rule.matches(context);
+			context.setResponse(status(404));
+			OutcomeCounts.settle(context, true);
+		}
+		for (int i = 0; i < 5; i++)
+			rule.matches(request("203.0.113.7")); // refused - never settled, never another event
+
+		FcEventBusTest.waitFor(() -> 1 == counters.delivered.sum());
+		Thread.sleep(100);
+		assertEquals("one per client and window", 1, received.size());
+		RateLimitExceeded event = (RateLimitExceeded) received.get(0);
+		assertEquals("scanner", event.bucket());
+		assertEquals(2, event.limit());
+		assertEquals("the address whose answer crossed", "203.0.113.7", event.clientKey());
+		assertEquals(RateLimitExceeded.COUNTS_STATUS, event.counts());
+		assertEquals(RateLimitExceeded.KEY_IP, event.keyKind());
+	}
+
+	@Test
+	public void anArrivalBucketsEventCountsRequestsAndTheOlderConstructorsSayTheSame() {
+		assertEquals(RateLimitExceeded.COUNTS_REQUESTS,
+				new RateLimitExceeded(0, "n", "s", null, "b", "r", 1, 1000, "/", "203.0.113.7").counts());
+		assertEquals(RateLimitExceeded.COUNTS_REQUESTS,
+				new RateLimitExceeded(0, "n", "s", null, "b", "r", 1, 1000, "/", "203.0.113.7", "prefix", "203.0.113.0/24").counts());
+	}
+
+	private static HttpServletResponse status(int status) {
+		return (HttpServletResponse) Proxy.newProxyInstance(CoreEventsTest.class.getClassLoader(),
+				new Class[] { HttpServletResponse.class }, (proxy, method, args) -> {
+					switch (method.getName())
+					{
+					case "getStatus":
+						return status;
+					case "isCommitted":
+						return true;
+					default:
+						return null;
+					}
+				});
 	}
 
 	@Test

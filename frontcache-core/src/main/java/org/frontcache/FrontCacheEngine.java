@@ -77,6 +77,7 @@ import org.frontcache.guard.GuardOutcome;
 import org.frontcache.guard.GuardRule;
 import org.frontcache.guard.GuardRuleEngine;
 import org.frontcache.guard.GuardStep;
+import org.frontcache.guard.ratelimit.OutcomeCounts;
 import org.frontcache.core.FCUtils;
 import org.frontcache.core.ApacheFcHttpClient;
 import org.frontcache.core.FcHttpClient;
@@ -1354,8 +1355,25 @@ public class FrontCacheEngine {
 		return;
 	}
 
-	/** A request the guard let through: a plugin's path, or cache and origin. */
+	/**
+	 * A request the guard let through: a plugin's path, or cache and origin - and, after it, the deferred {@code rate:}
+	 * counts ({@code count-if=}, 2.16.0) the guard left on it, settled by its answer. Here and nowhere else: every request
+	 * the guard lets through comes here, in server and filter mode, at once or released from a hold, and no answer the
+	 * guard wrote does - so a rule's own refusal never feeds its counter. In a finally, so a client hanging up after the
+	 * headers is still counted.
+	 */
 	private void serve(RequestContext context) throws Exception
+	{
+		boolean returned = false;
+		try {
+			serveNow(context);
+			returned = true;
+		} finally {
+			OutcomeCounts.settle(context, returned);
+		}
+	}
+
+	private void serveNow(RequestContext context) throws Exception
 	{
 		// E2: the paths plugins own, /fc-x/<id>/ - after the guard, so a rate: rule protects them like any other
 		// path, and before the cache, so they are never cached, never forwarded and never a key. A path no started
