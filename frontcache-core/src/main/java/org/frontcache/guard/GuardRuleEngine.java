@@ -380,8 +380,9 @@ public class GuardRuleEngine {
 				try {
 					GuardRule rule = parser.parse(trimmed);
 					checkNoSelfRedirect(rule);
-					// a pace's schedule is bound here, not by the parser: validate() and the portal parse with no node
-					rule.getAction().bindPaceSchedule();
+					// counters are bound here, not by the parser: validate() and the portal parse a file to check it, and
+					// binding there would rebuild a live bucket the candidate file changes
+					rule.bindCounters();
 					loaded.add(rule);
 				} catch (GuardConfigException e) {
 					// one bad line must not cost the whole file

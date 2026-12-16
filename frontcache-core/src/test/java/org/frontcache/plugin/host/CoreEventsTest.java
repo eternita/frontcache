@@ -64,7 +64,7 @@ public class CoreEventsTest {
 		FcEventBus.subscribe("test", FcEventBusTest.listener(Set.of(RateLimitExceeded.class), received::addAll), 100,
 				counters);
 
-		GuardRule rule = parser.parse("search-limit | rate:2/1m | reject:429");
+		GuardRule rule = bound("search-limit | rate:2/1m | reject:429");
 		for (int i = 0; i < 10; i++)
 			rule.matches(request("203.0.113.7"));
 		rule.matches(request("198.51.100.9"));
@@ -94,7 +94,7 @@ public class CoreEventsTest {
 		FcEventBus.subscribe("test", FcEventBusTest.listener(Set.of(RateLimitExceeded.class), received::addAll), 100,
 				counters);
 
-		GuardRule rule = parser.parse("v6-flood | rate:2/1m key=prefix | reject:429");
+		GuardRule rule = bound("v6-flood | rate:2/1m key=prefix | reject:429");
 		rule.matches(request("2001:db8:1:2::1"));
 		rule.matches(request("2001:db8:1:2::2"));
 		rule.matches(request("2001:db8:1:2::3"));
@@ -118,10 +118,10 @@ public class CoreEventsTest {
 
 	@Test
 	public void theGuardSummaryCountsEachIntervalOnItsOwn() {
-		GuardRule reject = parser.parse("bad-bots | uri~^/wp-admin | reject:403");
-		GuardRule dryRun = parser.parse("shadow | uri~^/search | reject:429 | dry-run");
-		GuardRule allow = parser.parse("health | uri~^/health | allow");
-		GuardRule limited = parser.parse("search-limit | rate:1/1m | reject:429");
+		GuardRule reject = bound("bad-bots | uri~^/wp-admin | reject:403");
+		GuardRule dryRun = bound("shadow | uri~^/search | reject:429 | dry-run");
+		GuardRule allow = bound("health | uri~^/health | allow");
+		GuardRule limited = bound("search-limit | rate:1/1m | reject:429");
 		List<GuardRule> rules = List.of(reject, dryRun, allow, limited);
 
 		reject.countHit();
@@ -148,6 +148,13 @@ public class CoreEventsTest {
 		GuardSummary next = ticker.summarize();
 		assertTrue(next.rules().stream().allMatch(r -> 0 == r.matched()));
 		assertTrue(next.buckets().stream().allMatch(b -> 0 == b.overLimit()));
+	}
+
+	/** A rule as the engine runs it: parsed, then bound to its counter at load. */
+	private GuardRule bound(String line) {
+		GuardRule rule = parser.parse(line);
+		rule.bindCounters();
+		return rule;
 	}
 
 	private static RequestContext request(String remoteAddr) {

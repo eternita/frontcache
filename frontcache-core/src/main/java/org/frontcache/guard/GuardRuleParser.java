@@ -175,7 +175,8 @@ public class GuardRuleParser {
 	 * A bucket has one key: two rules counting in one bucket by different keys would each hash its own keyspace into
 	 * the other's slots, and the registry - whose identity of a bucket includes its key - would rebuild the bucket for
 	 * every second rule bound, resetting the first's counts at every load. Refused, naming the rule that set the key.
-	 * Checked before the rule binds its bucket, so a refused line never rebuilds a live one.
+	 * The parser binds no bucket at all (the engine does, at load - {@link GuardRule#bindCounters}), so this is a check of
+	 * the file alone, the same in the engine, its {@code validate} and the portal.
 	 */
 	private static void checkBucketKey(Map<String, String[]> seen, String kind, String bucket, RateKey key, String name,
 			String line)
@@ -286,7 +287,8 @@ public class GuardRuleParser {
 	}
 
 	/**
-	 * Puts the rule's {@code rate:} predicate last and binds it to its counter.
+	 * Puts the rule's {@code rate:} predicate last and names its bucket - never binding it to a counter, which the engine
+	 * does at load ({@link GuardRule#bindCounters}): a parse is also a check of a candidate file.
 	 *
 	 * <b>Order matters here in a way it does not for any other predicate.</b> The condition is an
 	 * AND evaluated with short-circuit, so moving the counting predicate to the end is
@@ -323,7 +325,7 @@ public class GuardRuleParser {
 		checkBucketKey(rateBucketKeys, "rate", spec.getBucket(), spec.getKey(), ruleName, line);
 
 		predicates.remove(index);
-		predicates.add(rateLimit.bind(ruleName));
+		predicates.add(rateLimit.named(ruleName));
 	}
 
 	/**

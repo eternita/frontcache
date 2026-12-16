@@ -51,8 +51,11 @@ public class RateLimitRuleParsingTest {
 		GuardRateLimiterRegistry.reset();
 	}
 
+	/** Parsed and bound, as the engine loads a rule - the registry assertions below are about a loaded file. */
 	private GuardRule parse(String line) {
-		return parser.parse(line);
+		GuardRule rule = parser.parse(line);
+		rule.bindCounters();
+		return rule;
 	}
 
 	private static RateLimitSpec specOf(GuardRule rule) {
@@ -111,6 +114,21 @@ public class RateLimitRuleParsingTest {
 
 		assertEquals("shared", spec.getBucket());
 		assertTrue(!spec.isToplevelOnly());
+	}
+
+	@Test
+	public void parsingBindsNoCounter() {
+		// a parse is also a check of a candidate file (validate(), the console's Save, the portal): one that looked its
+		// bucket up would rebuild a live bucket whose limit, window or key the file changes
+		GuardRule live = parse("flood | rate:2/1m | reject:429");
+		GuardRule checked = new GuardRuleParser(Collections.<String>emptySet()).parse("flood | rate:5/1m key=prefix | reject:429");
+
+		assertEquals(1, GuardRateLimiterRegistry.getLimiters().size());
+		WindowLimiter limiter = GuardRateLimiterRegistry.getLimiters().iterator().next();
+		assertEquals("the live bucket keeps its limit", 2, limiter.getLimit());
+		assertEquals("and its key", "ip", limiter.getKey());
+		assertTrue(((RateLimitPredicate) live.getPredicates().get(0)).isBound());
+		assertTrue("a checked rule is not bound", !((RateLimitPredicate) checked.getPredicates().get(0)).isBound());
 	}
 
 	@Test

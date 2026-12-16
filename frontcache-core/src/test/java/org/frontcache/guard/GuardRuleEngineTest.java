@@ -39,6 +39,7 @@ import org.frontcache.core.ClientIpResolver;
 import org.frontcache.core.FCHeaders;
 import org.frontcache.core.RequestContext;
 import org.frontcache.guard.ratelimit.GuardRateLimiterRegistry;
+import org.frontcache.guard.ratelimit.WindowLimiter;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
@@ -959,18 +960,47 @@ public class GuardRuleEngineTest {
 	/**
 	 * Validation must not touch anything live.
 	 *
-	 * It parses rate-limit predicates, which bind to a process-wide bucket registry, and a rule list
-	 * the engine is serving from. Validating a file the operator has not saved yet must not swap the
-	 * rules, reset a hit counter or create a bucket - otherwise looking at a draft would change how
-	 * the node behaves.
+	 * It parses rate-limit and pace rules, whose counters live in process-wide registries, and a rule
+	 * list the engine is serving from. Validating a file the operator has not saved yet must not swap
+	 * the rules, reset a hit counter, create a bucket or rebuild one - otherwise looking at a draft
+	 * would change how the node behaves. Until 2.16.0 the parser bound a rate rule's bucket itself, so
+	 * a draft changing a live rule's limit rebuilt its bucket: the live rule kept counting in the old
+	 * array while the metrics and the guard summary read the new, empty one, until the next reload.
 	 */
 	@Test
 	public void validateLeavesTheLiveRulesAlone() {
 		List<GuardRule> before = engine.getRules();
+		WindowLimiter liveLimiter = limiter("api-flood");
+		org.frontcache.guard.ratelimit.PaceSchedule liveSchedule = schedule("pace-a");
+		int limiters = GuardRateLimiterRegistry.getLimiters().size();
+		int schedules = org.frontcache.guard.ratelimit.GuardPaceRegistry.getSchedules().size();
 
-		engine.validate("brand-new | uri~^/nothing/ ; rate:99/1s | reject:429\n");
+		List<String> errors = engine.validate("brand-new | uri~^/nothing/ ; rate:99/1s | reject:429\n"
+				+ "api-flood | uri~^/api/ ; rate:50/1m key=prefix | reject:429\n"
+				+ "pace-a | uri~^/pace/a/ | pace:5/1s key=prefix\n");
 
+		assertTrue("the draft is a good file: " + errors, errors.isEmpty());
 		assertSame("the live rule list must be the same object", before, engine.getRules());
+		assertSame("a live bucket the draft changes is not rebuilt", liveLimiter, limiter("api-flood"));
+		assertEquals(3, liveLimiter.getLimit());
+		assertEquals("ip", liveLimiter.getKey());
+		assertSame("nor a live pace schedule", liveSchedule, schedule("pace-a"));
+		assertEquals("no bucket is created for a rule only the draft has", limiters, GuardRateLimiterRegistry.getLimiters().size());
+		assertEquals(schedules, org.frontcache.guard.ratelimit.GuardPaceRegistry.getSchedules().size());
+	}
+
+	private static WindowLimiter limiter(String bucket) {
+		for (WindowLimiter limiter : GuardRateLimiterRegistry.getLimiters())
+			if (bucket.equals(limiter.getBucket()))
+				return limiter;
+		throw new AssertionError("no live rate-limit bucket '" + bucket + "'");
+	}
+
+	private static org.frontcache.guard.ratelimit.PaceSchedule schedule(String bucket) {
+		for (org.frontcache.guard.ratelimit.PaceSchedule schedule : org.frontcache.guard.ratelimit.GuardPaceRegistry.getSchedules())
+			if (bucket.equals(schedule.getBucket()))
+				return schedule;
+		throw new AssertionError("no live pace bucket '" + bucket + "'");
 	}
 
 	private static RequestContext requestContext(String url, final Cookie[] cookies) {

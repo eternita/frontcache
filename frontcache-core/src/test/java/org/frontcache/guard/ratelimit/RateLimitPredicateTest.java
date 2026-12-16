@@ -63,7 +63,7 @@ public class RateLimitPredicateTest {
 
 	@Test
 	public void aClientOverTheLimitMatchesAndCarriesRetryAfter() {
-		GuardRule rule = parser.parse("ip-flood | rate:3/1m | reject:429 Too Many Requests");
+		GuardRule rule = bound(parser, "ip-flood | rate:3/1m | reject:429 Too Many Requests");
 
 		for (int i = 0; i < 3; i++)
 			assertFalse("request " + (i + 1) + " is within the limit", rule.matches(toplevel("203.0.113.7")));
@@ -76,7 +76,7 @@ public class RateLimitPredicateTest {
 
 	@Test
 	public void eachClientHasItsOwnBudget() {
-		GuardRule rule = parser.parse("ip-flood | rate:2/1m | reject:429");
+		GuardRule rule = bound(parser, "ip-flood | rate:2/1m | reject:429");
 
 		rule.matches(toplevel("203.0.113.7"));
 		rule.matches(toplevel("203.0.113.7"));
@@ -89,7 +89,7 @@ public class RateLimitPredicateTest {
 	public void aDryRunRuleStillCounts() {
 		// dry-run is how a limit is sized before it enforces anything; one that did not count would
 		// measure nothing at all
-		GuardRule rule = parser.parse("shadow | rate:2/1m | reject:429 | dry-run");
+		GuardRule rule = bound(parser, "shadow | rate:2/1m | reject:429 | dry-run");
 
 		assertTrue(rule.isDryRun());
 		rule.matches(toplevel("203.0.113.7"));
@@ -103,8 +103,8 @@ public class RateLimitPredicateTest {
 	@Test
 	public void anIpv6ClientRotatingThroughItsSixtyFourIsOneClientUnderPrefix() {
 		// the how-to's "largest known gap": every request from a new address of one /64
-		GuardRule byAddress = parser.parse("v6-by-ip | rate:3/1m | reject:429");
-		GuardRule byNetwork = parser.parse("v6-by-prefix | rate:3/1m key=prefix | reject:429");
+		GuardRule byAddress = bound(parser, "v6-by-ip | rate:3/1m | reject:429");
+		GuardRule byNetwork = bound(parser, "v6-by-prefix | rate:3/1m key=prefix | reject:429");
 
 		int refusedByAddress = 0;
 		int refusedByNetwork = 0;
@@ -124,7 +124,7 @@ public class RateLimitPredicateTest {
 
 	@Test
 	public void prefixCountsAnIpv4TwentyFourAsOne() {
-		GuardRule rule = parser.parse("v4-net | rate:2/1m key=prefix | reject:429");
+		GuardRule rule = bound(parser, "v4-net | rate:2/1m key=prefix | reject:429");
 
 		assertFalse(rule.matches(toplevel("203.0.113.7")));
 		assertFalse(rule.matches(toplevel("203.0.113.8")));
@@ -134,7 +134,7 @@ public class RateLimitPredicateTest {
 
 	@Test
 	public void prefixWidthsAreTheRules() {
-		GuardRule rule = parser.parse("v4-net | rate:1/1m key=prefix:16,48 | reject:429");
+		GuardRule rule = bound(parser, "v4-net | rate:1/1m key=prefix:16,48 | reject:429");
 
 		assertFalse(rule.matches(toplevel("10.1.0.1")));
 		assertTrue("one /16", rule.matches(toplevel("10.1.200.1")));
@@ -145,8 +145,8 @@ public class RateLimitPredicateTest {
 	@Test
 	public void aPrefixRuleAndAnAddressRuleKeepTheirOwnCounters() {
 		// the docs' recipe: a looser per-network rule beside the per-address one
-		GuardRule perAddress = parser.parse("per-ip | rate:2/1m | reject:429");
-		GuardRule perNetwork = parser.parse("per-net | rate:4/1m key=prefix | reject:429");
+		GuardRule perAddress = bound(parser, "per-ip | rate:2/1m | reject:429");
+		GuardRule perNetwork = bound(parser, "per-net | rate:4/1m key=prefix | reject:429");
 
 		for (String address : new String[] { "203.0.113.1", "203.0.113.2", "203.0.113.3", "203.0.113.4" })
 		{
@@ -159,12 +159,12 @@ public class RateLimitPredicateTest {
 
 	@Test
 	public void aChangedKeyRebuildsTheCounter() {
-		GuardRule before = parser.parse("flood | rate:2/1m | reject:429");
+		GuardRule before = bound(parser, "flood | rate:2/1m | reject:429");
 		before.matches(toplevel("203.0.113.7"));
 		before.matches(toplevel("203.0.113.7"));
 		assertTrue(before.matches(toplevel("203.0.113.7")));
 
-		GuardRule after = new GuardRuleParser(Collections.<String>emptySet()).parse("flood | rate:2/1m key=prefix | reject:429");
+		GuardRule after = bound(new GuardRuleParser(Collections.<String>emptySet()), "flood | rate:2/1m key=prefix | reject:429");
 
 		assertFalse("counts of one keyspace mean nothing in another, so they reset", after.matches(toplevel("203.0.113.7")));
 		assertEquals(1, GuardRateLimiterRegistry.getLimiters().size());
@@ -173,11 +173,11 @@ public class RateLimitPredicateTest {
 
 	@Test
 	public void anUnchangedKeyKeepsItsCountsAcrossAReload() {
-		GuardRule before = parser.parse("flood | rate:2/1m key=prefix | reject:429");
+		GuardRule before = bound(parser, "flood | rate:2/1m key=prefix | reject:429");
 		before.matches(toplevel("203.0.113.7"));
 		before.matches(toplevel("203.0.113.8"));
 
-		GuardRule after = new GuardRuleParser(Collections.<String>emptySet()).parse("flood | rate:2/1m key=prefix | reject:429");
+		GuardRule after = bound(new GuardRuleParser(Collections.<String>emptySet()), "flood | rate:2/1m key=prefix | reject:429");
 
 		assertTrue("the network is still over its limit after the reload", after.matches(toplevel("203.0.113.9")));
 	}
@@ -188,7 +188,7 @@ public class RateLimitPredicateTest {
 	public void aLoadTimeProbeCountsNothing() {
 		// GuardRuleEngine calls rule.matches(probe) for redirect-loop detection and the exemption
 		// self-check; those synthetic requests must not spend a real client's budget
-		GuardRule rule = parser.parse("ip-flood | rate:1/1m | reject:429");
+		GuardRule rule = bound(parser, "ip-flood | rate:1/1m | reject:429");
 
 		RequestContext probe = toplevel("203.0.113.7");
 		probe.setGuardProbe();
@@ -203,7 +203,7 @@ public class RateLimitPredicateTest {
 	public void includesCountNothingUnderTheDefaultScope() {
 		// an include re-enters the engine carrying the ORIGINAL visitor's address, so metering them
 		// would spend a visitor's budget once per fragment of the page they asked for
-		GuardRule rule = parser.parse("ip-flood | rate:1/1m | reject:429");
+		GuardRule rule = bound(parser, "ip-flood | rate:1/1m | reject:429");
 
 		for (int i = 0; i < 10; i++)
 		{
@@ -216,7 +216,7 @@ public class RateLimitPredicateTest {
 
 	@Test
 	public void scopeAllCountsIncludesToo() {
-		GuardRule rule = parser.parse("all-traffic | rate:1/1m scope=all | reject:429");
+		GuardRule rule = bound(parser, "all-traffic | rate:1/1m scope=all | reject:429");
 
 		assertFalse(rule.matches(context("203.0.113.7", FCHeaders.COMPONENT_INCLUDE)));
 		assertTrue(rule.matches(context("203.0.113.7", FCHeaders.COMPONENT_INCLUDE)));
@@ -226,7 +226,7 @@ public class RateLimitPredicateTest {
 	public void anEarlierPredicateThatDoesNotMatchCountsNothing() {
 		// short-circuit evaluation is what scopes the counter: only requests the rest of the
 		// condition selected are ever metered
-		GuardRule rule = parser.parse("search-flood | uri~^/search ; rate:1/1m | reject:429");
+		GuardRule rule = bound(parser, "search-flood | uri~^/search ; rate:1/1m | reject:429");
 
 		for (int i = 0; i < 10; i++)
 		{
@@ -242,7 +242,7 @@ public class RateLimitPredicateTest {
 
 	@Test
 	public void anUnresolvableAddressIsNotMetered() {
-		GuardRule rule = parser.parse("ip-flood | rate:1/1m | reject:429");
+		GuardRule rule = bound(parser, "ip-flood | rate:1/1m | reject:429");
 
 		RequestContext noRequest = new RequestContext();
 		noRequest.setRequestType(FCHeaders.COMPONENT_TOPLEVEL);
@@ -259,26 +259,33 @@ public class RateLimitPredicateTest {
 	public void countsSurviveARuleReload() {
 		// otherwise an operator editing an unrelated rule during an attack hands every attacker a
 		// fresh window
-		GuardRule before = parser.parse("ip-flood | rate:2/1m | reject:429");
+		GuardRule before = bound(parser, "ip-flood | rate:2/1m | reject:429");
 		before.matches(toplevel("203.0.113.7"));
 		before.matches(toplevel("203.0.113.7"));
 
-		GuardRule after = parser.parse("ip-flood | rate:2/1m | reject:429"); // same file, re-read
+		GuardRule after = bound(parser, "ip-flood | rate:2/1m | reject:429"); // same file, re-read
 
 		assertTrue("the client is still over its limit after the reload", after.matches(toplevel("203.0.113.7")));
 	}
 
 	@Test
 	public void aChangedLimitRebuildsTheCounter() {
-		GuardRule before = parser.parse("ip-flood | rate:2/1m | reject:429");
+		GuardRule before = bound(parser, "ip-flood | rate:2/1m | reject:429");
 		before.matches(toplevel("203.0.113.7"));
 		before.matches(toplevel("203.0.113.7"));
 
-		GuardRule widened = parser.parse("ip-flood | rate:100/1m | reject:429");
+		GuardRule widened = bound(parser, "ip-flood | rate:100/1m | reject:429");
 
 		assertFalse("counts cannot be reinterpreted under a new limit, so they reset",
 				widened.matches(toplevel("203.0.113.7")));
 		assertEquals(1, GuardRateLimiterRegistry.getLimiters().size());
+	}
+
+	/** A rule as the engine runs it: parsed, then bound to its counter at load - the parser binds nothing. */
+	private static GuardRule bound(GuardRuleParser parser, String line) {
+		GuardRule rule = parser.parse(line);
+		rule.bindCounters();
+		return rule;
 	}
 
 	// ---- stand-in request ---------------------------------------------------------------------------

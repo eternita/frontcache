@@ -137,6 +137,22 @@ public class GuardRule {
 		return predicates;
 	}
 
+	/**
+	 * Binds the rule's counters to the process-wide registries - its {@code rate:} bucket's limiter and its
+	 * {@code pace:} bucket's schedule. The engine's, at load, for a rule it is about to run; never the parser's, because
+	 * a parse is also a check of a candidate file ({@code GuardRuleEngine.validate}, the console's Save, the portal),
+	 * and binding would rebuild a live bucket that file changes. Until bound a rule counts nothing. Idempotent.
+	 *
+	 * @throws GuardConfigException when a bucket cannot be allocated (max-total-slots) - the rule is skipped
+	 */
+	public void bindCounters()
+	{
+		for (GuardPredicate predicate : predicates)
+			if (predicate instanceof org.frontcache.guard.ratelimit.RateLimitPredicate)
+				((org.frontcache.guard.ratelimit.RateLimitPredicate) predicate).bindLimiter();
+		action.bindPaceSchedule();
+	}
+
 	public GuardAction getAction() {
 		return action;
 	}

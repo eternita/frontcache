@@ -59,18 +59,38 @@ public class RateLimitPredicate implements GuardPredicate {
 	}
 
 	/**
-	 * Resolves the bucket (defaulting to the rule name) and its limiter. Called by
-	 * {@code GuardRuleParser} once the rule name is known - the predicate factory does not know it.
+	 * Resolves the bucket (defaulting to the rule name). Called by {@code GuardRuleParser} once the rule name is known -
+	 * the predicate factory does not know it. Touches no limiter: a parse is also how a file is checked
+	 * ({@code GuardRuleEngine.validate}, the console's Save, the portal), and a check that looked a bucket up in the
+	 * process-wide registry would rebuild a live bucket whose limit, window or key the candidate file changes - the
+	 * live rule then counting in an array nothing reports.
 	 *
-	 * @return a predicate bound to its limiter
-	 * @throws org.frontcache.guard.GuardConfigException when the bucket cannot be allocated
+	 * @return an unbound predicate of the rule, which counts nothing until {@link #bindLimiter()}
 	 */
-	public RateLimitPredicate bind(String ruleName)
+	public RateLimitPredicate named(String ruleName)
 	{
-		RateLimitPredicate bound = new RateLimitPredicate(spec.withDefaultBucket(ruleName));
-		bound.limiter = GuardRateLimiterRegistry.limiter(bound.spec);
-		bound.ruleName = ruleName;
-		return bound;
+		RateLimitPredicate named = new RateLimitPredicate(spec.withDefaultBucket(ruleName));
+		named.ruleName = ruleName;
+		return named;
+	}
+
+	/**
+	 * Binds the predicate to its bucket's limiter in the process-wide registry - the engine's, at load
+	 * ({@code GuardRule.bindCounters}), and a test's. Idempotent.
+	 *
+	 * @throws org.frontcache.guard.GuardConfigException when the bucket cannot be allocated (max-total-slots)
+	 * @throws IllegalStateException                     on a predicate the parser did not name
+	 */
+	public void bindLimiter()
+	{
+		if (null == ruleName)
+			throw new IllegalStateException("a rate predicate is bound once its rule has named it: " + spec.getSource());
+		this.limiter = GuardRateLimiterRegistry.limiter(spec);
+	}
+
+	/** @return true once bound to a limiter - an unbound predicate counts nothing */
+	public boolean isBound() {
+		return null != limiter;
 	}
 
 	public String getBucket() {
