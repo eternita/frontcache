@@ -120,7 +120,9 @@ public class FC_Total extends FcCommand<Object> {
 			if (context.isWarmRequest() && !httpResponse.isCommitted())
 				httpResponse.setHeader(FCHeaders.X_FRONTCACHE_WARM_RESULT, WarmRequest.RESULT_FALLBACK);
 
-			if (null != webResponse)
+			// never over an answer already on its way - the container's error page (filter mode, sendError) or a response the
+			// failure left committed: the write would fail, and cost the client its connection
+			if (null != webResponse && !context.isOriginSentError() && !httpResponse.isCommitted())
 			{
 				FCUtils.applyFallbackHeaders(httpResponse, webResponse);
 				httpResponse.getOutputStream().write(webResponse.getContent());

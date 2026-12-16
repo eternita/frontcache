@@ -1519,6 +1519,12 @@ public class FrontCacheEngine {
 				fce.printStackTrace();
 			}
 
+			// filter mode: the application (or the container) answered with sendError - the container writes that answer
+			// once the chain returns, over a response closed to us. Writing our copy failed, and the fallback attempted
+			// after it cost the client its connection. The request line was written by the cache processor.
+			if (context.isOriginSentError())
+				return;
+
 			if (null != webResponse)
 			{
 				// include processor

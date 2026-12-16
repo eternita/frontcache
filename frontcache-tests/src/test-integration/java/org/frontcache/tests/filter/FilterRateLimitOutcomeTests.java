@@ -27,9 +27,9 @@ import org.junit.Test;
 /**
  * {@code rate: count-if=status:404} (2.16.0) in filter mode: {@code ratelimit-status-filter-e2e} on the filter node
  * counts the application's own 404s under /common/rate-status-filter/, read once {@code FrontCacheFilter} served them -
- * the same settle point as the standalone node's ({@code StandaloneRateLimitOutcomeTests}). The 404 is the application's
- * own ({@code not-found.jsp} sets it): a path the container itself answers 404 ({@code sendError}) fails the filter's
- * cacheable path and is served as a fallback in filter mode - which a {@code count-if=} rule rightly never counts.
+ * the same settle point as the standalone node's ({@code StandaloneRateLimitOutcomeTests}). The 404s are the container's,
+ * for a path nothing serves ({@code sendError}) - which, before 2.16.0, filter mode served as a fallback that no
+ * {@code count-if=} rule would count ({@code FilterSendErrorTests}).
  */
 public class FilterRateLimitOutcomeTests extends TestsBase {
 
@@ -49,7 +49,7 @@ public class FilterRateLimitOutcomeTests extends TestsBase {
 	@Test
 	public void fourOhFoursAreCountedAndTwoHundredsAreNot() throws Exception {
 		RateOutcomeE2e.assertFourOhFoursAreCountedAndTwoHundredsAreNot(client,
-				TestConfig.FRONTCACHE_FILTER_TEST_BASE_URI_LOOPBACK, "common/rate-status-filter/", "not-found.jsp");
+				TestConfig.FRONTCACHE_FILTER_TEST_BASE_URI_LOOPBACK, "common/rate-status-filter/", "missing");
 	}
 
 }

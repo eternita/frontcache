@@ -21,5 +21,14 @@ public interface FrontCacheHttpResponseWrapper extends HttpServletResponse {
 
 	public String getContentString();
 
+	/**
+	 * @return the status the application behind the filter answered with {@code sendError} - or the container, for a path
+	 *         nothing serves - or 0 when it did not. The container writes that answer (its error page) after the chain
+	 *         returns, and the response is closed to everything else: Frontcache must write nothing over it (2.16.0)
+	 */
+	public default int getErrorSent() {
+		return 0;
+	}
+
 
 }

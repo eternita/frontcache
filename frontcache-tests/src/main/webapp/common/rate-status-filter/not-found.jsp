@@ -1,1 +1,0 @@
-<% response.setStatus(404); %>rate-status-filter-not-found

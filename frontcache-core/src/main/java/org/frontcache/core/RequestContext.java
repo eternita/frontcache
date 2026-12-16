@@ -1088,6 +1088,7 @@ public class RequestContext extends ConcurrentHashMap<String, Object> {
         copy.remove(TLS_FINGERPRINT);
         copy.remove(GUARD_PENDING_COUNTS);
         copy.remove(TOPLEVEL_MISS);
+        copy.remove(ORIGIN_SENT_ERROR);
         copy.setRequestType(requestType);
         return copy;
     }
@@ -1100,6 +1101,7 @@ public class RequestContext extends ConcurrentHashMap<String, Object> {
 		copy.remove(GUARD_HELD_MILLIS);
 		copy.remove(GUARD_PENDING_COUNTS);
 		copy.remove(TOPLEVEL_MISS);
+		copy.remove(ORIGIN_SENT_ERROR);
 		copy.setRequestId(UUID.randomUUID().toString());
 
 		return copy;
@@ -1141,6 +1143,23 @@ public class RequestContext extends ConcurrentHashMap<String, Object> {
     public static final String GUARD_PENDING_COUNTS = "guardPendingCounts";
 
     private static final String TOPLEVEL_MISS = "ToplevelMiss";
+
+    private static final String ORIGIN_SENT_ERROR = "originSentError";
+
+    /**
+     * Filter mode: the application behind the filter answered with {@code sendError} - or the container did, for a path
+     * nothing serves (2.16.0). The container writes that answer after the chain returns, and the response is closed to
+     * anything else: the engine writes nothing, and no fallback is written over it. Before 2.16.0 the engine wrote its
+     * copy anyway, the write failed, a fallback was attempted over it, and the client lost its connection.
+     */
+    public void setOriginSentError(int status) {
+        set(ORIGIN_SENT_ERROR, Integer.valueOf(status));
+    }
+
+    /** @return true when the response is the container's - see {@link #setOriginSentError} */
+    public boolean isOriginSentError() {
+        return null != get(ORIGIN_SENT_ERROR);
+    }
 
     /**
      * Marks the answer as a miss: the cache was asked for a page it keeps for this client type, and the origin was
