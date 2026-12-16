@@ -57,7 +57,7 @@ ip-flood | rate:100/10s | reject:429 Too Many Requests | dry-run
 condition:
 
 ```
-rate:<limit>/<window> [bucket=<name>] [scope=<toplevel|all>]
+rate:<limit>/<window> [bucket=<name>] [scope=<toplevel|all>] [key=<key>] [count-if=<outcome>] [cost=request|origin-time|score:<name>]
 ```
 
 | Field | Meaning | Default |
@@ -66,6 +66,9 @@ rate:<limit>/<window> [bucket=<name>] [scope=<toplevel|all>]
 | `<window>` | `<n>s`, `<n>m`, `<n>h`; a bare unit means 1, so `/s` is `/1s`. Max `1h` | — |
 | `bucket=<name>` | counter namespace — rules naming the same bucket share one counter | the rule name |
 | `scope=` | `toplevel` counts client requests only; `all` also counts `<fc:include>` fragments | `toplevel` |
+| `key=` | what one counter is: an address, a network, a header's value… (§4.9–§4.11) | `ip` |
+| `count-if=` | count a request by **its answer**, after it was served: `status:<codes>` or `miss` (§4.12) | every request, on arrival |
+| `cost=` | what a counted request adds: `request` 1, `origin-time` the milliseconds the origin spent on it — the limit is then a time, `20s/1m` (§4.13) — or `score:<name>` the request's score, a sum of weighted signals (§4.14) | `request` |
 
 It is true on the request that would be the **`limit`+1-th** inside the current window, and on
 every further request until the window rolls over. The window is a fixed slot on a grid, not a
@@ -229,7 +232,8 @@ login-flood | uri~^/login\.htm$ ; method:POST ; rate:10/1m | reject:429 Slow dow
 Ten attempts a minute is generous for a human and hopeless for a stuffing script. Two things
 worth knowing before you tighten it further: an office behind one NAT address shares the
 budget, and Frontcache never reads a cookie's *value*, so this cannot be scoped per account —
-it is per address, and only per address.
+it is per address, and only per address. If your login answers a wrong password with a 401 or
+403, count those instead and leave successful logins alone (§4.12).
 
 ### 4.4 The crawler you want to slow down, not block
 
@@ -302,7 +306,9 @@ have 30 + 30.
 
 **Every rule naming one bucket must declare the same limit and window.** They are one counter
 array, sized once; a second rule asking for different numbers rebuilds it — the last one loaded
-wins and the counts reset each time the rules load.
+wins and the counts reset each time the rules load. The same holds for `key=` (§4.9), and that
+one is checked: a rule counting a bucket by another key than the first rule naming it is refused
+at load.
 
 ### 4.6 Enforce one limit while measuring a tighter one
 
@@ -369,6 +375,259 @@ inner-flood | rate:200/10s scope=all | reject:429 Too Many Requests
 On that node, list the sibling edge in `front-cache.client-ip.trusted-proxies` — a Frontcache
 node passes the original visitor's address on, and it is honoured only from a trusted peer, so
 without it every fragment counts against the sibling's own address instead of the visitor's.
+
+### 4.9 A client rotating addresses: count the network
+
+A client holding an IPv6 `/64` — a normal residential or cloud allocation — owns eighteen
+quintillion addresses and can send every request from a new one. Counted per address, it is
+never counted twice (§9). Since 2.16.0 a rule can count the network instead, with `key=prefix`:
+an IPv4 `/24`, an IPv6 `/64`.
+
+```
+ip-flood  | rate:100/10s             | reject:429 Too Many Requests
+net-flood | rate:1000/10s key=prefix | reject:429 Too Many Requests
+```
+
+| # | Request from | `ip-flood` count | `net-flood` count (`2001:db8:5:6::/64`) | Result |
+| --- | --- | --- | --- | --- |
+| 1 | `2001:db8:5:6::1` | 1 | 1 | 200 |
+| 2 | `2001:db8:5:6::2` | 1 | 2 | 200 |
+| … | a new address each time | 1 | … | 200 |
+| 1000 | `2001:db8:5:6::3e8` | 1 | 1000 | 200 |
+| 1001 | `2001:db8:5:6::3e9` | 1 | 1001 | **429** |
+| 1002 | `2001:db8:5:7::1` | 1 | 1 (another `/64`) | 200 |
+
+**Keep the per-address rule, and make the network's looser.** On IPv6 a `/64` is one subscriber,
+so the second rule could be as tight as the first. On IPv4 a `/24` is not: an office, a
+university or a mobile carrier's gateway puts hundreds of people behind one network, and a `/24`
+limit as tight as the per-address one refuses all of them because of one. A looser network
+rule beside the per-address one stops the rotator without touching them — and ships `dry-run`
+first, like every rule (§3, step 3), so the dry run shows which networks it would have caught.
+
+**Other widths**: `key=prefix:<v4>,<v6>` — `prefix:24,48` for a provider that hands out `/48`s,
+`prefix:16,64` for a much wider IPv4 brake. IPv4 takes 16 to 32 bits, IPv6 32 to 128.
+
+What else to know:
+
+- **`pace:` takes the same key** — `pace:2/1s key=prefix` gives a network one schedule.
+- **The 429 and the log line are as for an address rule**: `Retry-After` is the network's window,
+  and the log's `<rule>#<address>` names the address of the request that was refused, not the
+  network (§6).
+- **A plugin is told both**: the `ratelimit.exceeded` event's `clientKey` is the address that
+  crossed the limit, `keyKind` is `prefix` and `keyNetwork` the network, as CIDR.
+- **Changing a rule's key resets its counts** at the next `reload-guard-rules`, as changing its
+  limit or window does.
+- **The holds stay per address**: `delay:` and `pace:` are bounded per client address by
+  `max-held-per-client`, whatever the rule counts by.
+
+### 4.10 One budget per API key, per session, per browser
+
+Counting by address is wrong in two opposite ways for some traffic. An API called from a
+customer's fleet of servers comes from many addresses with one key; an office or a mobile
+carrier puts many people behind one address. Since 2.16.0 a rule can count by something the
+client sends:
+
+```
+api-budget   | uri~^/api/ ; rate:1000/1h key=header:X-Api-Key | reject:429 Too Many Requests
+api-per-ip   | uri~^/api/ ; rate:3000/1h                       | reject:429 Too Many Requests
+cart-session | uri~^/cart ; rate:30/1m key=cookie:JSESSIONID    | reject:429 Too Many Requests
+nat-friendly | client-type:nohuman ; rate:3/10m key=ip-ua       | challenge presence
+```
+
+| # | Request | `X-Api-Key` | `api-budget` count | Result |
+| --- | --- | --- | --- | --- |
+| 1–1000 | from 40 servers of one customer | `k-acme` | 1000 | 200 |
+| 1001 | from a 41st | `k-acme` | 1001 | **429** |
+| 1002 | from the same server | `k-globex` | 1 | 200 — another key's budget |
+| 1003 | without the header | — | the address's count | 200, until the address has sent 1000 |
+
+- **`key=header:<name>`** counts each value of the header; the name is case-insensitive, the
+  value exact. **`key=cookie:<name>`** each value of the cookie (the first sent under the name;
+  the name is case-sensitive). **`key=ip-ua`** each address and User-Agent together.
+- **A request without the value** — no header, an empty one, no cookie — is counted **by its
+  address**, in the same bucket. Leaving the header off is never the way out of the rule.
+- **The client chooses the value, so it can rotate it.** A new API key per request is a new
+  counter per request. A key is worth counting by only when your origin validates it — refused
+  keys then fail at the origin — and the per-address rule beside it (`api-per-ip` above) still
+  counts the client that invents keys. A client cannot spend another's budget without knowing
+  their value, i.e. their credential. A User-Agent is anyone's to choose: `ip-ua` is for being
+  fair to people behind one address, never as the only rule.
+- **The value is never written down.** It is hashed into the counter and nothing else: the log
+  line still reads `<rule>#<address>`, the `ratelimit.exceeded` event names the address with
+  `keyKind` `header` / `cookie` / `ip-ua`, and no metric is labelled by it. The console and
+  `get-guard-rules` show the rule as written — the header's name, never a value.
+- **Client requests only**: these keys refuse `scope=all` — an include re-enters the engine with
+  a copy of its page's request, which is not something a counter should depend on.
+- **Per node**, like every limit: behind *N* nodes divide the limit by *N* (§5.2 of the guard
+  reference).
+
+### 4.11 A tool rotating through a proxy pool: count its TLS stack
+
+A scraper behind a residential proxy pool sends each request from an address in another network,
+so neither `key=ip` nor `key=prefix` counts it twice. What does not change from request to request
+is its TLS stack — the JA4 fingerprint your TLS terminator forwards (guard reference §4.5). Since
+2.16.0 a rule can count by it, with `key=ja4`, **for the stacks the rule's own `ja4` predicate
+names**:
+
+```
+# conf/lists/ja4-tools.txt - the stacks of tools you found in the request log, one pattern per line
+tool-budget | ja4:@lists/ja4-tools.txt ; rate:60/1m key=ja4 | reject:429 Too Many Requests
+old-tls     | ja4:t12* ; uri~^/api/ ; rate:300/1m key=ja4    | reject:429 Too Many Requests
+```
+
+| # | Request from | JA4 | `tool-budget` count | Result |
+| --- | --- | --- | --- | --- |
+| 1–60 | 60 addresses in 60 networks | a listed tool's | 60 | 200 |
+| 61 | a 61st | the same | 61 | **429** |
+| 62 | the same address | another listed tool's | 1 | 200 — another stack's budget |
+| 63 | anyone | a browser's (not listed) | — | 200 — the rule does not match |
+
+- **Only beside a positive `ja4` predicate** — `ja4:<pattern>`, `ja4:@<list>` or `ja4~<regex>`;
+  a rule with `key=ja4` and none is refused at load. Everyone on one browser build shares one
+  fingerprint, so `key=ja4` alone would count a site's Chrome users as one client. Name the
+  stacks precisely: `ja4~^t13d` names every current browser, and would count them all as one.
+- **A request without a trusted fingerprint is not counted** — the rule's `ja4` predicate has no
+  answer, so the rule does not match (guard reference §4.5): a plain-HTTP request, an include, a
+  node whose terminator does not fingerprint, and a client that sent the header itself to a node
+  that does not trust it as a proxy.
+- **The 429, the log line and the event are as for an address rule**: the log's
+  `<rule>#<address>` and the `ratelimit.exceeded` event's `clientKey` name the address of the
+  request that crossed the limit, `keyKind` is `ja4`. The fingerprint is in the rule, not in them.
+- **Client requests only**: `scope=all` is refused, as for §4.10's keys.
+- **`pace:` takes it too** — `ja4:@lists/ja4-tools.txt | pace:1/1s key=ja4` gives a listed stack one
+  schedule across every address it uses; the holds stay bounded per address.
+- **A tool can change its stack** — curl-impersonate and uTLS exist to present a browser's. The
+  key counts a tool that does not bother; keep the per-address rules beside it.
+
+### 4.12 Count what the answer was: 404 walks, refused logins, cache-busting
+
+Every counter above is fed by a request **arriving**. Some clients are told apart only by what
+they were **answered**: a scanner walking `/wp-admin`, `/.env`, `/backup.zip` collects 404s; a
+stuffing script collects 401s; a crawler appending a random query string to every URL turns
+every cached page into a cache miss. Since 2.16.0 a rule can count those answers instead:
+
+```
+scanner      | rate:20/1m count-if=status:404                                   | reject:403 Forbidden | trap
+stuffing     | uri~^/login ; method:POST ; rate:10/10m count-if=status:401,403  | challenge turnstile
+cache-buster | client-type:bot ; rate:60/1m count-if=miss                       | delay:2s
+```
+
+| # | Request | Answer | `scanner` count | Result |
+| --- | --- | --- | --- | --- |
+| 1–50 | pages that exist | 200 | 0 | 200 — a 200 is never counted |
+| 51–70 | 20 paths that do not | 404 | 20 | 404, from your origin |
+| 71 | `GET /` | — | 20 | **403** — refused whatever it asks for, until the window ends |
+
+- **`count-if=status:<s>[,<s>…]`** — codes from 200 to 499, or a class: `4xx`, `3xx`, `2xx`.
+  A **5xx is refused** at load: counting the origin's failures against its clients would refuse
+  everyone during an outage. **`count-if=miss`** — the cache was asked for a page it keeps for
+  this client type, and did not have it. A hit, a stale page served while it refreshes, and a
+  page that is dynamic for the client (`maxage=0`, or cached for bots only) are never misses; a
+  request that is never cached (a POST) is never one either.
+- **The limit is the answers a client may have**, and the request after them is refused,
+  whatever it would have been — `rate:20/1m count-if=status:404` lets a scanner have 20 404s.
+  The predicate reads the counter when the request arrives; the request is counted once it was
+  served.
+- **Only answers the client was served count.** A refusal, redirect or challenge the guard wrote
+  — this rule's own `reject:403` included — is never counted, so a refusal never extends itself.
+  A fallback served while the origin fails is not counted either: that is not the client's answer.
+- **A client that hangs up after the headers is still counted.**
+- **The counter lags by what is in flight.** Requests already on their way when the client
+  reaches the limit are served: a scanner with 50 connections open can have up to ~70 404s on a
+  `20/1m` rule. Keep an arrival rule (§4.1) beside an answer rule — it caps the rate, the answer
+  rule catches the client whose answers give it away.
+- **A bucket counts one thing**: rules sharing `bucket=` must have the same `count-if=` (or none);
+  a mismatch is refused at load, naming both rules. Changing a rule's `count-if=` resets its
+  counts.
+- **Client requests only** — `scope=all` is refused.
+- **The rest is as for any rate rule**: `key=` applies (`count-if=status:401 key=prefix`), the
+  log line reads `<rule>#<address>`, the 429 carries `Retry-After`, `dry-run` counts and refuses
+  nothing, and the `ratelimit.exceeded` event names the address whose answer took it over the
+  limit, with `counts` = `status` or `miss` — published after that answer was served.
+- **Per node**, like every limit (§5.2 of the guard reference): a node counts the answers it
+  served.
+
+### 4.13 Charge by what a request costs the origin
+
+A request counter treats a cached page and a ten-second search alike. Since 2.16.0 a rule can
+add up what each request **cost the origin** instead, and the limit is then a time:
+
+```
+heavy         | uri~^/search ; rate:20s/1m cost=origin-time          | reject:429 Slow down
+bot-budget    | client-type:bot ; rate:2m/10m cost=origin-time        | delay:2s
+miss-budget   | client-type:bot ; rate:30s/1m count-if=miss cost=origin-time | reject:429 Slow down
+```
+
+| # | Request | Origin time | `heavy` total | Result |
+| --- | --- | --- | --- | --- |
+| 1–100 | searches served from the cache | 0 | 0 | 200 — a hit costs the origin nothing |
+| 101–108 | searches that reach the origin, 2.5 s each | 20 s | 20 s | 200 |
+| 109 | any search | — | 20 s | **429** until the minute ends |
+
+- **The limit is written as a time**: `500ms`, `20s`, `2m` — at most `17m28s` (the counter counts
+  milliseconds in 20 bits). A bare number with `cost=origin-time` is refused (`20` would be 20 ms),
+  and so is a time without it.
+- **Origin time is summed over everything the client waited for**: the page's own fetch and every
+  include fetched for it — four includes taking 2 s each, in parallel, cost 8 s. A cache hit adds
+  nothing; an origin call under a millisecond adds 1 ms. An async include (the client does not
+  wait for it) and a soft refresh (background work any visitor would have caused) add nothing, and
+  neither does the time a `delay:` held the request.
+- **It is the command latency** the realtime monitor shows. Standalone, a request passed through to
+  the origin (a POST, a dynamic URL) is timed to the origin's response headers; in filter mode, the
+  application's whole run behind the filter.
+- **With `count-if=`** only the matching answers' time is added: `count-if=miss cost=origin-time`
+  is what a client's misses cost.
+- **Everything else is as §4.12**: counted after the request was served, so the request after the
+  limit is refused and the requests in flight are served; a fallback adds nothing (an origin timing
+  out is not the client's cost); a client that hangs up is charged what it cost; client requests
+  only; one kind of amount per `bucket=`. The `ratelimit.exceeded` event says `counts` =
+  `origin-time`, and its `limit` is then milliseconds.
+
+### 4.14 Count how suspicious a client's traffic is: `cost=score:`
+
+A guard **score** (since 2.16.0, [guard-getting-started.md](guard-getting-started.md) §4.8) is
+the sum of the weights of the `score` rules a request matched — signals that decide nothing on
+their own. `score:<name>>=<n>` decides on one request's score. `cost=score:<name>` asks the slower
+question: how much suspicious traffic has this client sent? Each request adds its score instead of 1:
+
+```
+s-impostor | client-type:impostor                 | score suspicion +3
+s-dc       | client-ip:@lists/datacenter.txt      | score suspicion +2
+s-no-lang  | !header:Accept-Language              | score suspicion +2
+
+pair       | score:suspicion>=4                                     | challenge pow
+suspicious | score:suspicion>=2 ; rate:40/10m cost=score:suspicion   | challenge pow
+```
+
+| # | Request (one client, on a datacenter address) | Score | `suspicious` total | Result |
+| --- | --- | --- | --- | --- |
+| 1–20 | pages, each with `Accept-Language` | 2 | 40 | 200 — under `pair`'s 4, and at the window's 40 |
+| 21 | a page | 2 | 42 | **challenged** until the ten minutes end |
+| 22 | a page with no `Accept-Language` | 4 | — | **challenged** by `pair`, on its own |
+
+- **It counts on arrival**, like a plain `rate:` — the score is known when the request reaches the
+  rule, because the parser keeps every `score` rule above every rule reading its score (a reader
+  above one, or of a score nothing above it adds to, is refused at load). Over is **above** the
+  limit, as for requests: 40 allowed, the request taking the total past 40 refused.
+- **A request that scored nothing adds nothing** — and writes nothing to the counter, so it never
+  takes another client's slot. A client over its window has every request refused until the window
+  ends, as with any `rate:` — the ones that scored nothing too. To refuse only its suspicious
+  requests, put `score:<name>>=<n>` before the `rate:` in the condition, as `suspicious` does: a
+  request below the threshold never reaches the counter.
+- **This is where one weak signal can add up** — a datacenter address browsing (2 a page) reaches
+  40 on its 21st page in ten minutes. That is the question this form asks; when a signal must never
+  act alone, read it only through `score:<name>>=<n>`, or start the window's condition with a
+  threshold no single signal reaches.
+- **`key=` works as everywhere**: `key=prefix` sums a network's score. `count-if=` is refused beside
+  it (a score is known on arrival, not after the answer), and so is `scope=all` (only a client's own
+  requests are scored). One counting form per `bucket=`.
+- **It explains the request, not the total**: the refusal's request-log line names the signals that
+  scored *this* request (`s-dc:scored,suspicious:challenged`) and its failed-requests reason the
+  request's score (`suspicious#203.0.113.7#score:suspicion=2`) — the counter keeps a sum, not who
+  added to it. `ratelimit.exceeded` says `counts` = `score`, and its `limit` is a score total.
+- **Size it in dry-run** like any limit: the signals enforced (they decide nothing), the window
+  `| dry-run`, and its lines show what it would have refused. Per node, like every limit: divide by
+  the node count behind a load balancer.
 
 ---
 
@@ -471,7 +730,8 @@ refused with the flood, and then through the CDN. Chapter 14 does the same for s
 The reason field is `<rule>#<address>` — **the address the limiter actually counted**. It is
 recorded because the limiter's resolution (trusted proxies only) and the log's own client-IP
 column can legitimately differ, and "which address was counted?" is the first question anyone
-debugging a 429 asks. A dry-run match writes the same line shape with the reason
+debugging a 429 asks. For a `key=prefix` rule (§4.9) it is the address of the refused request,
+inside the network that was counted. A dry-run match writes the same line shape with the reason
 `search-flood:dry-run`, disposition `dry-run` and status `0`; there the address to read is the
 log's client-IP column.
 
@@ -561,14 +821,26 @@ limiter actually buys is where people get hurt.
 
 - **Distributed attacks.** Ten thousand hosts under a `100/10s` limit are permitted 100 000
   requests per 10 s. This stops one loud client, not a botnet.
-- **Address rotation, and IPv6 especially.** One address is one counter, with no subnet
-  grouping — so a shared-NAT office is never limited because of one user behind it, and a
-  client holding an IPv6 `/64` (a normal residential or cloud allocation) can send every
-  request from a different address and never be counted twice. Rotating IPv4 proxy pools do the
-  same. This is the largest known gap, and it is a deliberate trade.
+- **Address rotation across networks.** By default one address is one counter, with no subnet
+  grouping — so a shared-NAT office is never limited because of one user behind it. A client
+  rotating inside its own network — an IPv6 `/64` above all — is counted once by a rule with
+  `key=prefix` (§4.9, since 2.16.0), which closes the IPv6 half of what used to be the largest
+  known gap. What remains: a rotating proxy pool spread over many unrelated networks is still
+  many clients, each under the limit — unless its TLS stack is one a rule names, which
+  `key=ja4` counts as one client (§4.11) — and a `/24` limit loose enough for an office lets a
+  rotator inside it through.
 - **Slow, expensive requests.** One query per second that each cost the origin two seconds is
   invisible to a request *counter*. That is a concurrency limit, and it is what the circuit
-  breakers in [resilience-command-flow.md](resilience-command-flow.md) are for.
+  breakers in [resilience-command-flow.md](resilience-command-flow.md) are for. What a counter
+  *can* see since 2.16.0 is the answer and its cost: a client collecting 404s, refused logins or
+  cache misses is counted by them (§4.12), and one whose requests are expensive by the origin time
+  they took (§4.13) — a few requests late: the requests already in flight when it reaches the
+  limit are served. Many slow requests at once from one client are still not limited until they
+  finish.
+- **Telling a bot from a person.** A counter counts; it does not judge. A score (§4.14) adds up
+  signals you chose — a datacenter address, a missing header, a browser's name without a browser's
+  headers — and is as good as they are: a scraper sending a real browser's headers from a home
+  address scores nothing.
 - **Bursts across a window boundary.** Up to `2 × limit` in a short span, by construction
   (§4.7).
 - **Anything content-based** — injection, payload inspection, credential validity. Not a WAF.

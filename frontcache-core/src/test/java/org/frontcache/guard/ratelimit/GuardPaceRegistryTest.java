@@ -81,6 +81,18 @@ public class GuardPaceRegistryTest {
 	}
 
 	@Test
+	public void aChangedKeyRebuildsTheSchedule() {
+		PaceSchedule first = GuardPaceRegistry.schedule(spec(2, 1000, 0, 10_000));
+		assertEquals("ip", first.getKey());
+		assertSame(first, GuardPaceRegistry.schedule(spec(2, 1000, 0, 10_000)));
+
+		PaceSchedule rebuilt = GuardPaceRegistry.schedule(new PaceSpec(2, 1000, 0, 10_000, "crawl", true, RateKey.prefix(24, 64)));
+		assertNotSame("schedules of one keyspace mean nothing in another", first, rebuilt);
+		assertEquals("prefix", rebuilt.getKey());
+		assertSame(rebuilt, GuardPaceRegistry.schedule(new PaceSpec(2, 1000, 0, 10_000, "crawl", true, RateKey.prefix(24, 64))));
+	}
+
+	@Test
 	public void aBucketNoRuleNamesIsReleased() {
 		GuardPaceRegistry.schedule(spec(2, 1000, 0, 10_000));
 		GuardPaceRegistry.retain(Collections.singleton("crawl"));

@@ -16,6 +16,7 @@
 package org.frontcache.guard.ratelimit;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -50,8 +51,11 @@ public class RateLimitRuleParsingTest {
 		GuardRateLimiterRegistry.reset();
 	}
 
+	/** Parsed and bound, as the engine loads a rule - the registry assertions below are about a loaded file. */
 	private GuardRule parse(String line) {
-		return parser.parse(line);
+		GuardRule rule = parser.parse(line);
+		rule.bindCounters();
+		return rule;
 	}
 
 	private static RateLimitSpec specOf(GuardRule rule) {
@@ -113,11 +117,156 @@ public class RateLimitRuleParsingTest {
 	}
 
 	@Test
+	public void parsingBindsNoCounter() {
+		// a parse is also a check of a candidate file (validate(), the console's Save, the portal): one that looked its
+		// bucket up would rebuild a live bucket whose limit, window or key the file changes
+		GuardRule live = parse("flood | rate:2/1m | reject:429");
+		GuardRule checked = new GuardRuleParser(Collections.<String>emptySet()).parse("flood | rate:5/1m key=prefix | reject:429");
+
+		assertEquals(1, GuardRateLimiterRegistry.getLimiters().size());
+		WindowLimiter limiter = GuardRateLimiterRegistry.getLimiters().iterator().next();
+		assertEquals("the live bucket keeps its limit", 2, limiter.getLimit());
+		assertEquals("and its key", "ip", limiter.getKey());
+		assertTrue(((RateLimitPredicate) live.getPredicates().get(0)).isBound());
+		assertTrue("a checked rule is not bound", !((RateLimitPredicate) checked.getPredicates().get(0)).isBound());
+	}
+
+	@Test
 	public void rulesSharingABucketShareOneCounter() {
 		parse("a | uri~^/x ; rate:5/10s bucket=shared | reject:429");
 		parse("b | uri~^/y ; rate:5/10s bucket=shared | reject:429");
 
 		assertEquals(1, GuardRateLimiterRegistry.getLimiters().size());
+	}
+
+	// ---- key= (2.16.0) -------------------------------------------------------------------------------
+
+	@Test
+	public void theKeyIsTheAddressUnlessTheRuleNamesOne() {
+		assertSame(RateKey.ADDRESS, specOf(parse("r | rate:10/1m | reject:429")).getKey());
+		assertSame(RateKey.ADDRESS, specOf(parse("s | rate:10/1m key=ip | reject:429")).getKey());
+		assertEquals(RateKey.prefix(24, 64), specOf(parse("t | rate:10/1m key=prefix | reject:429")).getKey());
+		assertEquals(RateKey.prefix(22, 56),
+				specOf(parse("u | rate:10/1m bucket=v scope=all key=prefix:22,56 | reject:429")).getKey());
+	}
+
+	@Test
+	public void theConditionShowsTheKeyAsWritten() {
+		assertEquals("uri~^/x ; rate:20/10s key=prefix:22,56",
+				parse("r | rate:20/10s key=prefix:22,56 ; uri~^/x | reject:429").getCondition());
+	}
+
+	@Test
+	public void theClientChosenKeysAreParsed() {
+		assertEquals(RateKey.parse("ip-ua", "x"), specOf(parse("a | rate:3/10m key=ip-ua | reject:429")).getKey());
+		assertEquals(RateKey.parse("header:X-Api-Key", "x"),
+				specOf(parse("b | uri~^/api/ ; rate:1000/1h key=header:X-Api-Key | reject:429")).getKey());
+		assertEquals(RateKey.parse("cookie:sid", "x"), specOf(parse("c | rate:30/1m key=cookie:sid | reject:429")).getKey());
+		assertEquals("the condition names the header, as written",
+				"uri~^/api/ ; rate:1000/1h key=header:X-Api-Key", parse("d | uri~^/api/ ; rate:1000/1h key=header:X-Api-Key | reject:429").getCondition());
+	}
+
+	@Test
+	public void aClientChosenKeyCountsClientRequestsOnly() {
+		for (String key : new String[] { "ip-ua", "header:X-Api-Key", "cookie:sid" })
+			expectRefused("r | rate:10/1m scope=all key=" + key + " | reject:429", "scope=all is refused");
+		expectRefused("r | ja4:t13* ; rate:10/1m scope=all key=ja4 | reject:429", "scope=all is refused");
+		assertTrue("an address or a network may count includes",
+				!specOf(parse("n | rate:10/1m scope=all key=prefix | reject:429")).isToplevelOnly());
+	}
+
+	@Test
+	public void aHeadersNameIsOneKeyWhateverItsCase() {
+		parse("one | rate:10/1m bucket=api key=header:X-Api-Key | reject:429");
+		parse("two | rate:10/1m bucket=api key=header:x-api-key | reject:429");
+		assertEquals(1, GuardRateLimiterRegistry.getLimiters().size());
+		assertEquals("header:x-api-key", GuardRateLimiterRegistry.getLimiters().iterator().next().getKey());
+		expectRefused("three | rate:10/1m bucket=api key=header:X-Other | reject:429", "a bucket has one key");
+	}
+
+	@Test
+	public void aRepeatedOrUnknownKeyIsRefused() {
+		expectRefused("r | rate:10/1m key=prefix key=ip | reject:429", "repeated");
+		expectRefused("r | rate:10/1m key=JA4 | reject:429", "unknown key");
+		expectRefused("r | rate:10/1m key= | reject:429", "unknown key");
+		expectRefused("r | rate:10/1m key=prefix:8,64 | reject:429", "IPv4 prefix");
+	}
+
+	@Test
+	public void rulesSharingABucketMustShareItsKey() {
+		parse("per-ip | rate:10/1m bucket=shared | reject:429");
+		parse("also-ip | rate:10/1m bucket=shared key=ip | reject:429");
+
+		expectRefused("per-net | rate:10/1m bucket=shared key=prefix | reject:429", "rule 'per-ip'");
+		expectRefused("wider | rate:10/1m bucket=shared key=prefix:16,48 | reject:429", "a bucket has one key");
+		assertEquals(1, GuardRateLimiterRegistry.getLimiters().size());
+		assertEquals("a refused line never rebuilds the bucket", "ip",
+				GuardRateLimiterRegistry.getLimiters().iterator().next().getKey());
+	}
+
+	@Test
+	public void aRuleNamedTwiceIsOneBucketWithOneKey() {
+		parse("dup | rate:10/1m | reject:429");
+		expectRefused("dup | rate:10/1m key=prefix | reject:429", "a bucket has one key");
+	}
+
+	@Test
+	public void aRefusedLineClaimsNoBucket() {
+		// the first line naming the bucket fails a later check - the second, with another key, is the bucket's first
+		expectRefused("first | rate:10/1m bucket=b key=prefix | allow | trap", "trap");
+		assertEquals(RateKey.ADDRESS, specOf(parse("second | rate:10/1m bucket=b | reject:429")).getKey());
+	}
+
+	@Test
+	public void aBucketsKeyIsPerFile() {
+		parse("r | rate:10/1m | reject:429");
+		// the next load is a new parser: an operator changing a rule's key is a reload, not a clash
+		RateLimitSpec spec = ((RateLimitPredicate) new GuardRuleParser(Collections.<String>emptySet())
+				.parse("r | rate:10/1m key=prefix | reject:429").getPredicates().get(0)).getSpec();
+		assertEquals(RateKey.prefix(24, 64), spec.getKey());
+	}
+
+	@Test
+	public void aPaceBucketAndARateBucketOfOneNameAreTwo() {
+		parse("crawl | rate:10/1m | reject:429");
+		GuardRule pace = parse("paced | uri~^/x | pace:1/1s bucket=crawl key=prefix");
+		assertEquals(RateKey.prefix(24, 64), pace.getAction().getPace().getKey());
+		expectRefused("paced-too | uri~^/y | pace:1/1s bucket=crawl", "pace bucket 'crawl'");
+	}
+
+	// ---- key=ja4 (2.16.0, K3) -----------------------------------------------------------------
+
+	@Test
+	public void ja4CountsOnlyBesideAPositiveJa4Predicate() {
+		assertEquals(RateKey.parse("ja4", "x"),
+				specOf(parse("tools | ja4:t13d1715h2_5b57614c22b0_* ; rate:60/1m key=ja4 | reject:429")).getKey());
+		assertEquals("the condition shows the key, after the predicate that names the stacks",
+				"ja4:t12* ; rate:60/1m key=ja4", parse("old-tls | rate:60/1m key=ja4 ; ja4:t12* | reject:429").getCondition());
+		assertEquals(RateKey.JA4, specOf(parse("regex | ja4~^t12 ; uri~^/api/ ; rate:60/1m key=ja4 | reject:429"))
+				.getKey().kind());
+		assertEquals(RateKey.JA4, specOf(parse("dry | ja4:t12* ; rate:60/1m key=ja4 | reject:429 | dry-run")).getKey().kind());
+
+		// alone it counts every visitor on one browser build as one client
+		expectRefused("alone | rate:60/1m key=ja4 | reject:429", "without a ja4 predicate");
+		expectRefused("other | uri~^/api/ ; rate:60/1m key=ja4 | reject:429", "rule 'other' counts by key=ja4");
+		expectRefused("negated | !ja4:t13* ; rate:60/1m key=ja4 | reject:429", "everyone on one browser build");
+	}
+
+	@Test
+	public void aPaceByJa4NeedsAPositiveJa4PredicateToo() {
+		GuardRule pace = parse("tool-pace | ja4:t12* | pace:1/1s key=ja4 else reject:429");
+		assertEquals(RateKey.JA4, pace.getAction().getPace().getKey().kind());
+		assertTrue("the action shows the key", pace.getAction().getPace().toString().contains("key=ja4"));
+
+		expectRefused("crawl | client-type:bot | pace:2/1s key=ja4", "without a ja4 predicate");
+		expectRefused("not-a-tool | !ja4~^t13 | pace:2/1s key=ja4", "without a ja4 predicate");
+	}
+
+	@Test
+	public void aRefusedJa4RuleClaimsNoBucket() {
+		expectRefused("alone | rate:60/1m bucket=tools key=ja4 | reject:429", "without a ja4 predicate");
+		parse("per-ip | rate:60/1m bucket=tools | reject:429");
+		expectRefused("by-stack | ja4:t12* ; rate:60/1m bucket=tools key=ja4 | reject:429", "a bucket has one key");
 	}
 
 	@Test

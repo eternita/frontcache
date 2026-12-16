@@ -76,7 +76,9 @@ import org.frontcache.guard.GuardHold;
 import org.frontcache.guard.GuardOutcome;
 import org.frontcache.guard.GuardRule;
 import org.frontcache.guard.GuardRuleEngine;
+import org.frontcache.guard.GuardScores;
 import org.frontcache.guard.GuardStep;
+import org.frontcache.guard.ratelimit.OutcomeCounts;
 import org.frontcache.core.FCUtils;
 import org.frontcache.core.ApacheFcHttpClient;
 import org.frontcache.core.FcHttpClient;
@@ -1333,7 +1335,7 @@ public class FrontCacheEngine {
 		GuardOutcome guardOutcome = guardRuleEngine.evaluate(context);
 
 		// the request log's guard column: every line this request writes names the rules that matched it
-		context.setGuardSummary(guardOutcome.logSummary());
+		context.setGuardSummary(GuardScores.withContributors(context, guardOutcome.logSummary()));
 
 		// dry-run rules only observe: they are logged, then the request carries on (and its own request-log line
 		// names them)
@@ -1342,7 +1344,7 @@ public class FrontCacheEngine {
 			// a dry run holds nothing; its line's runtime is the hold enforcing it would add
 			logGuardAction(context, dryRunRule.logReason(context, true), 0, GuardAction.DISPOSITION_DRY_RUN, false,
 					guardOutcome.dryRunHoldMillis(dryRunRule, context));
-			CoreEvents.guardMatched(context, dryRunRule.getName(), GuardAction.DISPOSITION_DRY_RUN, 0);
+			CoreEvents.guardMatched(context, dryRunRule, GuardAction.DISPOSITION_DRY_RUN, 0, 0);
 		}
 
 		// answered now, its answer held, held then served (released into the top of this method), or served now - and,
@@ -1354,8 +1356,25 @@ public class FrontCacheEngine {
 		return;
 	}
 
-	/** A request the guard let through: a plugin's path, or cache and origin. */
+	/**
+	 * A request the guard let through: a plugin's path, or cache and origin - and, after it, the deferred {@code rate:}
+	 * counts ({@code count-if=}, 2.16.0) the guard left on it, settled by its answer. Here and nowhere else: every request
+	 * the guard lets through comes here, in server and filter mode, at once or released from a hold, and no answer the
+	 * guard wrote does - so a rule's own refusal never feeds its counter. In a finally, so a client hanging up after the
+	 * headers is still counted.
+	 */
 	private void serve(RequestContext context) throws Exception
+	{
+		boolean returned = false;
+		try {
+			serveNow(context);
+			returned = true;
+		} finally {
+			OutcomeCounts.settle(context, returned);
+		}
+	}
+
+	private void serveNow(RequestContext context) throws Exception
 	{
 		// E2: the paths plugins own, /fc-x/<id>/ - after the guard, so a rate: rule protects them like any other
 		// path, and before the cache, so they are never cached, never forwarded and never a key. A path no started
@@ -1415,7 +1434,7 @@ public class FrontCacheEngine {
 		// the request ends here, so this is its request-log line too
 		logGuardAction(context, rule.logReason(context, false), status, action.getDisposition(), true, heldMillis);
 		// after the response is written (after the hold, too): an observing plugin learns of it, it never takes part in it
-		CoreEvents.guardMatched(context, rule.getName(), action.getDisposition(), status, heldMillis);
+		CoreEvents.guardMatched(context, rule, action.getDisposition(), status, heldMillis);
 		if (GuardAction.Type.CHALLENGE == action.getType())
 			CoreEvents.challengeIssued(context, rule.getName(), action.getProvider(), outcome.getChallengePlugin());
 		return;
@@ -1500,6 +1519,12 @@ public class FrontCacheEngine {
 				// content/response is not cacheable (e.g. response type is not text)
 				fce.printStackTrace();
 			}
+
+			// filter mode: the application (or the container) answered with sendError - the container writes that answer
+			// once the chain returns, over a response closed to us. Writing our copy failed, and the fallback attempted
+			// after it cost the client its connection. The request line was written by the cache processor.
+			if (context.isOriginSentError())
+				return;
 
 			if (null != webResponse)
 			{

@@ -210,6 +210,17 @@ public abstract class CacheProcessorBase implements CacheProcessor {
 
 				lengthBytes = cachedWebResponse.getContentLenth();
 
+				// count-if=miss (2.16.0): a page the cache keeps for this client type, which it did not have - the write's
+				// own conditions, minus the node's reasons for not writing (a no-store visitor type, a warm run): the origin
+				// did the work either way. A page dynamic for this client type is never a miss - charging for it would
+				// charge browsing - and a stale entry served while it refreshes is a hit.
+				if (!context.isFallbackUsed()
+						&& isCacheableForClientType
+						&& isFreshDataCacheableForClientType
+						&& cachedWebResponse.isCacheable()
+						&& lengthBytes > 0)
+					context.setToplevelMiss();
+
 				// save to cache
 				if (!context.isFallbackUsed() // don't cache fallbacks
 						&& !isNoStore // a no-store visitor type never writes - its render may be its own

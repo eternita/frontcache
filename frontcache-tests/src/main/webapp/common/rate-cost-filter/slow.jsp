@@ -1,0 +1,1 @@
+<%@ taglib uri="http://frontcache.org/core" prefix="fc" %><fc:component maxage="0" /><% Thread.sleep(600); %>rate-cost-slow

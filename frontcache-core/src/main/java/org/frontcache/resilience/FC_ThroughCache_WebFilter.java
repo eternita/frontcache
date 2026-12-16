@@ -63,6 +63,11 @@ public class FC_ThroughCache_WebFilter extends FcCommand<WebResponse> {
 		try {
 			chain.doFilter(httpRequest, wrappedResponse); // run request to origin
 
+			// sendError - the application's, or the container's for a path nothing serves: the container writes the answer,
+			// the engine writes nothing over it (a 5xx still fails the command below, for the circuit breaker)
+			if (0 != wrappedResponse.getErrorSent())
+				context.setOriginSentError(wrappedResponse.getErrorSent());
+
 			WebResponse webResponse = FCUtils.httpResponse2WebComponent(url, wrappedResponse, context);
 			return webResponse;
 
@@ -86,6 +91,13 @@ public class FC_ThroughCache_WebFilter extends FcCommand<WebResponse> {
 		WebResponse webResponse = FallbackResolverFactory.getInstance().getFallback(this.getClass().getName(), url);
 		return webResponse;
     }
+
+	/** The application behind the filter, on the request's own thread - the client's cost (cost=origin-time). */
+	@Override
+	protected boolean isClientOriginCall()
+	{
+		return true;
+	}
 
 	@Override
 	protected RequestContext eventContext()

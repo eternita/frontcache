@@ -339,6 +339,12 @@ public class FC_BypassCache extends FcCommand<Object> {
 	}
 
 	@Override
+	protected boolean isClientOriginCall()
+	{
+		return true; // a request passed through - to its response's headers standalone, the whole chain in filter mode
+	}
+
+	@Override
 	protected RequestContext eventContext()
 	{
 		return context;

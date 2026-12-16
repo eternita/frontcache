@@ -60,7 +60,9 @@ import org.frontcache.guard.ratelimit.RateLimitSpec;
  *   [!] ja4:&lt;pattern&gt;[,&lt;pattern&gt;...]       (the visitor's TLS fingerprint - see TlsFingerprint, Ja4Pattern)
  *   [!] ja4:@&lt;file&gt;                    (patterns, one per line; @lists/... is a live list)
  *   [!] ja4~&lt;regex&gt;                    (find() over the 36-character normalised JA4)
- *       rate:&lt;limit&gt;/&lt;window&gt; [bucket=&lt;name&gt;] [scope=&lt;toplevel|all&gt;]   (never negated)
+ *       rate:&lt;limit&gt;/&lt;window&gt; [bucket=&lt;name&gt;] [scope=&lt;toplevel|all&gt;] [key=&lt;key&gt;] [count-if=&lt;outcome&gt;]
+ *                                         [cost=request|origin-time]   (never negated; RateKey, RateOutcome; with
+ *                                         cost=origin-time the limit is a time, e.g. rate:20s/1m)
  *
  * Regexes are compiled once, here, and matched with find() semantics - the same behaviour as
  * dynamic-urls.conf patterns.
@@ -183,6 +185,11 @@ public class GuardPredicateFactory {
 			@Override
 			public boolean mayHaveNoAnswer() {
 				return delegate.mayHaveNoAnswer();
+			}
+
+			@Override
+			public String readsScore() {
+				return delegate.readsScore();
 			}
 
 			// a negated ja4 predicate exempts the requests whose stack is NOT a listed one - not anyone's to claim
@@ -338,6 +345,12 @@ public class GuardPredicateFactory {
 						+ " or " + FCHeaders.COMPONENT_ASYNC_INCLUDE + ")");
 			return simplePredicate(expr, ctx -> requestType.equals(ctx.getRequestType()));
 		}
+
+		case "score":
+			if (Scope.BOTS == scope)
+				throw new GuardConfigException("'" + expr + "' cannot be used in " + scope.getFile()
+						+ " - a score is added to by guard rules, which run after classification. Read it in guard-rules.conf");
+			return ScorePredicate.parse(arg, expr);
 
 		case "rate":
 			if (Scope.BOTS == scope)

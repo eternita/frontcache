@@ -17,11 +17,16 @@ package org.frontcache.guard;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
+import org.frontcache.guard.ratelimit.PaceSpec;
+import org.frontcache.guard.ratelimit.RateKey;
 import org.frontcache.guard.ratelimit.RateLimitPredicate;
+import org.frontcache.guard.ratelimit.RateLimitSpec;
 
 /**
  * Parses one line of guard-rules.conf into a {@link GuardRule}.
@@ -40,8 +45,17 @@ import org.frontcache.guard.ratelimit.RateLimitPredicate;
  *   challenge &lt;provider&gt; [else &lt;reject:...|redirect:...&gt;]
  *   delay:&lt;d&gt;[..&lt;d&gt;] =&gt; &lt;reject:...|redirect:...&gt;   (2.15.0: the answer, held - see {@link #parseDelay})
  *   delay:&lt;d&gt;[..&lt;d&gt;]                                  (2.15.0: the slow lane - held, then served)
- *   pace:&lt;n&gt;/&lt;window&gt; [burst=&lt;n&gt;] [max-wait=&lt;d&gt;] [bucket=&lt;name&gt;] [else &lt;reject:...|redirect:...&gt;]
+ *   pace:&lt;n&gt;/&lt;window&gt; [burst=&lt;n&gt;] [max-wait=&lt;d&gt;] [bucket=&lt;name&gt;] [key=&lt;key&gt;] [else &lt;reject:...|redirect:...&gt;]
  *                                                        (2.15.0: an enforced rate - see {@link #parsePace})
+ *   score &lt;name&gt; [+&lt;n&gt;|-&lt;n&gt;]                        (ideas O3: adds to the request's score - see {@link #parseScore})
+ *
+ * Every score read ({@code score:<name>>=<n>}) must be added to by a rule above the reader, and no rule may add to a
+ * score a rule above it already read - see {@link #checkScores}.
+ *
+ * A bucket has one key (2.16.0, {@code key=} on {@code rate:} and {@code pace:} - {@link RateKey}): a parser is one
+ * file's, and refuses a rule naming a bucket an earlier rule of the file counts by another key - see
+ * {@link #checkBucketKey}. {@code key=ja4} needs a positive {@code ja4} predicate in its rule - see
+ * {@link #checkFingerprintKey}.
  *
  * Every rejection is reported as a {@link GuardConfigException} so the caller can skip that single
  * line and keep the rest of the file working.
@@ -49,6 +63,8 @@ import org.frontcache.guard.ratelimit.RateLimitPredicate;
 public class GuardRuleParser {
 
 	private static final String CHALLENGE = "challenge";
+
+	private static final String SCORE = "score";
 
 	private static final String DELAY = "delay:";
 
@@ -101,6 +117,15 @@ public class GuardRuleParser {
 
 	private final org.frontcache.bots.VisitorTypes visitorTypes;
 
+	/** bucket -> the first rule of this file counting in it, and its key: one key per bucket (2.16.0) */
+	private final Map<String, String[]> rateBucketKeys = new HashMap<String, String[]>();
+	private final Map<String, String[]> paceBucketKeys = new HashMap<String, String[]>();
+
+	/** the scores rules of this file added to so far, in order (ideas O3) */
+	private final Set<String> scoresFed = new java.util.LinkedHashSet<String>();
+	/** score -> the first rule of this file that read it */
+	private final Map<String, String> scoreReaders = new HashMap<String, String>();
+
 	public GuardRule parse(String line)
 	{
 		List<String> parts = splitFields(line);
@@ -119,7 +144,10 @@ public class GuardRuleParser {
 		bindRateLimit(predicates, name, line);
 		GuardAction action = parseAction(parts.get(2).trim(), line);
 		if (GuardAction.Type.PACE == action.getType())
+		{
 			action = resolvePace(action, predicates, name, line);
+			checkBucketKey(paceBucketKeys, "pace", action.getPace().getBucket(), action.getPace().getKey(), name, line);
+		}
 
 		boolean dryRun = false;
 		boolean onErrorAllow = false;
@@ -139,6 +167,7 @@ public class GuardRuleParser {
 		}
 
 		checkPluginPredicates(predicates, action, onErrorAllow, line);
+		checkFingerprintKey(predicates, action, name, line);
 		if (trap && GuardAction.Type.ALLOW == action.getType())
 			throw new GuardConfigException("'" + TRAP + "' is for a rule that answers the request - reject, redirect or"
 					+ " challenge, or a dry run of one - not an allow rule, which records nothing, in '" + line + "'");
@@ -149,8 +178,113 @@ public class GuardRuleParser {
 		if (trap && GuardAction.Type.PACE == action.getType())
 			throw new GuardConfigException("'" + TRAP + "' is for a rule that answers the request - reject, redirect or"
 					+ " challenge, or a dry run of one - not a pace that serves it, in '" + line + "'");
+		if (trap && GuardAction.Type.SCORE == action.getType())
+			throw new GuardConfigException("'" + TRAP + "' is for a rule that answers the request - reject, redirect or"
+					+ " challenge, or a dry run of one - not a score, which answers nothing, in '" + line + "'");
 
-		return new GuardRule(name, predicates, action, dryRun, onErrorAllow, trap);
+		GuardRule rule = new GuardRule(name, predicates, action, dryRun, onErrorAllow, trap);
+		checkScores(rule, line);
+		recordBucketKeys(rule);
+		recordScores(rule);
+		return rule;
+	}
+
+	/**
+	 * A bucket has one key: two rules counting in one bucket by different keys would each hash its own keyspace into
+	 * the other's slots, and the registry - whose identity of a bucket includes its key - would rebuild the bucket for
+	 * every second rule bound, resetting the first's counts at every load. Refused, naming the rule that set the key.
+	 * The parser binds no bucket at all (the engine does, at load - {@link GuardRule#bindCounters}), so this is a check of
+	 * the file alone, the same in the engine, its {@code validate} and the portal.
+	 */
+	private static void checkBucketKey(Map<String, String[]> seen, String kind, String bucket, RateKey key, String name,
+			String line)
+	{
+		String[] first = seen.get(bucket);
+		if (null != first && !first[1].equals(key.id()))
+			throw new GuardConfigException("rule '" + name + "' counts " + kind + " bucket '" + bucket + "' by key=" + key.id()
+					+ ", but rule '" + first[0] + "' counts it by key=" + first[1] + ", in '" + line + "' - a bucket has one key:"
+					+ " give this rule a bucket of its own");
+	}
+
+	/**
+	 * A bucket counts one thing (2.16.0, {@code count-if=}, {@code cost=}): two rules on one bucket, one counting arrivals and
+	 * one answers - or two different answers, or requests and milliseconds - would add up quantities that mean nothing together, and the registry, whose identity of a
+	 * bucket includes what it counts, would rebuild it for every second rule bound. Refused, naming the first rule.
+	 */
+	private void checkBucketCounts(RateLimitSpec spec, String name, String line)
+	{
+		String[] first = rateBucketKeys.get(spec.getBucket());
+		if (null != first && !first[2].equals(spec.countsId()))
+			throw new GuardConfigException("rule '" + name + "' counts rate bucket '" + spec.getBucket() + "' as "
+					+ counted(spec.countsId()) + ", but rule '" + first[0] + "' counts it as " + counted(first[2]) + ", in '"
+					+ line + "' - a bucket counts one thing: give this rule a bucket of its own");
+	}
+
+	private static String counted(String countsId) {
+		if (RateLimitSpec.COUNTS_REQUESTS.equals(countsId))
+			return "every request (no count-if, no cost)";
+		if (countsId.startsWith(RateLimitSpec.COST_SCORE))
+			return "cost=" + countsId;
+		String cost = RateLimitSpec.COST_ORIGIN_TIME;
+		if (countsId.equals(cost))
+			return "cost=" + cost;
+		if (countsId.startsWith(cost + "+"))
+			return "cost=" + cost + " count-if=" + countsId.substring(cost.length() + 1);
+		return "count-if=" + countsId;
+	}
+
+	/**
+	 * Rules run top to bottom (ideas O3, §4.6): a rule reading a score above one adding to it would read part of it, and
+	 * a reader of a score nothing adds to never matches - a misspelt name, most likely. So every score read must be added
+	 * to by a rule ABOVE the reader, a rule may not add to a score a rule above it already read, and a file names at most
+	 * {@link GuardScores#MAX_SCORES} scores. A rule that reads a score and adds to it is allowed: it reads what the rules
+	 * above added. A check of the file alone, as {@link #checkBucketKey} is.
+	 */
+	private void checkScores(GuardRule rule, String line)
+	{
+		for (String read : rule.getReadScores())
+			if (!scoresFed.contains(read))
+				throw new GuardConfigException("rule '" + rule.getName() + "' reads score '" + read + "', which no rule above"
+						+ " it adds to, in '" + line + "' - a score is the sum of the 'score " + read + " <weight>' rules above"
+						+ " the rule reading it");
+
+		GuardAction action = rule.getAction();
+		if (GuardAction.Type.SCORE != action.getType())
+			return;
+
+		String fed = action.getScoreName();
+		String reader = scoreReaders.get(fed);
+		if (null != reader)
+			throw new GuardConfigException("rule '" + reader + "' reads score '" + fed + "' above rule '" + rule.getName()
+					+ "', which adds to it, in '" + line + "' - move this rule above '" + reader + "'");
+		if (!scoresFed.contains(fed) && GuardScores.MAX_SCORES <= scoresFed.size())
+			throw new GuardConfigException("rule '" + rule.getName() + "' adds to score '" + fed + "', but this file already"
+					+ " names " + GuardScores.MAX_SCORES + " scores " + scoresFed + ", the most it may, in '" + line + "'");
+	}
+
+	/** Remembers the scores a rule that parsed added to and read - after every check, as {@link #recordBucketKeys}. */
+	private void recordScores(GuardRule rule)
+	{
+		for (String read : rule.getReadScores())
+			scoreReaders.putIfAbsent(read, rule.getName());
+		if (GuardAction.Type.SCORE == rule.getAction().getType())
+			scoresFed.add(rule.getAction().getScoreName());
+	}
+
+	/** Remembers the buckets of a rule that parsed - after every check, so a refused line claims no bucket. */
+	private void recordBucketKeys(GuardRule rule)
+	{
+		for (GuardPredicate predicate : rule.getPredicates())
+			if (predicate instanceof RateLimitPredicate)
+			{
+				RateLimitSpec spec = ((RateLimitPredicate) predicate).getSpec();
+				rateBucketKeys.putIfAbsent(spec.getBucket(), new String[] { rule.getName(), spec.getKey().id(), spec.countsId() });
+			}
+		if (GuardAction.Type.PACE == rule.getAction().getType())
+		{
+			PaceSpec pace = rule.getAction().getPace();
+			paceBucketKeys.putIfAbsent(pace.getBucket(), new String[] { rule.getName(), pace.getKey().id() });
+		}
 	}
 
 	/**
@@ -236,7 +370,8 @@ public class GuardRuleParser {
 	}
 
 	/**
-	 * Puts the rule's {@code rate:} predicate last and binds it to its counter.
+	 * Puts the rule's {@code rate:} predicate last and names its bucket - never binding it to a counter, which the engine
+	 * does at load ({@link GuardRule#bindCounters}): a parse is also a check of a candidate file.
 	 *
 	 * <b>Order matters here in a way it does not for any other predicate.</b> The condition is an
 	 * AND evaluated with short-circuit, so moving the counting predicate to the end is
@@ -269,8 +404,12 @@ public class GuardRuleParser {
 		if (null == rateLimit)
 			return;
 
+		RateLimitSpec spec = rateLimit.getSpec().withDefaultBucket(ruleName);
+		checkBucketKey(rateBucketKeys, "rate", spec.getBucket(), spec.getKey(), ruleName, line);
+		checkBucketCounts(spec, ruleName, line);
+
 		predicates.remove(index);
-		predicates.add(rateLimit.bind(ruleName));
+		predicates.add(rateLimit.named(ruleName));
 	}
 
 	/**
@@ -306,6 +445,31 @@ public class GuardRuleParser {
 					+ " predicate, in '" + line + "'");
 	}
 
+	/**
+	 * {@code key=ja4} (2.16.0, K3) counts by TLS stack - and every visitor on one browser build shares one, so alone it
+	 * would count a site's Chrome users as one client. Accepted only in a rule that also names a positive {@code ja4}
+	 * predicate ({@code ja4:}, {@code ja4:@}, {@code ja4~}): the stack of a listed tool, counted across the addresses it
+	 * rotates through. A negated one ("not this stack") is no such statement.
+	 */
+	private static void checkFingerprintKey(List<GuardPredicate> predicates, GuardAction action, String name, String line)
+	{
+		RateKey key = null;
+		for (GuardPredicate predicate : predicates)
+			if (predicate instanceof RateLimitPredicate)
+				key = ((RateLimitPredicate) predicate).getSpec().getKey();
+		if (GuardAction.Type.PACE == action.getType())
+			key = action.getPace().getKey();
+		if (null == key || !key.needsFingerprintPredicate())
+			return;
+
+		for (GuardPredicate predicate : predicates)
+			if (predicate.isFingerprintExemption())
+				return;
+		throw new GuardConfigException("rule '" + name + "' counts by key=" + key + " without a ja4 predicate, in '" + line
+				+ "' - everyone on one browser build shares a fingerprint, so it would count them as one client; name the"
+				+ " stacks it counts: ja4:<pattern>, ja4:@lists/<file> or ja4~<regex>");
+	}
+
 	private GuardAction parseAction(String action, String line)
 	{
 		if ("allow".equalsIgnoreCase(action))
@@ -316,6 +480,10 @@ public class GuardRuleParser {
 
 		if (action.regionMatches(true, 0, PACE, 0, PACE.length()))
 			return parsePace(action.substring(PACE.length()).trim(), line);
+
+		if (action.regionMatches(true, 0, SCORE, 0, SCORE.length())
+				&& (action.length() == SCORE.length() || Character.isWhitespace(action.charAt(SCORE.length()))))
+			return parseScore(action.substring(SCORE.length()).trim(), line);
 
 		if (action.regionMatches(true, 0, CHALLENGE, 0, CHALLENGE.length())
 				&& (action.length() == CHALLENGE.length() || Character.isWhitespace(action.charAt(CHALLENGE.length()))))
@@ -361,6 +529,44 @@ public class GuardRuleParser {
 		}
 
 		throw new GuardConfigException("unknown action '" + verb + "' in '" + line + "'");
+	}
+
+	/**
+	 * {@code score <name> [<weight>]} (ideas O3): a signal - a match adds the weight ({@code +<n>} or {@code -<n>}, a bare
+	 * {@code <n>} read as {@code +<n>}; default {@code +1}) to the request's score {@code <name>}, and evaluation goes on.
+	 * A negative weight is a discount, for evidence the client cannot forge ({@code cookie-hmac:}, a verified crawler's
+	 * type) - the docs say so; the parser cannot tell evidence from a claim.
+	 */
+	private GuardAction parseScore(String rest, String line)
+	{
+		if (0 == rest.length())
+			throw new GuardConfigException("score needs a name in '" + line + "' - e.g. 'score suspicion +2'");
+
+		String[] tokens = rest.split("\\s+");
+		if (2 < tokens.length)
+			throw new GuardConfigException("score takes a name and a weight, got '" + rest + "' in '" + line
+					+ "' - e.g. 'score suspicion +2'");
+
+		String name = tokens[0];
+		if (!GuardScores.NAME.matcher(name).matches())
+			throw new GuardConfigException("'" + name + "' is not a score name in '" + line
+					+ "' (lower-case letters, digits and '-', starting with a letter)");
+
+		int weight = 1;
+		if (2 == tokens.length)
+		{
+			String text = tokens[1].startsWith("+") ? tokens[1].substring(1) : tokens[1];
+			try {
+				weight = Integer.parseInt(text);
+			} catch (NumberFormatException e) {
+				throw new GuardConfigException("'" + tokens[1] + "' is not a weight in '" + line + "' - e.g. +2 or -4");
+			}
+			if (0 == weight || GuardAction.MAX_SCORE_WEIGHT < Math.abs(weight))
+				throw new GuardConfigException("a score's weight is -" + GuardAction.MAX_SCORE_WEIGHT + "..-1 or +1..+"
+						+ GuardAction.MAX_SCORE_WEIGHT + ", got " + tokens[1] + " in '" + line + "'");
+		}
+
+		return GuardAction.score(name, weight);
 	}
 
 	/**
@@ -459,13 +665,16 @@ public class GuardRuleParser {
 		if (GuardAction.Type.CHALLENGE == held.getType())
 			throw new GuardConfigException("a challenge is not held, in '" + line + "' - the page is for the people the rule"
 					+ " catches as much as for the bot, and every one of them would wait; hold a reject or a redirect");
+		if (GuardAction.Type.SCORE == held.getType())
+			throw new GuardConfigException("a score is not held, in '" + line + "' - it answers nothing; a delay holds a"
+					+ " reject or a redirect");
 
 		return held.withDelay(min, max);
 	}
 
 	/**
-	 * {@code pace:<n>/<window> [burst=<n>] [max-wait=<d>] [bucket=<name>] [else <reject|redirect>]}: an enforced rate per
-	 * client address - within it served at once, over it held for the client's turn, past {@code max-wait} (default
+	 * {@code pace:<n>/<window> [burst=<n>] [max-wait=<d>] [bucket=<name>] [key=<key>] [else <reject|redirect>]}: an
+	 * enforced rate per client address (or network, {@code key=prefix} - 2.16.0) - within it served at once, over it held for the client's turn, past {@code max-wait} (default
 	 * {@code 10s}, at most {@value GuardAction#MAX_DELAY_MILLIS} ms, for the reason a delay is) the {@code else} answer,
 	 * at once ({@code reject:429 Too Many Requests} when there is none).
 	 *
@@ -508,6 +717,7 @@ public class GuardRuleParser {
 		int burst = 0;
 		long maxWait = org.frontcache.guard.ratelimit.PaceSpec.DEFAULT_MAX_WAIT_MILLIS;
 		String bucket = null;
+		RateKey key = RateKey.ADDRESS;
 		Set<String> seen = new HashSet<String>();
 		for (int i = 1; i < tokens.length; i++)
 		{
@@ -515,7 +725,7 @@ public class GuardRuleParser {
 			int eq = token.indexOf('=');
 			if (-1 == eq)
 				throw new GuardConfigException("unknown pace attribute '" + token + "' in '" + line
-						+ "' (burst=<n>, max-wait=<d>, bucket=<name>, then else <action>)");
+						+ "' (burst=<n>, max-wait=<d>, bucket=<name>, key=<key>, then else <action>)");
 			String attribute = token.substring(0, eq).trim().toLowerCase();
 			String value = token.substring(eq + 1).trim();
 			if (!seen.add(attribute))
@@ -549,9 +759,12 @@ public class GuardRuleParser {
 					throw new GuardConfigException("bucket needs a name in '" + line + "'");
 				bucket = value;
 				break;
+			case "key":
+				key = RateKey.parse(value, line);
+				break;
 			default:
 				throw new GuardConfigException("unknown pace attribute '" + attribute + "' in '" + line
-						+ "' (burst=<n>, max-wait=<d>, bucket=<name>, then else <action>)");
+						+ "' (burst=<n>, max-wait=<d>, bucket=<name>, key=<key>, then else <action>)");
 			}
 		}
 
@@ -570,7 +783,7 @@ public class GuardRuleParser {
 		}
 
 		return GuardAction.pace(new org.frontcache.guard.ratelimit.PaceSpec(count, windowMillis, burst, maxWait, bucket,
-				null != bucket), answer);
+				null != bucket, key), answer);
 	}
 
 	/**

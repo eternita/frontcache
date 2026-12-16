@@ -76,7 +76,8 @@ and `#` comments are ignored.
 | `header:<name>` or `header:<name>~<regex>` | the header is present / matches. Refused on the header the node reads the TLS fingerprint from — write `ja4:` there (§4.5) |
 | `ja4:<pattern>[,…]`, `ja4:@<file>` or `ja4~<regex>` | the visitor's TLS fingerprint (JA4), as the TLS terminator forwarded it from a trusted proxy, matches — `t13d1516h2_8daaf6152771_02713d6af862`, `t12*`, `*_8daaf6152771_*`; `@lists/<file>` may change while the node runs. **With no fingerprint the rule does not match, negated or not** (§4.5, since 2.16.0) |
 | `request-type:<toplevel\|include\|include-async>` | `toplevel` is a request from a client; the others are `<fc:include>` fragments re-entering the engine |
-| `rate:<limit>/<window>` | one client IP has already sent `<limit>` requests in the current `<window>` — **§5**, and it needs one property set first |
+| `rate:<limit>/<window>` | one client IP — or, with `key=`, its network, one API key, one session — has already sent `<limit>` requests in the current `<window>` (or, with `cost=score:<name>`, a score total — §4.8) — **§5**, and it needs one property set first |
+| `score:<name>>=<n>` | the request's score `<name>` — the weights of the `score` rules above that matched it — is at least `<n>`; `!score:<name>>=<n>` is "below" (§4.8, since 2.16.0) |
 
 Regexes are Java regexes, matched anywhere in the value (`find()` semantics) — the
 same behaviour as `dynamic-urls.conf`. Anchor with `^` when you mean "starts with".
@@ -91,7 +92,8 @@ same behaviour as `dynamic-urls.conf`. Anchor with `^` when you mean "starts wit
 | `challenge <provider> [else <reject:…\|redirect:…>]` | send the visitor to a challenge provider's page, served by a plugin under `/fc-x/` — and, when no plugin offers the provider, act as a dry run or as the `else` action (§4.2, since 2.13.0) |
 | `delay:<d> => <reject:…\|redirect:…>` | the same answer, held for `<d>` first (`5s`, `500ms`, or a range `2s..8s`, at most `20s`) — a brake on a client that waits for each answer (§4.6, since 2.15.0) |
 | `delay:<d>` | the slow lane: hold the request for `<d>`, then serve it as usual; checking goes on past the rule (§4.6, since 2.15.0) |
-| `pace:<n>/<window> [burst=<n>] [max-wait=<d>] [bucket=<name>] [else <reject:…\|redirect:…>]` | an enforced rate per client address: within it served at once, over it held for its turn, past `max-wait` the `else` (§4.7, since 2.15.0) |
+| `pace:<n>/<window> [burst=<n>] [max-wait=<d>] [bucket=<name>] [key=<key>] [else <reject:…\|redirect:…>]` | an enforced rate per client address (or what `key=` names): within it served at once, over it held for its turn, past `max-wait` the `else` (§4.7, since 2.15.0) |
+| `score <name> [+<n>\|-<n>]` | a signal: add the weight (default `+1`, at most `100` either way) to the request's score `<name>`; it answers nothing, and checking goes on past it (§4.8, since 2.16.0) |
 
 A redirect target can be relative (`/login.htm`) or absolute. Absolute targets must
 point at a host you serve — see §8 if a rule is refused.
@@ -515,6 +517,8 @@ tool-pace       | client-type:tool ; uri~^/(search|catalog) | pace:6/1m else rej
   client reaching the node directly chooses.
 - **A list under `conf/lists/` is addresses or JA4 patterns, never both** — `ja4:@lists/…`
   reads one a plugin may keep current; a list of both kinds is read as empty, with an ERROR.
+- **A listed tool's stack can be counted as one client** across every address it rotates
+  through: `ja4:@lists/ja4-tools.txt ; rate:60/1m key=ja4` (§5.2, since 2.16.0).
 
 Then look before acting: `get-node-stats` (`tlsFingerprint`) and
 `frontcache_tls_fingerprint_requests_total{state}` count each request's fingerprint as
@@ -577,9 +581,12 @@ were not there. It is the graduated response: an address you suspect but have no
 gets its page, late, and a sequential scraper on it gets one page per hold:
 
 ```
-slowed  | client-ip:@lists/slow.txt                  | delay:2s..4s
-ai-slow | client-type:bot ; visitor-type:ai-crawler  | delay:1s
+slowed  | client-ip:@lists/slow.txt | delay:2s..4s
+ai-slow | client-type:ai-crawler    | delay:1s
 ```
+
+`ai-crawler` is a type `bots.conf` declares (`@type ai-crawler like bot`); `client-type:` names it, as
+it names a root (§2's conditions table).
 
 - **It answers nothing, so checking goes on past it**, as past a `dry-run` rule. A later rule may
   still answer — and then that answer is held. An `allow` rule *above* it exempts the request; one
@@ -608,7 +615,7 @@ A `rate:` rule with `reject:429` *polices*: a crawler over budget gets a burst o
 on. `pace:` *shapes* (since 2.15.0): requests within the rate are served at once, requests over it
 wait for their turn, and only a request whose turn is too far away is refused. It is the guard's
 `Crawl-delay` that cannot be ignored — and nginx's `limit_req … burst= delay=`, with the guard's
-vocabulary (`client-type:`, `visitor-type:`, address lists, `cookie-hmac:`):
+vocabulary (`client-type:` — a root or a declared type —, address lists, `cookie-hmac:`):
 
 ```
 bot-pace    | client-type:bot                                               | pace:10/1s burst=30
@@ -616,7 +623,7 @@ search-pace | uri~^/search\.htm ; client-ip:@bot-networks/cloud.txt          | p
 ```
 
 ```
-pace:<n>/<window> [burst=<n>] [max-wait=<d>] [bucket=<name>] [else <reject:…|redirect:…>]
+pace:<n>/<window> [burst=<n>] [max-wait=<d>] [bucket=<name>] [key=<key>] [else <reject:…|redirect:…>]
 ```
 
 | Field | Meaning | Default |
@@ -625,6 +632,7 @@ pace:<n>/<window> [burst=<n>] [max-wait=<d>] [bucket=<name>] [else <reject:…|r
 | `burst=<n>` | requests that may arrive ahead of the rate without waiting | `0` |
 | `max-wait=<d>` | the longest a request is held for its turn (`500ms`, `5s`, at most `20s` — the reason is §4.6's) | `10s` |
 | `bucket=<name>` | rules naming the same bucket share one schedule | the rule name |
+| `key=` | what a schedule is kept for: `ip` each address, `prefix` each network, `ip-ua`, `header:<name>`, `cookie:<name>`, `ja4` (beside a positive `ja4` condition) — as `rate:`'s `key=` (§5.2, since 2.16.0) | `ip` |
 | `else <answer>` | what a request whose turn is past `max-wait` gets, at once — a `reject:` or a `redirect:`, never held | `reject:429 Too Many Requests` |
 
 - **A sequential client is served at exactly the rate.** Each client address has one number, when
@@ -654,9 +662,69 @@ pace:<n>/<window> [burst=<n>] [max-wait=<d>] [bucket=<name>] [else <reject:…|r
 
 The schedules are fixed slot arrays, like the rate limiter's: `front-cache.guard-rules.pace.slots`
 per bucket (§9), counted against `rate-limit.max-total-slots`. They survive `reload-guard-rules`
-unless the rate (`n` or the window) changed. Two addresses sharing a slot do not share a schedule —
+unless the rate (`n` or the window) or the key changed. Two addresses sharing a slot do not share a schedule —
 the arriving one starts from its own arrival — so undersizing lets a client wait less, never more.
 `front-cache.guard-rules.delay.enabled=false` turns every pace off: served at once, never refused.
+
+### 4.8 Weak signals in pairs: `score`
+
+Some signals are worth something only together. A datacenter address is a person on a VPN as often as
+a scraper; a missing `Accept-Language` is a privacy browser as often as a library. Refusing on either
+alone locks people out, and ignoring both lets through the client that has both. A **score** says it
+(since 2.16.0): `score` rules add a weight to the request's score and decide nothing, and a rule reading
+`score:<name>>=<n>` decides on the sum.
+
+```
+# signals - each adds its weight to this request's score 'suspicion', and answers nothing
+s-impostor | client-type:impostor                   | score suspicion +3
+s-dc       | client-ip:@bot-networks/cloud.txt      | score suspicion +2
+s-no-lang  | !header:Accept-Language                | score suspicion +2
+s-404s     | rate:5/1m count-if=status:404          | score suspicion +2
+s-pass     | cookie-hmac:fc_pass                    | score suspicion -4
+
+# the decision - weak alone, strong in pairs
+suspicious | score:suspicion>=4                     | challenge pow
+```
+
+A datacenter address alone is 2, and is served; with no `Accept-Language` too it is 4, and is
+challenged. An impostor (§4.5) with either is over. A visitor who solved a challenge (`fc_pass`) is
+4 lower. The score is a sum of rules you wrote — there is no model and no hidden input — and every
+decision names them (below).
+
+```
+score <name> [+<n>|-<n>]        weight 1..100 either way, default +1; a bare <n> is +<n>
+score:<name>>=<n>               <n> is 1..10000; negate for "below": !score:suspicion>=4
+```
+
+- **Per request.** A score is this request's alone: nothing is remembered between requests, so one
+  weak signal never adds up to a refusal however often it fires. A score over a window — "how much
+  suspicious traffic has this client sent" — is `rate:<n>/<window> cost=score:<name>`
+  ([rate-limit-howto.md](rate-limit-howto.md) §4.14): each request adds its score instead of 1.
+- **Signals above, readers below.** Rules run top to bottom, so every rule reading a score must sit
+  below every rule adding to it. The parser checks: a reader with no signal above it (a misspelt name,
+  usually) and a signal below a rule that already read its score are refused at load, each line on its
+  own, saying which rule to move. A score nothing reads loads, with a WARN — adding the signals first
+  and watching their hits is how a score is built. A file names at most 16 scores.
+- **A negative weight is a discount** — give it only to evidence a client cannot forge:
+  `cookie-hmac:`, a crawler verified by address. On `cookie:` or a header it is a discount any client can
+  claim by sending it.
+- **A signal answers nothing and says little.** It counts a hit (`get-guard-rules`, the console's Guard
+  screen, `frontcache_guard_actions_total{result="scored"}`) — how often it fires, the first thing to
+  look at when choosing weights — and writes no log line and fires no event: a signal fires on much of
+  your normal traffic. An include and a load-time probe are scored by nobody. A signal whose condition
+  fails to evaluate adds nothing (for a negative weight: no discount).
+- **A decision names its signals.** When a rule reading a score matches — acting or dry-run — the
+  request log's guard column names the signals that added to it, before the rule:
+  `s-dc:scored,s-no-lang:scored,suspicious:challenged`. The failed-requests line's reason has the total:
+  `suspicious#score:suspicion=4`. A request whose score no rule acted on names no signal, so ordinary
+  lines do not grow.
+- **Rolling out.** A new score: signals enforced (they decide nothing), the reader `| dry-run`, and read
+  its lines. A new signal for a score already enforced: the signal `| dry-run` — it counts its hits and
+  adds nothing — until its hit rate looks right.
+- **`allow` rules above the signals exempt from them**, as from every rule — keep the health check and
+  the management paths there (§3): a GSLB polling from a cloud range scores as a datacenter address.
+  `trap` is refused on a signal, and so is holding one (`delay:<d> => score …`).
+- `score:` is a guard-rules.conf condition only — `bots.conf` runs before any score exists.
 
 ---
 
@@ -665,11 +733,13 @@ the arriving one starts from its own arrival — so undersizing lets a client wa
 New in **2.8.0**. One predicate, usable in any rule, alongside every condition above:
 
 ```
-rate:<limit>/<window> [bucket=<name>] [scope=<toplevel|all>]
+rate:<limit>/<window> [bucket=<name>] [scope=<toplevel|all>] [key=<key>] [count-if=<outcome>] [cost=request|origin-time]
 ```
 
-It is true once **one client IP** has sent `<limit>` requests inside the current
-`<window>`, and for every further request until the window rolls over.
+It is true once **one client IP** — or, with `key=`, one network, one API key, one session — has sent
+`<limit>` requests inside the current `<window>`, and for every further request until the window
+rolls over. With `count-if=` it counts the client's **answers** of one kind instead, once each was
+served — and is true once the client has had `<limit>` of them (§5.2, since 2.16.0).
 
 A step-by-step walkthrough of this predicate — motivation, a worked scenario per abuse shape,
 and a five-minute version you can run locally — is in
@@ -681,6 +751,9 @@ and a five-minute version you can run locally — is in
 | `<window>` | `<n>s`, `<n>m` or `<n>h`; a bare unit means 1, so `/s` is `/1s`. Max 1h | — |
 | `bucket=<name>` | counter namespace; rules sharing a name share one counter | the rule name |
 | `scope=` | `toplevel` counts client requests only; `all` also counts includes | `toplevel` |
+| `cost=` | what a counted request adds: `request` 1; `origin-time` the milliseconds the origin spent on it, its includes summed — the limit is then a time, `500ms`, `20s` or `2m`, at most `17m28s`. Refuses `scope=all`; rules sharing a `bucket=` must share it. See §5.2 (since 2.16.0) | `request` |
+| `count-if=` | count a request after it was served, by its answer: `status:<s>[,<s>…]` — codes 200–499 or a class `4xx` / `3xx` / `2xx` (a 5xx is refused) — or `miss`, a page the cache keeps for the client type and did not have. Refuses `scope=all`; rules sharing a `bucket=` must share it. See §5.2 (since 2.16.0) | every request, on arrival |
+| `key=` | what is counted: `ip` each address; `prefix` each network — an IPv4 `/24`, an IPv6 `/64`; `prefix:<v4>,<v6>` other widths (IPv4 16–32, IPv6 32–128); `ip-ua` each address and User-Agent; `header:<name>` each value of a request header; `cookie:<name>` each value of a cookie; `ja4` each TLS fingerprint, only in a rule with a positive `ja4` condition (§4.5). A request without the header, cookie or fingerprint is counted by its address. The last four refuse `scope=all`. See §5.2 (since 2.16.0) | `ip` |
 
 Both numbers live in the rule, so `reload-guard-rules` changes them without a restart.
 
@@ -753,16 +826,94 @@ debugging a 429 asks.
   requests spread — so configure `limit ≈ fleet_target / N`, and re-check it when you
   resize the fleet. There is no shared counter, deliberately: a network hop on the request
   path of a component whose purpose is surviving the origin being down is a bad trade.
-- **One address is one counter.** No prefix or subnet grouping, so a shared-NAT office is
-  never limited because of one user behind it. The cost, plainly: an IPv6 client holding a
-  `/64` can rotate addresses and evade the limit, and so can a rotating IPv4 pool.
+- **One address is one counter — unless the rule says `key=prefix`.** By default there is no
+  subnet grouping, so a shared-NAT office is never limited because of one user behind it. The
+  cost, plainly: an IPv6 client holding a `/64` can rotate addresses and evade the limit, and so
+  can a rotating IPv4 pool. `key=prefix` (since 2.16.0) counts the network instead — a `/64` *is*
+  one subscriber, so on IPv6 it closes the gap outright:
+
+  ```
+  ip-flood  | rate:100/10s              | reject:429 Too Many Requests
+  net-flood | rate:1000/10s key=prefix  | reject:429 Too Many Requests
+  ```
+
+  An IPv4 `/24` is **not** one subscriber — it may be an office, or a mobile carrier's gateway
+  with thousands of people behind it. Give `key=prefix` a second, looser rule beside the
+  per-address one, as above, never instead of it. `key=prefix:<v4>,<v6>` sets other widths
+  (`prefix:24,48` for a provider handing out `/48`s). Rules sharing a `bucket=` must share its
+  key — a rule naming a bucket another rule counts by another key is refused at load. The
+  `ratelimit.exceeded` event still names the address that crossed the limit, with the network
+  beside it; the log line's `<rule>#<address>` is the address too. `delay:` and `pace:` holds
+  stay bounded per address (`max-held-per-client`), whatever the key.
+- **A key can be something the client sends** (since 2.16.0): `key=header:X-Api-Key` gives
+  each API key one budget, whichever addresses it comes from — what an API behind a shared NAT,
+  or one called from a fleet of servers, needs; `key=cookie:<name>` does the same per session;
+  `key=ip-ua` gives each browser behind one address its own budget. Three things to know:
+  - **The client chooses the value, so it can rotate it.** A key means something only for a
+    value your origin validates — keep a per-address rule beside it, so a client inventing a
+    new value per request is still counted. A client cannot spend someone else's budget unless
+    it knows their value, which for an API key or a session id is the credential itself.
+  - **A request without the header or the cookie** (or with an empty one) is counted by its
+    address, in the same bucket — leaving the header off is never the way out of the rule.
+  - **The value is never written anywhere**: not the log, the event, a metric or the console —
+    it is hashed into the counter and dropped. `key=header:` on the node's TLS-fingerprint
+    header is refused (write `ja4:` there). These keys count client requests only:
+    `scope=all` is refused with them.
+- **A key can be a TLS stack** (since 2.16.0): `key=ja4` counts each fingerprint as one
+  client — a tool behind a proxy pool that rotates its address with every request, but not its
+  TLS stack ([rate-limit-howto.md](rate-limit-howto.md) §4.11). **Only in a rule that names
+  the stacks with a positive `ja4` condition** — refused at load otherwise: everyone on one
+  browser build shares one fingerprint, so alone it would count every Chrome user as one
+  client.
+
+  ```
+  tool-budget | ja4:@lists/ja4-tools.txt ; rate:60/1m key=ja4 | reject:429 Too Many Requests
+  ```
+
+  A request without a trusted fingerprint is not counted: the `ja4` condition has no answer,
+  so the rule does not match (§4.5). The log line and the event name the address, as for
+  every key.
+- **A counter can be fed by the answer** (since 2.16.0): `count-if=status:404` counts the 404s
+  a client was served, `count-if=status:401,403` its refused logins, `count-if=miss` the pages
+  it made the cache fetch — a crawler defeating the cache with a random query string per URL
+  ([rate-limit-howto.md](rate-limit-howto.md) §4.12):
+
+  ```
+  scanner      | rate:20/1m count-if=status:404                 | reject:403 Forbidden | trap
+  cache-buster | client-type:bot ; rate:60/1m count-if=miss     | delay:2s
+  ```
+
+  The condition reads the counter when the request arrives — true once the client has had
+  `<limit>` such answers in the window, so its next request is answered by the rule whatever
+  it asks for — and the request is counted after it was served. **Only answers the client was
+  served count**: a refusal, redirect or challenge the guard wrote (the rule's own included) and
+  a fallback served while the origin fails are never counted, and a 5xx is refused at load —
+  counting the origin's failures against its clients would refuse everyone in an outage. A miss
+  is a page the cache keeps for the client type and did not have: a hit, a stale page served
+  while it refreshes, a page dynamic for the client and a request the cache never stores are
+  not. The requests already in flight when a client reaches the limit are served, so keep an
+  arrival rule beside an answer rule. A `bucket=` counts one thing: rules sharing one must have
+  the same `count-if=` (or none) — refused at load otherwise. Client requests only.
+- **A counter can add what a request cost the origin** (since 2.16.0): `cost=origin-time` adds the
+  milliseconds the origin spent on each request — its own fetch and its includes, summed; a cache
+  hit adds nothing — and the limit is then a time
+  ([rate-limit-howto.md](rate-limit-howto.md) §4.13):
+
+  ```
+  heavy | uri~^/search ; rate:20s/1m cost=origin-time | reject:429 Slow down
+  ```
+
+  It is counted after the request was served, as `count-if=` is, and combines with it
+  (`count-if=miss cost=origin-time`). An async include, a soft refresh, a `delay:` hold and a
+  fallback add nothing. The limit is at most `17m28s`; a bare number with `cost=origin-time`, and a
+  time without it, are refused at load.
 - **Includes do not spend a visitor's budget.** A page stitched from twelve `<fc:include>`
   fragments costs its visitor one request, not thirteen — that is what the default
   `scope=toplevel` is for. Use `scope=all` only on a node fronted by another Frontcache,
   which sees include traffic and nothing else.
 - **Counts survive `reload-guard-rules`.** Editing an unrelated rule during an attack does
-  not hand every attacker a fresh window. They reset on restart, and when a rule's limit or
-  window changes.
+  not hand every attacker a fresh window. They reset on restart, and when a rule's limit,
+  window or key changes.
 - **`bucket` defaults to the rule name**, so a dry-run copy of a rule measures a stricter
   limit against real traffic without disturbing the live one:
   `ip-flood-tighter | rate:50/10s | reject:429 | dry-run` beside

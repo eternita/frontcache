@@ -34,6 +34,7 @@ public class GuardRule {
 	private final String name;
 	private final String logName;
 	private final List<GuardPredicate> predicates;
+	private final List<String> readScores; // the scores the condition reads (score:), empty for most rules
 	private final GuardAction action;
 	private final boolean dryRun;
 	private final boolean onErrorAllow;
@@ -68,6 +69,7 @@ public class GuardRule {
 		this.name = name;
 		this.logName = logNameOf(name);
 		this.predicates = Collections.unmodifiableList(predicates);
+		this.readScores = readScoresOf(predicates);
 		this.action = action;
 		this.dryRun = dryRun;
 		this.onErrorAllow = onErrorAllow;
@@ -137,6 +139,43 @@ public class GuardRule {
 		return predicates;
 	}
 
+	/** @return the scores this rule's condition reads ({@code score:<name>>=<n>}, ideas O3), in order; empty for most rules */
+	public List<String> getReadScores() {
+		return readScores;
+	}
+
+	private static List<String> readScoresOf(List<GuardPredicate> predicates)
+	{
+		List<String> read = null;
+		for (GuardPredicate predicate : predicates)
+		{
+			String name = predicate.readsScore();
+			if (null == name)
+				continue;
+			if (null == read)
+				read = new java.util.ArrayList<String>(2);
+			if (!read.contains(name))
+				read.add(name);
+		}
+		return (null == read) ? Collections.<String>emptyList() : Collections.unmodifiableList(read);
+	}
+
+	/**
+	 * Binds the rule's counters to the process-wide registries - its {@code rate:} bucket's limiter and its
+	 * {@code pace:} bucket's schedule. The engine's, at load, for a rule it is about to run; never the parser's, because
+	 * a parse is also a check of a candidate file ({@code GuardRuleEngine.validate}, the console's Save, the portal),
+	 * and binding would rebuild a live bucket that file changes. Until bound a rule counts nothing. Idempotent.
+	 *
+	 * @throws GuardConfigException when a bucket cannot be allocated (max-total-slots) - the rule is skipped
+	 */
+	public void bindCounters()
+	{
+		for (GuardPredicate predicate : predicates)
+			if (predicate instanceof org.frontcache.guard.ratelimit.RateLimitPredicate)
+				((org.frontcache.guard.ratelimit.RateLimitPredicate) predicate).bindLimiter();
+		action.bindPaceSchedule();
+	}
+
 	public GuardAction getAction() {
 		return action;
 	}
@@ -177,16 +216,21 @@ public class GuardRule {
 	 * anyone debugging a 429 asks; "who fell into the trap?" is the only question a trap answers, and an address a
 	 * scanner can write itself would let it frame anyone. A rate rule's dry-run line keeps the plain reason it always
 	 * had.
+	 *
+	 * A rule reading scores (ideas O3) adds each one's total after that: {@code pair#score:suspicion=4},
+	 * {@code heavy#203.0.113.8#score:suspicion=12} - what was seen, beside who it was seen from.
 	 */
 	public String logReason(RequestContext context, boolean dryRunMatch)
 	{
 		String reason = dryRunMatch ? name + ":dry-run" : name;
 		boolean withAddress = trap || (!dryRunMatch && 0 < context.getGuardRetryAfterSeconds());
-		if (!withAddress)
-			return reason;
-
-		String address = context.getRateLimitKey();
-		return (null != address) ? reason + "#" + address : reason;
+		if (withAddress)
+		{
+			String address = context.getRateLimitKey();
+			if (null != address)
+				reason = reason + "#" + address;
+		}
+		return reason + GuardScores.reasonSuffix(context, this);
 	}
 
 	public long getHits() {

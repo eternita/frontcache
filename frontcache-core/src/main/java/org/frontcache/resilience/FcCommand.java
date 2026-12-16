@@ -142,6 +142,28 @@ public abstract class FcCommand<T> {
 		throw new NoFallbackAvailable();
 	}
 
+	/**
+	 * True for a command that calls the origin on behalf of the client request it serves, synchronously - the page's
+	 * fetch, an include fetched for it, a request passed through (2.16.0). Its latency is then charged to the request's
+	 * {@link RequestContext#addOriginTime origin time}, which {@code rate: cost=origin-time} counts. False for the cache
+	 * lookup, the whole-request command, and anything in the background (an async include, a soft refresh).
+	 */
+	protected boolean isClientOriginCall()
+	{
+		return false;
+	}
+
+	private void chargeOriginTime(long elapsedNanos)
+	{
+		try {
+			RequestContext context = eventContext();
+			if (null != context) // an origin call under 1 ms is still a call: at least 1
+				context.addOriginTime(Math.max(1L, (elapsedNanos + 999_999L) / 1_000_000L));
+		} catch (RuntimeException e) {
+			// metering is never a reason to fail a command
+		}
+	}
+
 	/** The request this command serves, for the events it emits; null when it serves none (a management lookup). */
 	protected RequestContext eventContext()
 	{
@@ -193,8 +215,11 @@ public abstract class FcCommand<T> {
 
 			return resolveFallback(failure, cause);
 		} finally {
-			metrics.recordLatency(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos));
+			long elapsedNanos = System.nanoTime() - startNanos;
+			metrics.recordLatency(TimeUnit.NANOSECONDS.toMillis(elapsedNanos));
 			metrics.markEnd(execution);
+			if (isClientOriginCall())
+				chargeOriginTime(elapsedNanos);
 		}
 	}
 

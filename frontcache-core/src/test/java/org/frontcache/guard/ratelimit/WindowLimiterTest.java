@@ -16,6 +16,7 @@
 package org.frontcache.guard.ratelimit;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.util.concurrent.CountDownLatch;
@@ -35,6 +36,67 @@ public class WindowLimiterTest {
 
 	private static long key(String address) {
 		return WindowLimiter.hash("test-bucket", address);
+	}
+
+	// ---- an amount: cost=score: (2.16.0) ---------------------------------------------------------
+
+	@Test
+	public void anAmountOfOneIsTheCountOfArrivals() {
+		WindowLimiter counted = new WindowLimiter("test-bucket", 3, WINDOW, SLOTS);
+		WindowLimiter added = new WindowLimiter("test-bucket", 3, WINDOW, SLOTS);
+		long ip = key("203.0.113.7");
+		for (int i = 0; i < 6; i++)
+			assertEquals("request " + i, counted.checkAndCountFlagged(ip, 1000), added.checkAndAddFlagged(ip, 1000, 1));
+		assertEquals(counted.getOverLimitCount(), added.getOverLimitCount());
+	}
+
+	@Test
+	public void theAddThatGoesAboveTheLimitIsTheOneCrossing() {
+		WindowLimiter limiter = new WindowLimiter("test-bucket", 10, WINDOW, SLOTS);
+		long ip = key("203.0.113.7");
+
+		assertEquals(0, limiter.checkAndAddFlagged(ip, 1000, 4));
+		assertEquals("at the limit is within it", 0, limiter.checkAndAddFlagged(ip, 1000, 6));
+		long crossing = limiter.checkAndAddFlagged(ip, 1000, 1);
+		assertTrue(0 != (crossing & WindowLimiter.FIRST_OVER_LIMIT));
+		long after = limiter.checkAndAddFlagged(ip, 1000, 3);
+		assertTrue(0 < after);
+		assertEquals("once per window", 0, after & WindowLimiter.FIRST_OVER_LIMIT);
+		assertEquals(1, limiter.getOverLimitCount());
+
+		long other = key("198.51.100.9");
+		assertTrue("one add larger than the limit crosses",
+				0 != (limiter.checkAndAddFlagged(other, 1000, 25) & WindowLimiter.FIRST_OVER_LIMIT));
+	}
+
+	@Test
+	public void anAmountSaturatesInsteadOfOverflowingIntoTheWindowId() {
+		WindowLimiter limiter = new WindowLimiter("test-bucket", 10, WINDOW, SLOTS);
+		long ip = key("203.0.113.7");
+		for (int i = 0; i < 4; i++)
+			limiter.checkAndAddFlagged(ip, 1000, WindowLimiter.MAX_LIMIT);
+		assertTrue("still over, in the same window", 0 < limiter.over(ip, 1000));
+		assertEquals("and the next window starts afresh", 0, limiter.over(ip, 1000 + WINDOW));
+	}
+
+	@Test
+	public void overReadsAboveTheLimitAndNeverWrites() {
+		WindowLimiter limiter = new WindowLimiter("test-bucket", 2, WINDOW, 1); // one slot: every key collides
+		long a = key("203.0.113.7");
+		long b = key("198.51.100.9");
+
+		assertEquals("an empty slot", 0, limiter.over(a, 1000));
+		limiter.checkAndAddFlagged(a, 1000, 2);
+		assertEquals("at the limit is not over it", 0, limiter.over(a, 1000));
+		assertEquals("another key's slot reads as 0", 0, limiter.over(b, 1000));
+		assertEquals("and is not taken over", 0, limiter.getTakeovers());
+		limiter.checkAndAddFlagged(a, 1000, 1);
+		assertTrue(0 < limiter.over(a, 1000));
+	}
+
+	@Test(expected = IllegalArgumentException.class)
+	public void anAmountIsAtLeastOne() {
+		new WindowLimiter("test-bucket", 2, WINDOW, SLOTS).checkAndAddFlagged(key("203.0.113.7"), 1000, 0);
 	}
 
 	// ---- the basic contract: N per window ----------------------------------------------------
@@ -242,6 +304,74 @@ public class WindowLimiterTest {
 			if (0 != (limiter.checkAndCountFlagged(ip, 1) & WindowLimiter.FIRST_OVER_LIMIT))
 				flagged++;
 		assertEquals(1, flagged);
+	}
+
+
+	// ---- peek and add: a deferred (count-if=) bucket, 2.16.0 -------------------------------------------
+
+	@Test
+	public void peekNeverCounts() {
+		WindowLimiter limiter = new WindowLimiter("test-bucket", 2, WINDOW, SLOTS);
+		long ip = key("203.0.113.7");
+
+		for (int i = 0; i < 100; i++)
+			assertEquals(0L, limiter.peek(ip, 1000));
+		assertEquals("a peek wrote nothing", 0L, limiter.checkAndCount(ip, 1000));
+	}
+
+	@Test
+	public void addCrossesOnceWhenTheCountReachesTheLimit() {
+		WindowLimiter limiter = new WindowLimiter("test-bucket", 3, WINDOW, SLOTS);
+		long ip = key("203.0.113.7");
+
+		assertFalse(limiter.add(ip, 1000, 1));
+		assertFalse(limiter.add(ip, 1000, 1));
+		assertEquals("below the limit the client passes", 0L, limiter.peek(ip, 1000));
+		assertTrue("the third answer takes it to the limit", limiter.add(ip, 1000, 1));
+		assertEquals("at the limit the next request is refused, told when the window ends", WINDOW - 1000,
+				limiter.peek(ip, 1000));
+		assertFalse("a crossing is announced once", limiter.add(ip, 1000, 1));
+		assertEquals(1, limiter.getOverLimitCount());
+
+		assertEquals("the next window starts afresh", 0L, limiter.peek(ip, WINDOW + 1));
+		assertFalse(limiter.add(ip, WINDOW + 1, 1));
+	}
+
+	@Test
+	public void anAmountOverTheLimitCrossesInOneAdd() {
+		WindowLimiter limiter = new WindowLimiter("test-bucket", 3, WINDOW, SLOTS);
+		long ip = key("203.0.113.7");
+
+		assertTrue(limiter.add(ip, 1000, 10));
+		assertTrue(0 < limiter.peek(ip, 1000));
+		assertFalse("nothing is added for nothing", limiter.add(key("198.51.100.9"), 1000, 0));
+	}
+
+	@Test
+	public void addSaturatesRatherThanOverflowingIntoTheWindow() {
+		WindowLimiter limiter = new WindowLimiter("test-bucket", WindowLimiter.MAX_LIMIT, WINDOW, 16);
+		long ip = key("203.0.113.7");
+
+		assertTrue(limiter.add(ip, 1000, Long.MAX_VALUE / 2));
+		assertFalse(limiter.add(ip, 1000, WindowLimiter.COUNT_MASK));
+		assertTrue("still over, still this window", 0 < limiter.peek(ip, 1000));
+		assertEquals("and the next window is clean", 0L, limiter.peek(ip, WINDOW + 1));
+	}
+
+	@Test
+	public void peekReadsAnotherKeysSlotAsNothingAndLeavesIt() {
+		// one slot: every key collides
+		WindowLimiter limiter = new WindowLimiter("test-bucket", 2, WINDOW, 1);
+		long a = key("203.0.113.7");
+		long b = key("198.51.100.9");
+
+		limiter.add(a, 1000, 2);
+		assertEquals("another key's count is not this key's", 0L, limiter.peek(b, 1000));
+		assertTrue("and a peek took nothing over", 0 < limiter.peek(a, 1000));
+		assertEquals(0, limiter.getTakeovers());
+
+		limiter.add(b, 1000, 1);
+		assertEquals("an add takes the slot over, as an arrival does", 1, limiter.getTakeovers());
 	}
 
 }

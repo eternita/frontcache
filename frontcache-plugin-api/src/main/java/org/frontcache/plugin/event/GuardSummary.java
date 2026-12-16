@@ -43,7 +43,8 @@ public record GuardSummary(long time, String node, String site, long intervalMil
 	/**
 	 * @param rule        the rule's name
 	 * @param disposition what a match of it does: {@code rejected}, {@code redirected}, {@code challenged},
-	 *                    {@code allowed} or {@code dry-run}
+	 *                    {@code allowed}, {@code delayed}, {@code paced}, {@code scored} (a score rule - a signal,
+	 *                    whose matches are how often it fires) or {@code dry-run}
 	 * @param matched     matches in the interval
 	 */
 	public record RuleCount(String rule, String disposition, long matched) {

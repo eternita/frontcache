@@ -30,6 +30,7 @@ import jakarta.servlet.http.HttpServletResponseWrapper;
 public class HttpResponseWrapperImpl extends HttpServletResponseWrapper implements FrontCacheHttpResponseWrapper {
 	int BUFFER_SIZE = 4000;
 	private StringWriter sw = new StringWriter(BUFFER_SIZE);
+	private volatile int errorSent; // the status of a sendError - the container's answer from then on, see getErrorSent
 
 	public HttpResponseWrapperImpl(HttpServletResponse response) {
 		super(response);
@@ -41,6 +42,27 @@ public class HttpResponseWrapperImpl extends HttpServletResponseWrapper implemen
 
 	public String getContentString() {
 		return sw.toString();
+	}
+
+	/**
+	 * Passed on - the container renders the error page, the site's own {@code <error-page>} included - and remembered:
+	 * after it the response is closed, and a write over it throws and costs the client its connection.
+	 */
+	@Override
+	public void sendError(int sc) throws IOException {
+		errorSent = sc;
+		super.sendError(sc);
+	}
+
+	@Override
+	public void sendError(int sc, String msg) throws IOException {
+		errorSent = sc;
+		super.sendError(sc, msg);
+	}
+
+	@Override
+	public int getErrorSent() {
+		return errorSent;
 	}
 
 }

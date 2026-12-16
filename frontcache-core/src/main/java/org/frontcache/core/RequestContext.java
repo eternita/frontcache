@@ -729,9 +729,10 @@ public class RequestContext extends ConcurrentHashMap<String, Object> {
 	}
 
 	/**
-	 * The values of the cookies the client sent under one name - for the two readers allowed to see a value: the
-	 * {@code cookie-hmac:} predicate, which verifies it and logs nothing of it ({@link EvidenceCookies}), and a
-	 * serving plugin's view of its own request, for a cookie its manifest names. Not memoized, so no value is kept on
+	 * The values of the cookies the client sent under one name - for the three readers allowed to see a value: the
+	 * {@code cookie-hmac:} predicate, which verifies it and logs nothing of it ({@link EvidenceCookies}), a
+	 * {@code rate: key=cookie:<name>} counter, which hashes it and keeps nothing of it (2.16.0,
+	 * {@code guard.ratelimit.RateKey}), and a serving plugin's view of its own request, for a cookie its manifest names. Not memoized, so no value is kept on
 	 * the context (an include's context is a copy of its page's).
 	 *
 	 * @return every value sent under the name, in order - empty when there is none, or no longer a usable servlet
@@ -855,6 +856,25 @@ public class RequestContext extends ConcurrentHashMap<String, Object> {
      */
     public String getRateLimitKey() {
         return getResolvedClientIP();
+    }
+
+    private static final String RESOLVED_NETWORK = "resolvedNetwork/";
+
+    /**
+     * The network {@link #getResolvedClientIP()} is in, as CIDR ({@link Cidr#network}) - memoized per pair of widths, so
+     * a request counted by several {@code key=prefix} rules masks its address once per width (2.16.0).
+     *
+     * @return the network, or null when the address cannot be established
+     */
+    public String getResolvedClientNetwork(int v4Bits, int v6Bits) {
+        String memo = RESOLVED_NETWORK + v4Bits + "," + v6Bits;
+        String network = (String) get(memo);
+        if (null == network) {
+            String address = getResolvedClientIP();
+            network = (null != address) ? Cidr.network(address, v4Bits, v6Bits) : null;
+            set(memo, (null != network) ? network : RATE_LIMIT_KEY_NONE);
+        }
+        return RATE_LIMIT_KEY_NONE.equals(network) ? null : network;
     }
 
     private static final String USER_AGENT = "userAgent";
@@ -1066,6 +1086,10 @@ public class RequestContext extends ConcurrentHashMap<String, Object> {
         copy.remove(GUARD_SUMMARY);
         copy.remove(GUARD_HELD_MILLIS);
         copy.remove(TLS_FINGERPRINT);
+        copy.remove(GUARD_PENDING_COUNTS);
+        copy.remove(GUARD_SCORES);
+        copy.remove(TOPLEVEL_MISS);
+        copy.remove(ORIGIN_SENT_ERROR);
         copy.setRequestType(requestType);
         return copy;
     }
@@ -1076,6 +1100,11 @@ public class RequestContext extends ConcurrentHashMap<String, Object> {
 
 		copy.putAll(this);
 		copy.remove(GUARD_HELD_MILLIS);
+		copy.remove(GUARD_PENDING_COUNTS);
+		copy.remove(GUARD_SCORES);
+		copy.remove(TOPLEVEL_MISS);
+		copy.remove(ORIGIN_SENT_ERROR);
+		copy.remove(ORIGIN_TIME);
 		copy.setRequestId(UUID.randomUUID().toString());
 
 		return copy;
@@ -1107,6 +1136,78 @@ public class RequestContext extends ConcurrentHashMap<String, Object> {
 
     public String getIncludeLevel() {
         return get("IncludeLevel") != null ? (String) get("IncludeLevel") : "0";
+    }
+
+    /**
+     * The deferred {@code rate:} counts the guard left on this request ({@code count-if=}, 2.16.0) - written and settled by
+     * {@code org.frontcache.guard.ratelimit.OutcomeCounts} only. A copy ({@link #copy}, {@link #forInclude}) never carries
+     * them: a request settles its counts once, and an include has none of the page's.
+     */
+    public static final String GUARD_PENDING_COUNTS = "guardPendingCounts";
+
+    /**
+     * The request's guard scores ({@code score <name> <weight>} rules, ideas O3) - written and read by
+     * {@code org.frontcache.guard.GuardScores} only, for one evaluation. A copy never carries them: an include is scored
+     * by nobody, and a copy evaluated again must not start from the page's sums.
+     */
+    public static final String GUARD_SCORES = "guardScores";
+
+    private static final String TOPLEVEL_MISS = "ToplevelMiss";
+
+    private static final String ORIGIN_SENT_ERROR = "originSentError";
+
+    private static final String ORIGIN_TIME = "originTime";
+
+    /**
+     * Starts metering what this request costs the origin ({@link OriginTimeMeter}) - called by the guard for a
+     * {@code cost=origin-time} rule (2.16.0), and by nothing else, so a request no such rule reads pays nothing.
+     * {@link #forInclude} shares the meter (an include fetched for the page is the page's cost); {@link #copy} drops it,
+     * so a soft refresh - background work any visitor would have caused - is never charged to this one.
+     */
+    public void meterOriginTime() {
+        putIfAbsent(ORIGIN_TIME, new OriginTimeMeter());
+    }
+
+    /** Adds an origin call's milliseconds - a no-op unless the request is metered. */
+    public void addOriginTime(long millis) {
+        Object meter = get(ORIGIN_TIME);
+        if (meter instanceof OriginTimeMeter)
+            ((OriginTimeMeter) meter).add(millis);
+    }
+
+    /** @return the origin milliseconds metered so far, closing the meter; 0 for a request that was not metered */
+    public long closeOriginTime() {
+        Object meter = get(ORIGIN_TIME);
+        return (meter instanceof OriginTimeMeter) ? ((OriginTimeMeter) meter).close() : 0;
+    }
+
+    /**
+     * Filter mode: the application behind the filter answered with {@code sendError} - or the container did, for a path
+     * nothing serves (2.16.0). The container writes that answer after the chain returns, and the response is closed to
+     * anything else: the engine writes nothing, and no fallback is written over it. Before 2.16.0 the engine wrote its
+     * copy anyway, the write failed, a fallback was attempted over it, and the client lost its connection.
+     */
+    public void setOriginSentError(int status) {
+        set(ORIGIN_SENT_ERROR, Integer.valueOf(status));
+    }
+
+    /** @return true when the response is the container's - see {@link #setOriginSentError} */
+    public boolean isOriginSentError() {
+        return null != get(ORIGIN_SENT_ERROR);
+    }
+
+    /**
+     * Marks the answer as a miss: the cache was asked for a page it keeps for this client type, and the origin was
+     * (2.16.0, {@code count-if=miss}). Set by {@code CacheProcessorBase.processRequest} on the request's own fetch only;
+     * a copy does not carry it.
+     */
+    public void setToplevelMiss() {
+        set(TOPLEVEL_MISS, true);
+    }
+
+    /** @return true when this request's own answer was a miss - see {@link #setToplevelMiss()} */
+    public boolean isToplevelMiss() {
+        return getBoolean(TOPLEVEL_MISS, false);
     }
 
     public void setToplevelCached() {

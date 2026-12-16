@@ -101,7 +101,7 @@ public final class GuardStep {
 			GuardOutcome refusal = (GuardHold.Parking.FULL == parking) ? paceRefusal.apply(outcome) : null;
 			if (null != refusal)
 			{
-				context.setGuardSummary(refusal.logSummary());
+				context.setGuardSummary(GuardScores.withContributors(context, refusal.logSummary()));
 				GuardTraffic.record(context, GuardTraffic.outcomeOf(refusal.getAction()));
 				answer.answer(refusal, 0);
 				return false;

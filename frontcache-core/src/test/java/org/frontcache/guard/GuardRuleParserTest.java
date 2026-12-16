@@ -406,6 +406,25 @@ public class GuardRuleParserTest {
 	}
 
 	@Test
+	public void aPaceTakesAKeyAndWritesItBack() {
+		for (String action : new String[] { "pace:2/1s key=prefix", "pace:1/3s burst=10 bucket=b key=prefix:22,56",
+				"pace:3/10s max-wait=500ms key=prefix else reject:403" })
+		{
+			GuardRuleParser fresh = new GuardRuleParser(java.util.Collections.<String>emptySet());
+			GuardAction parsed = fresh.parse("r | uri~^/x | " + action).getAction();
+			assertEquals(action, parsed.toString());
+			assertEquals(action, new GuardRuleParser(java.util.Collections.<String>emptySet())
+					.parse("r | uri~^/x | " + parsed).getAction().toString());
+		}
+		assertEquals("key=ip is the default and is not written back", "pace:2/1s",
+				parser.parse("r | uri~^/x | pace:2/1s key=ip").getAction().toString());
+		assertEquals(org.frontcache.guard.ratelimit.RateKey.ADDRESS,
+				parser.parse("r | uri~^/x | pace:2/1s").getAction().getPace().getKey());
+		assertRejectedSaying("q | uri~^/x | pace:2/1s key=asn", "unknown key");
+		assertRejectedSaying("q | uri~^/x | pace:2/1s key=prefix key=ip", "repeated");
+	}
+
+	@Test
 	public void aPaceRefusesWhatItCannotDo() {
 		assertRejectedSaying("r | uri~^/x ; rate:10/1s | pace:2/1s", "both rate: and pace:");
 		assertRejectedSaying("r | uri~^/x | pace:2/1s | trap", "not a pace");
