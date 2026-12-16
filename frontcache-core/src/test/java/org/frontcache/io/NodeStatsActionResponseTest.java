@@ -106,7 +106,7 @@ public class NodeStatsActionResponseTest {
 	{
 		NodeStatsActionResponse response = new NodeStatsActionResponse(
 				new CacheStats(94L, 12_043L, 7_549_747L, 539_513L, 4_402_341_888L),
-				new FcNodeStats(851_443_712L, 2_147_483_648L, 0.073, 982_371_000L));
+				new FcNodeStats(851_443_712L, 2_147_483_648L, 0.073, 982_371_000L, 2L));
 
 		JsonNode json = jsonMapper.readTree(jsonMapper.writeValueAsString(response));
 
@@ -123,6 +123,7 @@ public class NodeStatsActionResponseTest {
 		assertEquals(2_147_483_648L, json.get("heapMaxBytes").asLong());
 		assertEquals(0.073, json.get("cpuProcessLoad").asDouble(), 0.0001);
 		assertEquals(982_371_000L, json.get("uptimeMillis").asLong());
+		assertEquals(2L, json.get("availableProcessors").asLong());
 	}
 
 	// ---- console -> node, and version skew ---------------------------------------------------
@@ -132,7 +133,7 @@ public class NodeStatsActionResponseTest {
 	{
 		NodeStatsActionResponse sent = new NodeStatsActionResponse(
 				new CacheStats(94L, 12_043L, 7_549_747L, 539_513L, 4_402_341_888L),
-				new FcNodeStats(851_443_712L, 2_147_483_648L, 0.073, 982_371_000L));
+				new FcNodeStats(851_443_712L, 2_147_483_648L, 0.073, 982_371_000L, 2L));
 
 		NodeStatsActionResponse received = jsonMapper.readValue(
 				jsonMapper.writeValueAsBytes(sent), NodeStatsActionResponse.class);
@@ -143,6 +144,7 @@ public class NodeStatsActionResponseTest {
 		assertEquals(sent.getHeapMaxBytes(), received.getHeapMaxBytes());
 		assertEquals(sent.getUptimeMillis(), received.getUptimeMillis());
 		assertEquals(sent.getCpuProcessLoad(), received.getCpuProcessLoad(), 0.0);
+		assertEquals(2L, received.getAvailableProcessors());
 	}
 
 	@Test
@@ -154,6 +156,7 @@ public class NodeStatsActionResponseTest {
 
 		assertEquals(CacheStats.UNKNOWN, received.getL1Entries());
 		assertEquals(FcNodeStats.UNKNOWN_LOAD, received.getCpuProcessLoad(), 0.0);
+		assertEquals(FcNodeStats.UNKNOWN, received.getAvailableProcessors());
 	}
 
 	/**

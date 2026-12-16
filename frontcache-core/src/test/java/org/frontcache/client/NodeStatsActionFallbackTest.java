@@ -78,6 +78,7 @@ public class NodeStatsActionFallbackTest {
 		assertEquals(7_549_747L, stats.getL1ContentBytes());
 		assertEquals(4_402_341_888L, stats.getL2DiskBytes());
 		assertEquals(0.073, stats.getCpuProcessLoad(), 0.0001);
+		assertEquals("a node before 2.16.0 sends no core count", FcNodeStats.UNKNOWN, stats.getAvailableProcessors());
 		assertEquals(Collections.singletonList("get-node-stats"), node.actionsSeen());
 	}
 

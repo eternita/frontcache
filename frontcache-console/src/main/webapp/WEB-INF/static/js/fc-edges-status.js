@@ -96,6 +96,25 @@ var FcEdgesStatus = (function () {
 		return isKnown(load) ? (load * 100).toFixed(1) + " %" : EM_DASH;
 	}
 
+	/**
+	 * The JVM's share of the whole machine, with the core count beside it. top shows a process as a
+	 * share of ONE core (200 % = two cores busy), so "38.5 %" alone reads as half of top's 77 % on a
+	 * 2-core host - the same consumption, divided by the cores. The core count says which convention
+	 * this is, and the tooltip gives top's figure. A node before 2.16.0 sends no count: the share alone.
+	 */
+	function cpu(load, processors) {
+		if (!isKnown(load))
+			return { text: EM_DASH, title: "" };
+
+		if (!isKnown(processors) || processors < 1)
+			return { text: percent(load), title: "share of all cores" };
+
+		return {
+			text: percent(load) + " of " + processors + (processors === 1 ? " core" : " cores"),
+			title: (load * processors * 100).toFixed(1) + " % of one core, as top shows this process"
+		};
+	}
+
 	/** Coarse on purpose: "up 11d 4h" answers the question, "up 11d 4h 13m 6s" makes it a puzzle. */
 	function uptime(millis) {
 		if (!isKnown(millis))
@@ -139,7 +158,11 @@ var FcEdgesStatus = (function () {
 		set(row, "l1", pair(count(edge.l1Entries) + (isKnown(edge.l1Entries) ? " items" : ""), bytes(edge.l1ContentBytes)));
 		set(row, "l2", pair(count(edge.l2Entries) + (isKnown(edge.l2Entries) ? " items" : ""), bytes(edge.l2DiskBytes)));
 		set(row, "heap", pair(bytes(edge.heapUsedBytes), bytes(edge.heapMaxBytes)));
-		set(row, "cpu", percent(edge.cpuProcessLoad));
+		var cpuText = cpu(edge.cpuProcessLoad, edge.availableProcessors);
+		set(row, "cpu", cpuText.text);
+		var cpuNode = row.querySelector("[data-field='cpu']");
+		if (cpuNode)
+			cpuNode.title = cpuText.title;
 
 		var offline = row.querySelector("[data-field='offline']");
 		if (offline)
@@ -259,7 +282,7 @@ var FcEdgesStatus = (function () {
 		},
 
 		// exposed for tests
-		_format: { count: count, bytes: bytes, percent: percent, uptime: uptime, pair: pair }
+		_format: { count: count, bytes: bytes, percent: percent, cpu: cpu, uptime: uptime, pair: pair }
 	};
 
 })();
