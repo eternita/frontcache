@@ -1088,6 +1088,7 @@ public class RequestContext extends ConcurrentHashMap<String, Object> {
         copy.remove(TLS_FINGERPRINT);
         copy.remove(GUARD_PENDING_COUNTS);
         copy.remove(GUARD_SCORES);
+        copy.remove(GUARD_MARKS);
         copy.remove(TOPLEVEL_MISS);
         copy.remove(ORIGIN_SENT_ERROR);
         copy.setRequestType(requestType);
@@ -1102,6 +1103,7 @@ public class RequestContext extends ConcurrentHashMap<String, Object> {
 		copy.remove(GUARD_HELD_MILLIS);
 		copy.remove(GUARD_PENDING_COUNTS);
 		copy.remove(GUARD_SCORES);
+		copy.remove(GUARD_MARKS);
 		copy.remove(TOPLEVEL_MISS);
 		copy.remove(ORIGIN_SENT_ERROR);
 		copy.remove(ORIGIN_TIME);
@@ -1151,6 +1153,12 @@ public class RequestContext extends ConcurrentHashMap<String, Object> {
      * by nobody, and a copy evaluated again must not start from the page's sums.
      */
     public static final String GUARD_SCORES = "guardScores";
+
+    /**
+     * The {@code mark} rules that matched the request - written and read by {@code org.frontcache.guard.GuardMarks} only,
+     * for one evaluation. A copy never carries them: an include is marked by nobody, and a request's marks are told once.
+     */
+    public static final String GUARD_MARKS = "guardMarks";
 
     private static final String TOPLEVEL_MISS = "ToplevelMiss";
 

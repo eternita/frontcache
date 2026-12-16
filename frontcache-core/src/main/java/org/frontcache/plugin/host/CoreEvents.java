@@ -92,6 +92,17 @@ public final class CoreEvents {
 		}
 	}
 
+	/**
+	 * The {@code mark} rules that matched a request ({@code org.frontcache.guard.GuardMarks}): one {@code guard.matched}
+	 * each, disposition {@code marked}, status 0 - and nothing else, no log line.
+	 */
+	public static void marked(RequestContext context) {
+		if (!FcEventBus.wants(FcEventBus.GUARD_MATCHED))
+			return;
+		for (org.frontcache.guard.GuardRule rule : org.frontcache.guard.GuardMarks.of(context))
+			guardMatched(context, rule, org.frontcache.guard.GuardAction.DISPOSITION_MARKED, 0, 0);
+	}
+
 	/** A challenge rule sent a visitor to a provider's page - after the redirect is written. */
 	public static void challengeIssued(RequestContext context, String rule, String provider, String plugin) {
 		if (!FcEventBus.wants(FcEventBus.CHALLENGE_ISSUED))

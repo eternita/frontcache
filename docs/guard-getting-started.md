@@ -94,6 +94,7 @@ same behaviour as `dynamic-urls.conf`. Anchor with `^` when you mean "starts wit
 | `delay:<d>` | the slow lane: hold the request for `<d>`, then serve it as usual; checking goes on past the rule (§4.6, since 2.15.0) |
 | `pace:<n>/<window> [burst=<n>] [max-wait=<d>] [bucket=<name>] [key=<key>] [else <reject:…\|redirect:…>]` | an enforced rate per client address (or what `key=` names): within it served at once, over it held for its turn, past `max-wait` the `else` (§4.7, since 2.15.0) |
 | `score <name> [+<n>\|-<n>]` | a signal: add the weight (default `+1`, at most `100` either way) to the request's score `<name>`; it answers nothing, and checking goes on past it (§4.8, since 2.16.0) |
+| `mark` | tell the plugins the node runs that the rule matched (a `guard.matched` event, `marked`); it answers nothing, writes no failed-requests line, and checking goes on past it (§4.9, since 2.16.0) |
 
 A redirect target can be relative (`/login.htm`) or absolute. Absolute targets must
 point at a host you serve — see §8 if a rule is refused.
@@ -725,6 +726,31 @@ score:<name>>=<n>               <n> is 1..10000; negate for "below": !score:susp
   the management paths there (§3): a GSLB polling from a cloud range scores as a datacenter address.
   `trap` is refused on a signal, and so is holding one (`delay:<d> => score …`).
 - `score:` is a guard-rules.conf condition only — `bots.conf` runs before any score exists.
+
+### 4.9 Telling a plugin, and nothing else: `mark`
+
+A plugin that observes the node — an alert, a ban list — hears of a guard rule only when the rule
+answers a request or matches as a dry run. Some matches are worth telling and nothing else: a path
+nobody should refuse, but somebody wants to watch. Before 2.16.0 the only way was a `| dry-run` rule
+left on for ever, which writes a failed-requests line per match and reads, on the console's Guard
+card, as a rollout nobody finished. `mark` says it plainly (since 2.16.0):
+
+```
+# a plugin hears of every request to the admin area that is not from the office
+admin-outside | uri~^/admin ; !client-ip:198.51.100.0/24 | mark
+```
+
+- **It answers nothing**, so checking goes on past it, as past a `score` rule: a rule below may still
+  answer the request, and an `allow` above exempts it.
+- **It writes no failed-requests line.** It counts a hit (`frontcache_guard_actions_total{result="marked"}`,
+  the console's hit count), the request log's guard column names it (`admin-outside:marked`), and a
+  plugin listening for `guard.matched` gets one event, disposition `marked`, status 0. On a node
+  where no plugin listens, nothing is built.
+- **A client's own request only**: an `<fc:include>` and the node's load-time probes are marked by
+  nobody, as they are scored by nobody.
+- `| dry-run` on a mark makes it a dry run like any other — its failed-requests line, its event as
+  `dry-run`. `trap`, a held mark (`delay:<d> => mark`) and a mark as a challenge's or pace's `else`
+  are refused: there is nothing to answer, hold or fall back to.
 
 ---
 

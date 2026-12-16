@@ -47,6 +47,11 @@ import org.frontcache.guard.ratelimit.PaceSpec;
  * {@code score <name> <weight>} adds the weight to the request's score {@code <name>} ({@link #score}, type
  * {@link Type#SCORE}, ideas O3): a signal, which decides nothing - a rule reading the score ({@code score:<name>>=<n>})
  * does. Never terminal, and it writes no log line and fires no event: a signal fires on a large share of normal traffic.
+ *
+ * {@code mark} ({@link #mark}, type {@link Type#MARK}) says "this matched" and nothing else: never terminal, it writes no
+ * failed-requests line, and it fires {@code guard.matched} (disposition {@value #DISPOSITION_MARKED}) for an observing
+ * plugin - an alert on a pattern nobody wants refused or logged as failed - without the rule being a dry run left on
+ * for ever.
  */
 public class GuardAction {
 
@@ -57,7 +62,9 @@ public class GuardAction {
 		/** {@code pace:<n>/<window>} - served at once, held for its turn, or refused past max-wait (its else) */
 		PACE,
 		/** {@code score <name> <weight>} - adds to the request's score; never terminal, never logged */
-		SCORE
+		SCORE,
+		/** {@code mark} - fires {@code guard.matched} and nothing else; never terminal, no failed-requests line */
+		MARK
 	}
 
 	/** disposition written to the failed-requests log (the is_cached column) */
@@ -71,6 +78,8 @@ public class GuardAction {
 	public static final String DISPOSITION_PACED = "paced";
 	/** a score rule's: the request log's guard column names it only beside a rule that read its score ({@code s-dc:scored}) */
 	public static final String DISPOSITION_SCORED = "scored";
+	/** a mark's: its event's disposition and the request log's guard column ({@code seen:marked}) */
+	public static final String DISPOSITION_MARKED = "marked";
 
 	/** The largest weight a score rule adds or takes away. */
 	public static final int MAX_SCORE_WEIGHT = 100;
@@ -79,6 +88,8 @@ public class GuardAction {
 	public static final GuardAction PACE_DEFAULT_ELSE = reject(429, "429 Too Many Requests");
 
 	private static final GuardAction ALLOW = new GuardAction(Type.ALLOW, 0, null, null, null, null, 0, 0, null);
+
+	private static final GuardAction MARK = new GuardAction(Type.MARK, 0, null, null, null, null, 0, 0, null);
 
 	/** The longest a request may be held, so the answer arrives under every timeout in front of a node (30 s). */
 	public static final long MAX_DELAY_MILLIS = 20_000L;
@@ -248,6 +259,15 @@ public class GuardAction {
 		return ALLOW;
 	}
 
+	/**
+	 * {@code mark}: a match is told to observing plugins ({@code guard.matched}, disposition {@value #DISPOSITION_MARKED})
+	 * and named in the request log's guard column; the request is not answered, evaluation goes on past it, and no
+	 * failed-requests line is written. A client's own request only, as a score.
+	 */
+	public static GuardAction mark() {
+		return MARK;
+	}
+
 	public Type getType() {
 		return type;
 	}
@@ -320,6 +340,8 @@ public class GuardAction {
 			return DISPOSITION_PACED;
 		case SCORE:
 			return DISPOSITION_SCORED;
+		case MARK:
+			return DISPOSITION_MARKED;
 		default:
 			return null;
 		}
@@ -496,6 +518,8 @@ public class GuardAction {
 			return pace + ((null != otherwise) ? " else " + otherwise : "");
 		case SCORE:
 			return "score " + scoreName + " " + ((0 < weight) ? "+" : "") + weight;
+		case MARK:
+			return "mark";
 		default:
 			return "allow";
 		}

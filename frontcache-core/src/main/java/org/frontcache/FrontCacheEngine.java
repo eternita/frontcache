@@ -73,6 +73,7 @@ import org.frontcache.core.EdgeToken;
 import org.frontcache.core.FCHeaders;
 import org.frontcache.guard.GuardAction;
 import org.frontcache.guard.GuardHold;
+import org.frontcache.guard.GuardMarks;
 import org.frontcache.guard.GuardOutcome;
 import org.frontcache.guard.GuardRule;
 import org.frontcache.guard.GuardRuleEngine;
@@ -1335,7 +1336,11 @@ public class FrontCacheEngine {
 		GuardOutcome guardOutcome = guardRuleEngine.evaluate(context);
 
 		// the request log's guard column: every line this request writes names the rules that matched it
-		context.setGuardSummary(GuardScores.withContributors(context, guardOutcome.logSummary()));
+		context.setGuardSummary(GuardMarks.withMarks(context,
+				GuardScores.withContributors(context, guardOutcome.logSummary())));
+
+		// marks only tell: an observing plugin hears of each, and nothing is logged as failed
+		CoreEvents.marked(context);
 
 		// dry-run rules only observe: they are logged, then the request carries on (and its own request-log line
 		// names them)
