@@ -35,6 +35,7 @@ import org.frontcache.guard.GuardConfigException;
  *   key=ip-ua                the address and the User-Agent                 (2.16.0, K2)
  *   key=header:&lt;Name&gt;        a request header's value (name case-insensitive)
  *   key=cookie:&lt;name&gt;        a cookie's value (name case-sensitive; the first sent under it)
+ *   key=ja4                  the trusted TLS fingerprint - only in a rule with a positive ja4 predicate (2.16.0, K3)
  * </pre>
  *
  * A key is a string {@link WindowLimiter#hash} reads with the bucket's name; the limiter does not change. Silent when
@@ -42,10 +43,14 @@ import org.frontcache.guard.GuardConfigException;
  * <ul>
  * <li>{@code ip}'s string is the bare address, exactly as before - so a node upgraded and reloaded keeps every
  *     client's count (the reason the registries outlive a reload).</li>
- * <li>Every other kind's string starts with its own tag ({@code p|}, {@code u|}, {@code h|}, {@code c|}), so two kinds
+ * <li>Every other kind's string starts with its own tag ({@code p|}, {@code u|}, {@code h|}, {@code c|}, {@code j|}), so two kinds
  *     can never hash the same string - the parser refuses two keys on one bucket anyway.</li>
- * <li><b>A missing header or cookie is counted by the address</b> ({@link #keyOf}), never skipped: otherwise leaving
- *     the header off would be the way out of the rule.</li>
+ * <li><b>A missing header, cookie or fingerprint is counted by the address</b> ({@link #keyOf}), never skipped:
+ *     otherwise leaving the header off would be the way out of the rule.</li>
+ * <li><b>{@code ja4} counts a TLS stack, which every user of one browser build shares</b> - so it is accepted only in a
+ *     rule with a positive {@code ja4} predicate, a listed tool's stack (the rule parser's check,
+ *     {@link #needsFingerprintPredicate()}). The fingerprint is the one {@code TlsFingerprint} resolved from a trusted
+ *     proxy, never the raw header.</li>
  * <li><b>A header's or a cookie's value is a credential</b> - an API key, a session id. It goes into the hashed string
  *     and nowhere else: not {@link #toString()}, a message, an event, a log line or a metric. The name is not secret.</li>
  * <li>A key the client chooses ({@link #isClientChosen()}) counts top-level requests only - the parser refuses it with
@@ -60,6 +65,7 @@ public final class RateKey {
 	public static final String IP_UA = "ip-ua";
 	public static final String HEADER = "header";
 	public static final String COOKIE = "cookie";
+	public static final String JA4 = "ja4";
 
 	/** An RFC 9110 token - what a header or a cookie name is - at most 64 characters. */
 	private static final Pattern NAME = Pattern.compile("[A-Za-z0-9!#$%&'*+.^_`~-]{1,64}");
@@ -105,6 +111,8 @@ public final class RateKey {
 			return new RateKey(PREFIX, DEFAULT_V4_BITS, DEFAULT_V6_BITS, null);
 		if (IP_UA.equals(value))
 			return new RateKey(IP_UA, 32, 128, null);
+		if (JA4.equals(value))
+			return new RateKey(JA4, 32, 128, null);
 
 		if (value.startsWith(HEADER + ":"))
 		{
@@ -131,7 +139,7 @@ public final class RateKey {
 		}
 
 		throw new GuardConfigException("unknown key '" + value + "' in '" + expr + "' (ip, prefix, prefix:<v4>,<v6>, ip-ua,"
-				+ " header:<name> or cookie:<name>)");
+				+ " header:<name>, cookie:<name> or ja4)");
 	}
 
 	private static String name(String text, String kind, String expr)
@@ -159,7 +167,10 @@ public final class RateKey {
 			throw new GuardConfigException("an IPv6 prefix is " + MIN_V6_BITS + " to 128 bits, not " + v6 + ", in '" + expr + "'");
 	}
 
-	/** @return {@link #IP}, {@link #PREFIX}, {@link #IP_UA}, {@link #HEADER} or {@link #COOKIE} - what {@code RateLimitExceeded.keyKind} carries */
+	/**
+	 * @return {@link #IP}, {@link #PREFIX}, {@link #IP_UA}, {@link #HEADER}, {@link #COOKIE} or {@link #JA4} - what
+	 *         {@code RateLimitExceeded.keyKind} carries
+	 */
 	public String kind() {
 		return kind;
 	}
@@ -169,13 +180,21 @@ public final class RateKey {
 	}
 
 	/**
-	 * @return true for a key built from what the client sends - {@code ip-ua}, {@code header:}, {@code cookie:}: counted
-	 *         on top-level requests only (what an include's copy of the context carries of them is not a counter's to
-	 *         depend on), and rotated by a client at will - such a key means something only for a value the origin
-	 *         validates
+	 * @return true for a key built from what the client sends - {@code ip-ua}, {@code header:}, {@code cookie:},
+	 *         {@code ja4} (its TLS stack): counted on top-level requests only (what an include's copy of the context
+	 *         carries of them is not a counter's to depend on - an include has no fingerprint at all), and rotated by a
+	 *         client at will - such a key means something only for a value the origin validates, or a stack a rule names
 	 */
 	public boolean isClientChosen() {
-		return IP_UA.equals(kind) || HEADER.equals(kind) || COOKIE.equals(kind);
+		return IP_UA.equals(kind) || HEADER.equals(kind) || COOKIE.equals(kind) || JA4.equals(kind);
+	}
+
+	/**
+	 * @return true for {@code ja4}: the rule must also name a positive {@code ja4} predicate, or it would count every
+	 *         visitor on one browser build as one client
+	 */
+	public boolean needsFingerprintPredicate() {
+		return JA4.equals(kind);
 	}
 
 	/** @return the header's or the cookie's name as written; null for the other kinds */
@@ -226,6 +245,12 @@ public final class RateKey {
 			String value = values.isEmpty() ? null : values.get(0);
 			return (null == value || value.isEmpty()) ? context.getRateLimitKey() : "c|" + hashName + "|" + value;
 		}
+		case JA4:
+		{
+			// present only from a trusted proxy (TlsFingerprint); none - an include, a plain-HTTP request - is the address
+			String ja4 = context.getTlsFingerprint();
+			return (null == ja4) ? context.getRateLimitKey() : "j|" + ja4;
+		}
 		default:
 			return null;
 		}
@@ -250,7 +275,7 @@ public final class RateKey {
 
 	/**
 	 * @return the key as written and parsed back - {@code ip}, {@code prefix}, {@code prefix:22,56}, {@code ip-ua},
-	 *         {@code header:X-Api-Key}, {@code cookie:sid}. Never a value
+	 *         {@code header:X-Api-Key}, {@code cookie:sid}, {@code ja4}. Never a value
 	 */
 	@Override
 	public String toString()

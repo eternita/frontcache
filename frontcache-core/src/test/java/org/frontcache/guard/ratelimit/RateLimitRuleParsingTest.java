@@ -170,6 +170,7 @@ public class RateLimitRuleParsingTest {
 	public void aClientChosenKeyCountsClientRequestsOnly() {
 		for (String key : new String[] { "ip-ua", "header:X-Api-Key", "cookie:sid" })
 			expectRefused("r | rate:10/1m scope=all key=" + key + " | reject:429", "scope=all is refused");
+		expectRefused("r | ja4:t13* ; rate:10/1m scope=all key=ja4 | reject:429", "scope=all is refused");
 		assertTrue("an address or a network may count includes",
 				!specOf(parse("n | rate:10/1m scope=all key=prefix | reject:429")).isToplevelOnly());
 	}
@@ -186,7 +187,7 @@ public class RateLimitRuleParsingTest {
 	@Test
 	public void aRepeatedOrUnknownKeyIsRefused() {
 		expectRefused("r | rate:10/1m key=prefix key=ip | reject:429", "repeated");
-		expectRefused("r | rate:10/1m key=ja4 | reject:429", "unknown key");
+		expectRefused("r | rate:10/1m key=JA4 | reject:429", "unknown key");
 		expectRefused("r | rate:10/1m key= | reject:429", "unknown key");
 		expectRefused("r | rate:10/1m key=prefix:8,64 | reject:429", "IPv4 prefix");
 	}
@@ -231,6 +232,41 @@ public class RateLimitRuleParsingTest {
 		GuardRule pace = parse("paced | uri~^/x | pace:1/1s bucket=crawl key=prefix");
 		assertEquals(RateKey.prefix(24, 64), pace.getAction().getPace().getKey());
 		expectRefused("paced-too | uri~^/y | pace:1/1s bucket=crawl", "pace bucket 'crawl'");
+	}
+
+	// ---- key=ja4 (2.16.0, K3) -----------------------------------------------------------------
+
+	@Test
+	public void ja4CountsOnlyBesideAPositiveJa4Predicate() {
+		assertEquals(RateKey.parse("ja4", "x"),
+				specOf(parse("tools | ja4:t13d1715h2_5b57614c22b0_* ; rate:60/1m key=ja4 | reject:429")).getKey());
+		assertEquals("the condition shows the key, after the predicate that names the stacks",
+				"ja4:t12* ; rate:60/1m key=ja4", parse("old-tls | rate:60/1m key=ja4 ; ja4:t12* | reject:429").getCondition());
+		assertEquals(RateKey.JA4, specOf(parse("regex | ja4~^t12 ; uri~^/api/ ; rate:60/1m key=ja4 | reject:429"))
+				.getKey().kind());
+		assertEquals(RateKey.JA4, specOf(parse("dry | ja4:t12* ; rate:60/1m key=ja4 | reject:429 | dry-run")).getKey().kind());
+
+		// alone it counts every visitor on one browser build as one client
+		expectRefused("alone | rate:60/1m key=ja4 | reject:429", "without a ja4 predicate");
+		expectRefused("other | uri~^/api/ ; rate:60/1m key=ja4 | reject:429", "rule 'other' counts by key=ja4");
+		expectRefused("negated | !ja4:t13* ; rate:60/1m key=ja4 | reject:429", "everyone on one browser build");
+	}
+
+	@Test
+	public void aPaceByJa4NeedsAPositiveJa4PredicateToo() {
+		GuardRule pace = parse("tool-pace | ja4:t12* | pace:1/1s key=ja4 else reject:429");
+		assertEquals(RateKey.JA4, pace.getAction().getPace().getKey().kind());
+		assertTrue("the action shows the key", pace.getAction().getPace().toString().contains("key=ja4"));
+
+		expectRefused("crawl | client-type:bot | pace:2/1s key=ja4", "without a ja4 predicate");
+		expectRefused("not-a-tool | !ja4~^t13 | pace:2/1s key=ja4", "without a ja4 predicate");
+	}
+
+	@Test
+	public void aRefusedJa4RuleClaimsNoBucket() {
+		expectRefused("alone | rate:60/1m bucket=tools key=ja4 | reject:429", "without a ja4 predicate");
+		parse("per-ip | rate:60/1m bucket=tools | reject:429");
+		expectRefused("by-stack | ja4:t12* ; rate:60/1m bucket=tools key=ja4 | reject:429", "a bucket has one key");
 	}
 
 	@Test

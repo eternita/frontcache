@@ -515,6 +515,8 @@ tool-pace       | client-type:tool ; uri~^/(search|catalog) | pace:6/1m else rej
   client reaching the node directly chooses.
 - **A list under `conf/lists/` is addresses or JA4 patterns, never both** — `ja4:@lists/…`
   reads one a plugin may keep current; a list of both kinds is read as empty, with an ERROR.
+- **A listed tool's stack can be counted as one client** across every address it rotates
+  through: `ja4:@lists/ja4-tools.txt ; rate:60/1m key=ja4` (§5.2, since 2.16.0).
 
 Then look before acting: `get-node-stats` (`tlsFingerprint`) and
 `frontcache_tls_fingerprint_requests_total{state}` count each request's fingerprint as
@@ -625,7 +627,7 @@ pace:<n>/<window> [burst=<n>] [max-wait=<d>] [bucket=<name>] [key=<key>] [else <
 | `burst=<n>` | requests that may arrive ahead of the rate without waiting | `0` |
 | `max-wait=<d>` | the longest a request is held for its turn (`500ms`, `5s`, at most `20s` — the reason is §4.6's) | `10s` |
 | `bucket=<name>` | rules naming the same bucket share one schedule | the rule name |
-| `key=` | what a schedule is kept for: `ip` each address, `prefix` each network, `ip-ua`, `header:<name>`, `cookie:<name>` — as `rate:`'s `key=` (§5.2, since 2.16.0) | `ip` |
+| `key=` | what a schedule is kept for: `ip` each address, `prefix` each network, `ip-ua`, `header:<name>`, `cookie:<name>`, `ja4` (beside a positive `ja4` condition) — as `rate:`'s `key=` (§5.2, since 2.16.0) | `ip` |
 | `else <answer>` | what a request whose turn is past `max-wait` gets, at once — a `reject:` or a `redirect:`, never held | `reject:429 Too Many Requests` |
 
 - **A sequential client is served at exactly the rate.** Each client address has one number, when
@@ -683,7 +685,7 @@ and a five-minute version you can run locally — is in
 | `<window>` | `<n>s`, `<n>m` or `<n>h`; a bare unit means 1, so `/s` is `/1s`. Max 1h | — |
 | `bucket=<name>` | counter namespace; rules sharing a name share one counter | the rule name |
 | `scope=` | `toplevel` counts client requests only; `all` also counts includes | `toplevel` |
-| `key=` | what is counted: `ip` each address; `prefix` each network — an IPv4 `/24`, an IPv6 `/64`; `prefix:<v4>,<v6>` other widths (IPv4 16–32, IPv6 32–128); `ip-ua` each address and User-Agent; `header:<name>` each value of a request header; `cookie:<name>` each value of a cookie. A request without the header or cookie is counted by its address. The last three refuse `scope=all`. See §5.2 (since 2.16.0) | `ip` |
+| `key=` | what is counted: `ip` each address; `prefix` each network — an IPv4 `/24`, an IPv6 `/64`; `prefix:<v4>,<v6>` other widths (IPv4 16–32, IPv6 32–128); `ip-ua` each address and User-Agent; `header:<name>` each value of a request header; `cookie:<name>` each value of a cookie; `ja4` each TLS fingerprint, only in a rule with a positive `ja4` condition (§4.5). A request without the header, cookie or fingerprint is counted by its address. The last four refuse `scope=all`. See §5.2 (since 2.16.0) | `ip` |
 
 Both numbers live in the rule, so `reload-guard-rules` changes them without a restart.
 
@@ -789,6 +791,20 @@ debugging a 429 asks.
     it is hashed into the counter and dropped. `key=header:` on the node's TLS-fingerprint
     header is refused (write `ja4:` there). These keys count client requests only:
     `scope=all` is refused with them.
+- **A key can be a TLS stack** (since 2.16.0): `key=ja4` counts each fingerprint as one
+  client — a tool behind a proxy pool that rotates its address with every request, but not its
+  TLS stack ([rate-limit-howto.md](rate-limit-howto.md) §4.11). **Only in a rule that names
+  the stacks with a positive `ja4` condition** — refused at load otherwise: everyone on one
+  browser build shares one fingerprint, so alone it would count every Chrome user as one
+  client.
+
+  ```
+  tool-budget | ja4:@lists/ja4-tools.txt ; rate:60/1m key=ja4 | reject:429 Too Many Requests
+  ```
+
+  A request without a trusted fingerprint is not counted: the `ja4` condition has no answer,
+  so the rule does not match (§4.5). The log line and the event name the address, as for
+  every key.
 - **Includes do not spend a visitor's budget.** A page stitched from twelve `<fc:include>`
   fragments costs its visitor one request, not thirteen — that is what the default
   `scope=toplevel` is for. Use `scope=all` only on a node fronted by another Frontcache,

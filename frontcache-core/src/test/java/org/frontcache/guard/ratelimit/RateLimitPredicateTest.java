@@ -246,6 +246,38 @@ public class RateLimitPredicateTest {
 				rule.matches(RateKeyRequests.from("203.0.113.7").header("X-Api-Key", "k").context()));
 	}
 
+	// ---- key=ja4 (2.16.0, K3) -----------------------------------------------------------------------
+
+	private static final String TOOL = "t13d1715h2_5b57614c22b0_3d5424432f57";
+	private static final String OTHER_TOOL = "t12d1209h1_d34a8e72043a_b39be8c56a14";
+
+	@Test
+	public void ja4CountsOneListedStackAcrossARotatingPool() {
+		GuardRule rule = bound(parser, "tools | ja4:t13d1715h2_*_*,t12* ; rate:3/1m key=ja4 | reject:429");
+
+		for (String address : new String[] { "203.0.113.1", "198.51.100.2", "2001:db8::3" })
+			assertFalse(rule.matches(RateKeyRequests.from(address).ja4(TOOL).context()));
+		assertTrue("the stack's fourth, from a fourth address",
+				rule.matches(RateKeyRequests.from("192.0.2.4").ja4(TOOL).context()));
+		assertFalse("another listed stack has its own budget, from the same address",
+				rule.matches(RateKeyRequests.from("192.0.2.4").ja4(OTHER_TOOL).context()));
+	}
+
+	@Test
+	public void ja4CountsNothingTheRulesPredicateDoesNotName() {
+		GuardRule rule = bound(parser, "tools | ja4:t12* ; rate:1/1m key=ja4 | reject:429");
+
+		for (int i = 0; i < 5; i++)
+		{
+			assertFalse("a browser's stack is not the rule's", rule.matches(RateKeyRequests.from("203.0.113.7").ja4(TOOL).context()));
+			assertFalse("no trusted fingerprint: the rule has no answer, and counts nothing",
+					rule.matches(RateKeyRequests.from("203.0.113.7").header("X-JA4", OTHER_TOOL).context()));
+			assertFalse("an include has no fingerprint", rule.matches(RateKeyRequests.from("203.0.113.7").include().context()));
+		}
+		assertFalse("the listed stack's budget is intact", rule.matches(RateKeyRequests.from("203.0.113.7").ja4(OTHER_TOOL).context()));
+		assertTrue(rule.matches(RateKeyRequests.from("198.51.100.9").ja4(OTHER_TOOL).context()));
+	}
+
 	// ---- what it must not count ------------------------------------------------------------------
 
 	@Test

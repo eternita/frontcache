@@ -48,9 +48,10 @@ import org.frontcache.guard.ratelimit.RateLimitSpec;
  *   pace:&lt;n&gt;/&lt;window&gt; [burst=&lt;n&gt;] [max-wait=&lt;d&gt;] [bucket=&lt;name&gt;] [key=&lt;key&gt;] [else &lt;reject:...|redirect:...&gt;]
  *                                                        (2.15.0: an enforced rate - see {@link #parsePace})
  *
- * A bucket has one key (2.16.0, {@code key=ip|prefix[:v4,v6]} on {@code rate:} and {@code pace:}): a parser is one
+ * A bucket has one key (2.16.0, {@code key=} on {@code rate:} and {@code pace:} - {@link RateKey}): a parser is one
  * file's, and refuses a rule naming a bucket an earlier rule of the file counts by another key - see
- * {@link #checkBucketKey}.
+ * {@link #checkBucketKey}. {@code key=ja4} needs a positive {@code ja4} predicate in its rule - see
+ * {@link #checkFingerprintKey}.
  *
  * Every rejection is reported as a {@link GuardConfigException} so the caller can skip that single
  * line and keep the rest of the file working.
@@ -155,6 +156,7 @@ public class GuardRuleParser {
 		}
 
 		checkPluginPredicates(predicates, action, onErrorAllow, line);
+		checkFingerprintKey(predicates, action, name, line);
 		if (trap && GuardAction.Type.ALLOW == action.getType())
 			throw new GuardConfigException("'" + TRAP + "' is for a rule that answers the request - reject, redirect or"
 					+ " challenge, or a dry run of one - not an allow rule, which records nothing, in '" + line + "'");
@@ -359,6 +361,31 @@ public class GuardRuleParser {
 		if (onErrorAllow && !(allow && undecidable))
 			throw new GuardConfigException("'" + ON_ERROR_ALLOW + "' is only for an allow rule naming an ext: or a ja4"
 					+ " predicate, in '" + line + "'");
+	}
+
+	/**
+	 * {@code key=ja4} (2.16.0, K3) counts by TLS stack - and every visitor on one browser build shares one, so alone it
+	 * would count a site's Chrome users as one client. Accepted only in a rule that also names a positive {@code ja4}
+	 * predicate ({@code ja4:}, {@code ja4:@}, {@code ja4~}): the stack of a listed tool, counted across the addresses it
+	 * rotates through. A negated one ("not this stack") is no such statement.
+	 */
+	private static void checkFingerprintKey(List<GuardPredicate> predicates, GuardAction action, String name, String line)
+	{
+		RateKey key = null;
+		for (GuardPredicate predicate : predicates)
+			if (predicate instanceof RateLimitPredicate)
+				key = ((RateLimitPredicate) predicate).getSpec().getKey();
+		if (GuardAction.Type.PACE == action.getType())
+			key = action.getPace().getKey();
+		if (null == key || !key.needsFingerprintPredicate())
+			return;
+
+		for (GuardPredicate predicate : predicates)
+			if (predicate.isFingerprintExemption())
+				return;
+		throw new GuardConfigException("rule '" + name + "' counts by key=" + key + " without a ja4 predicate, in '" + line
+				+ "' - everyone on one browser build shares a fingerprint, so it would count them as one client; name the"
+				+ " stacks it counts: ja4:<pattern>, ja4:@lists/<file> or ja4~<regex>");
 	}
 
 	private GuardAction parseAction(String action, String line)

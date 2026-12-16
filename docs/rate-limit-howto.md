@@ -457,6 +457,44 @@ nat-friendly | client-type:nohuman ; rate:3/10m key=ip-ua       | challenge pres
 - **Per node**, like every limit: behind *N* nodes divide the limit by *N* (§5.2 of the guard
   reference).
 
+### 4.11 A tool rotating through a proxy pool: count its TLS stack
+
+A scraper behind a residential proxy pool sends each request from an address in another network,
+so neither `key=ip` nor `key=prefix` counts it twice. What does not change from request to request
+is its TLS stack — the JA4 fingerprint your TLS terminator forwards (guard reference §4.5). Since
+2.16.0 a rule can count by it, with `key=ja4`, **for the stacks the rule's own `ja4` predicate
+names**:
+
+```
+# conf/lists/ja4-tools.txt - the stacks of tools you found in the request log, one pattern per line
+tool-budget | ja4:@lists/ja4-tools.txt ; rate:60/1m key=ja4 | reject:429 Too Many Requests
+old-tls     | ja4:t12* ; uri~^/api/ ; rate:300/1m key=ja4    | reject:429 Too Many Requests
+```
+
+| # | Request from | JA4 | `tool-budget` count | Result |
+| --- | --- | --- | --- | --- |
+| 1–60 | 60 addresses in 60 networks | a listed tool's | 60 | 200 |
+| 61 | a 61st | the same | 61 | **429** |
+| 62 | the same address | another listed tool's | 1 | 200 — another stack's budget |
+| 63 | anyone | a browser's (not listed) | — | 200 — the rule does not match |
+
+- **Only beside a positive `ja4` predicate** — `ja4:<pattern>`, `ja4:@<list>` or `ja4~<regex>`;
+  a rule with `key=ja4` and none is refused at load. Everyone on one browser build shares one
+  fingerprint, so `key=ja4` alone would count a site's Chrome users as one client. Name the
+  stacks precisely: `ja4~^t13d` names every current browser, and would count them all as one.
+- **A request without a trusted fingerprint is not counted** — the rule's `ja4` predicate has no
+  answer, so the rule does not match (guard reference §4.5): a plain-HTTP request, an include, a
+  node whose terminator does not fingerprint, and a client that sent the header itself to a node
+  that does not trust it as a proxy.
+- **The 429, the log line and the event are as for an address rule**: the log's
+  `<rule>#<address>` and the `ratelimit.exceeded` event's `clientKey` name the address of the
+  request that crossed the limit, `keyKind` is `ja4`. The fingerprint is in the rule, not in them.
+- **Client requests only**: `scope=all` is refused, as for §4.10's keys.
+- **`pace:` takes it too** — `ja4:@lists/ja4-tools.txt | pace:1/1s key=ja4` gives a listed stack one
+  schedule across every address it uses; the holds stay bounded per address.
+- **A tool can change its stack** — curl-impersonate and uTLS exist to present a browser's. The
+  key counts a tool that does not bother; keep the per-address rules beside it.
+
 ---
 
 ## 5. Try it on your laptop in five minutes
@@ -654,7 +692,8 @@ limiter actually buys is where people get hurt.
   rotating inside its own network — an IPv6 `/64` above all — is counted once by a rule with
   `key=prefix` (§4.9, since 2.16.0), which closes the IPv6 half of what used to be the largest
   known gap. What remains: a rotating proxy pool spread over many unrelated networks is still
-  many clients, each under the limit, and a `/24` limit loose enough for an office lets a
+  many clients, each under the limit — unless its TLS stack is one a rule names, which
+  `key=ja4` counts as one client (§4.11) — and a `/24` limit loose enough for an office lets a
   rotator inside it through.
 - **Slow, expensive requests.** One query per second that each cost the origin two seconds is
   invisible to a request *counter*. That is a concurrency limit, and it is what the circuit

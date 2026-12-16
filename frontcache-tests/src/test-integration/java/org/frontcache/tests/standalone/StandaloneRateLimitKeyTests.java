@@ -38,8 +38,9 @@ import org.junit.Test;
 /**
  * {@code rate: key=} (2.16.0) against a running node: {@code ratelimit-prefix-e2e} in
  * FRONTCACHE_HOME_STANDALONE/conf/guard-rules.conf counts 3 requests per 2-second slot per network - an IPv4 /24, an
- * IPv6 /64 - and {@code ratelimit-header-e2e} / {@code ratelimit-cookie-e2e} per value of {@code X-Api-Key} / the
- * cookie {@code e2e_sid}.
+ * IPv6 /64 - {@code ratelimit-header-e2e} / {@code ratelimit-cookie-e2e} per value of {@code X-Api-Key} / the
+ * cookie {@code e2e_sid}, and {@code ratelimit-ja4-e2e} per TLS stack of the ones its {@code ja4:t12*} names (the
+ * fingerprint read from the trusted peer, {@code X-JA4}, as from a TLS terminator).
  *
  * For the prefix rule each request comes from an address of its own: the test reaches the node over {@code [::1]}, the
  * one peer the node trusts, and names the client in {@code X-Forwarded-For}, as nginx in front of a node would. The
@@ -59,6 +60,12 @@ public class StandaloneRateLimitKeyTests extends TestsBase {
 	private static final String PAGE = "common/rate-prefix/a.jsp";
 	private static final String HEADER_PAGE = "common/rate-header/a.jsp";
 	private static final String COOKIE_PAGE = "common/rate-cookie/a.jsp";
+	private static final String JA4_PAGE = "common/rate-ja4/a.jsp";
+
+	/** TLS 1.2 stacks - the rule's ja4:t12* names them; a browser's TLS 1.3 stack it does not */
+	private static final String TOOL = "t12d1209h1_d34a8e72043a_b39be8c56a14";
+	private static final String OTHER_TOOL = "t12d1309h2_c8b4a66bc8a1_6e5b7b1b4c8e";
+	private static final String CHROME = "t13d1516h2_8daaf6152771_02713d6af862";
 
 	private CloseableHttpClient client;
 
@@ -97,6 +104,46 @@ public class StandaloneRateLimitKeyTests extends TestsBase {
 	}
 
 	@Test
+	public void aListedStackRotatingThroughAddressesIsCountedOnce() throws Exception {
+		Assume.assumeTrue("this host has no IPv6 loopback to be the trusted peer on", ipv6LoopbackReachable());
+		for (int attempt = 1; attempt <= 5; attempt++)
+		{
+			Thread.sleep(WINDOW_MILLIS + 200);
+
+			boolean straddled = false;
+			for (int i = 1; i <= LIMIT; i++)
+				if (200 != fingerprinted(TRUSTED, "203.0.113." + (attempt * 10 + i), TOOL))
+				{
+					straddled = true;
+					break;
+				}
+			if (straddled)
+				continue;
+			int next = fingerprinted(TRUSTED, "198.51.100." + attempt, TOOL);
+			if (200 == next)
+				continue;
+			assertEquals("the stack's fourth request, from a fourth address, is over its limit", 429, next);
+			assertEquals("another listed stack keeps its own budget, from the same address", 200,
+					fingerprinted(TRUSTED, "198.51.100." + attempt, OTHER_TOOL));
+			return;
+		}
+		fail("no request of one stack was refused after 5 bursts - is ratelimit-ja4-e2e loaded on the standalone node,"
+				+ " does it trust ::1 and read X-JA4?");
+	}
+
+	@Test
+	public void aStackTheRuleDoesNotNameAndAnUntrustedFingerprintAreNotCounted() throws Exception {
+		Assume.assumeTrue("this host has no IPv6 loopback to be the trusted peer on", ipv6LoopbackReachable());
+		for (int i = 0; i < 3 * LIMIT; i++)
+		{
+			assertEquals("a browser's stack is not the rule's to count", 200,
+					fingerprinted(TRUSTED, "192.0.2.7", CHROME));
+			assertEquals("a client reaching the node directly does not choose its fingerprint", 200,
+					fingerprinted(UNTRUSTED, null, TOOL));
+		}
+	}
+
+	@Test
 	public void theRuleIsReportedWithItsKey() throws Exception {
 		HttpGet get = new HttpGet(TestConfig.FRONTCACHE_STANDALONE_TEST_BASE_URI_LOOPBACK + "frontcache-io?action=get-guard-rules");
 		get.addHeader("Authorization", "Bearer " + ApiKeys.TEST_API_KEY_LOCALHOST);
@@ -107,6 +154,8 @@ public class StandaloneRateLimitKeyTests extends TestsBase {
 					json.contains("uri~^/common/rate-prefix/ ; rate:" + LIMIT + "/2s key=prefix"));
 			assertTrue("the header's name, as written:\n" + json,
 					json.contains("uri~^/common/rate-header/ ; rate:" + LIMIT + "/2s key=header:X-Api-Key"));
+			assertTrue("the stacks, then the key:\n" + json,
+					json.contains("uri~^/common/rate-ja4/ ; ja4:t12* ; rate:" + LIMIT + "/2s key=ja4"));
 		}
 	}
 
@@ -202,6 +251,15 @@ public class StandaloneRateLimitKeyTests extends TestsBase {
 		HttpGet get = new HttpGet(UNTRUSTED + page);
 		if (null != value)
 			get.addHeader(header, "Cookie".equals(header) ? "e2e_sid=" + value : value);
+		return status(get);
+	}
+
+	private int fingerprinted(String base, String forwardedFor, String ja4) throws Exception
+	{
+		HttpGet get = new HttpGet(base + JA4_PAGE);
+		if (null != forwardedFor)
+			get.addHeader("X-Forwarded-For", forwardedFor);
+		get.addHeader("X-JA4", ja4);
 		return status(get);
 	}
 

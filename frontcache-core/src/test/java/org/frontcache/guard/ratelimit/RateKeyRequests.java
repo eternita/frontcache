@@ -25,6 +25,7 @@ import jakarta.servlet.http.HttpServletRequest;
 
 import org.frontcache.core.FCHeaders;
 import org.frontcache.core.RequestContext;
+import org.frontcache.core.TlsFingerprint;
 
 /** A stand-in top-level request with an address, headers and cookies - what a {@code key=} reads. */
 public final class RateKeyRequests {
@@ -33,6 +34,7 @@ public final class RateKeyRequests {
 	private final Map<String, String> headers = new LinkedHashMap<String, String>();
 	private final Map<String, String> cookies = new LinkedHashMap<String, String>();
 	private String requestType = FCHeaders.COMPONENT_TOPLEVEL;
+	private String ja4;
 
 	private RateKeyRequests(String remoteAddr) {
 		this.remoteAddr = remoteAddr;
@@ -53,6 +55,12 @@ public final class RateKeyRequests {
 
 	public RateKeyRequests cookie(String name, String value) {
 		cookies.put(name, value);
+		return this;
+	}
+
+	/** The fingerprint {@code TlsFingerprint} resolved from a trusted proxy - present, as a JA4 (36 characters). */
+	public RateKeyRequests ja4(String value) {
+		ja4 = value;
 		return this;
 	}
 
@@ -94,6 +102,8 @@ public final class RateKeyRequests {
 						return null;
 					}
 				}));
+		if (null != ja4)
+			context.setTlsFingerprint(new TlsFingerprint.Resolved(TlsFingerprint.State.PRESENT, ja4));
 		return context;
 	}
 

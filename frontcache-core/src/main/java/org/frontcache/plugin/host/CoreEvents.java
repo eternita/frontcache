@@ -107,7 +107,7 @@ public final class CoreEvents {
 	 * A client crossed a bucket's limit - called once per client per window, by the rate-limit predicate.
 	 *
 	 * @param clientKey  the address, whatever the bucket counts by
-	 * @param keyKind    what it counts by - {@code ip}, {@code prefix}
+	 * @param keyKind    what it counts by - {@link org.frontcache.guard.ratelimit.RateKey#kind()}
 	 * @param keyNetwork the network counted for {@code prefix}, else null
 	 */
 	public static void rateLimitExceeded(RequestContext context, String bucket, String rule, int limit,

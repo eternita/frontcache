@@ -28,6 +28,8 @@ import org.frontcache.guard.GuardConfigException;
  *   rate:10/1m bucket=login      shares its counter with any other rule naming bucket 'login'
  *   rate:300/1m key=prefix       per network: an IPv4 /24, an IPv6 /64 (2.16.0, {@link RateKey})
  *   rate:1000/1h key=header:X-Api-Key   per API key - top-level requests only, a missing one counted by address
+ *   ja4:@lists/ja4-tools.txt ; rate:60/1m key=ja4   per listed TLS stack - the rule parser refuses key=ja4 without
+ *                                                   a positive ja4 predicate beside it
  * </pre>
  *
  * {@code bucket} defaults to the rule name, which is resolved by the rule parser - the predicate

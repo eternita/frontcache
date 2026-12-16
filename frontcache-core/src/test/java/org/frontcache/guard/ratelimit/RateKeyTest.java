@@ -86,7 +86,7 @@ public class RateKeyTest {
 	@Test
 	public void widthsOutOfRangeAndUnknownKeysAreRefused() {
 		for (String value : new String[] { "prefix:15,64", "prefix:33,64", "prefix:24,31", "prefix:24,129", "prefix:24",
-				"prefix:a,64", "prefix:", "network", "IP", "IP-UA", "ja4", "header", "header:", "header:X Api", "header:a/b",
+				"prefix:a,64", "prefix:", "network", "IP", "IP-UA", "JA4", "ja4:", "ja4s", "header", "header:", "header:X Api", "header:a/b",
 				"cookie:", "cookie:a;b", "cookie:" + "x".repeat(65), "" })
 			try {
 				RateKey.parse(value, "rate:1/1m key=" + value);
@@ -114,10 +114,18 @@ public class RateKeyTest {
 		assertEquals(RateKey.COOKIE, cookie.kind());
 		assertNotEquals("a cookie's name is not", cookie, RateKey.parse("cookie:jsessionid", "x"));
 
-		for (RateKey key : new RateKey[] { ipUa, header, cookie })
+		RateKey ja4 = RateKey.parse("ja4", "x");
+		assertEquals("ja4", ja4.toString());
+		assertEquals(RateKey.JA4, ja4.kind());
+		assertEquals("ja4", ja4.id());
+		assertTrue("ja4 needs a ja4 predicate beside it", ja4.needsFingerprintPredicate());
+
+		for (RateKey key : new RateKey[] { ipUa, header, cookie, ja4 })
 			assertTrue(key + " is the client's to choose", key.isClientChosen());
 		for (RateKey key : new RateKey[] { RateKey.ADDRESS, RateKey.parse("prefix", "x") })
 			assertTrue(key + " is not", !key.isClientChosen());
+		for (RateKey key : new RateKey[] { RateKey.ADDRESS, RateKey.parse("prefix", "x"), ipUa, header, cookie })
+			assertTrue(key + " needs no ja4 predicate", !key.needsFingerprintPredicate());
 	}
 
 	@Test
@@ -228,13 +236,28 @@ public class RateKeyTest {
 	}
 
 	@Test
+	public void aJa4KeyHashesTheTrustedFingerprintAndNoneTheAddress() {
+		RateKey key = RateKey.parse("ja4", "x");
+		String a = key.keyOf(RateKeyRequests.from("203.0.113.7").ja4("t13d1715h2_5b57614c22b0_3d5424432f57").context());
+		assertEquals("j|t13d1715h2_5b57614c22b0_3d5424432f57", a);
+		assertEquals("one stack from another address is one key - a rotating pool is one client", a,
+				key.keyOf(RateKeyRequests.from("2001:db8::9").ja4("t13d1715h2_5b57614c22b0_3d5424432f57").context()));
+		assertNotEquals(a, key.keyOf(RateKeyRequests.from("203.0.113.7").ja4("t13d1516h2_8daaf6152771_02713d6af862").context()));
+		assertEquals("no trusted fingerprint: the address", "203.0.113.7",
+				key.keyOf(RateKeyRequests.from("203.0.113.7").context()));
+		assertEquals("the raw header is never read - only what TlsFingerprint resolved", "203.0.113.7",
+				key.keyOf(RateKeyRequests.from("203.0.113.7").header("X-JA4", "t13d1715h2_5b57614c22b0_3d5424432f57").context()));
+		assertNull(key.networkOf(RateKeyRequests.from("203.0.113.7").ja4("t13d1715h2_5b57614c22b0_3d5424432f57").context()));
+	}
+
+	@Test
 	public void aValueNeverHashesAsAnAddressOrAnotherKind() {
 		RequestContext context = RateKeyRequests.from("203.0.113.7").header("X-Api-Key", "203.0.113.7")
-				.cookie("sid", "203.0.113.7").userAgent("203.0.113.7").context();
+				.cookie("sid", "203.0.113.7").userAgent("203.0.113.7").ja4("t13d1715h2_5b57614c22b0_3d5424432f57").context();
 		java.util.Set<String> keys = new java.util.HashSet<String>();
-		for (String value : new String[] { "ip", "prefix:32,128", "ip-ua", "header:X-Api-Key", "cookie:sid" })
+		for (String value : new String[] { "ip", "prefix:32,128", "ip-ua", "header:X-Api-Key", "cookie:sid", "ja4" })
 			keys.add(RateKey.parse(value, "x").keyOf(context));
-		assertEquals("five kinds, five keyspaces: " + keys, 5, keys.size());
+		assertEquals("six kinds, six keyspaces: " + keys, 6, keys.size());
 	}
 
 	@Test
@@ -246,6 +269,7 @@ public class RateKeyTest {
 		assertNull(RateKey.parse("ip-ua", "x").keyOf(noRequest));
 		assertNull("no request, no value and no address", RateKey.parse("header:X-Api-Key", "x").keyOf(noRequest));
 		assertNull(RateKey.parse("cookie:sid", "x").keyOf(noRequest));
+		assertNull("no fingerprint and no address", RateKey.parse("ja4", "x").keyOf(noRequest));
 	}
 
 	@Test
