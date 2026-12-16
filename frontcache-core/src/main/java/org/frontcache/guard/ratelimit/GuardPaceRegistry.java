@@ -80,7 +80,7 @@ public final class GuardPaceRegistry {
 	{
 		String bucket = spec.getBucket();
 		long interval = spec.getIntervalMicros();
-		String key = spec.getKey().toString();
+		String key = spec.getKey().id();
 
 		PaceSchedule existing = schedules.get(bucket);
 		if (null != existing && existing.getIntervalMicros() == interval && existing.getKey().equals(key))

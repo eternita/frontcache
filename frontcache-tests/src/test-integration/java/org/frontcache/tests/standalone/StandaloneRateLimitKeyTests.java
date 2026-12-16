@@ -36,12 +36,15 @@ import org.junit.Before;
 import org.junit.Test;
 
 /**
- * {@code rate: key=prefix} (2.16.0) against a running node: {@code ratelimit-prefix-e2e} in
+ * {@code rate: key=} (2.16.0) against a running node: {@code ratelimit-prefix-e2e} in
  * FRONTCACHE_HOME_STANDALONE/conf/guard-rules.conf counts 3 requests per 2-second slot per network - an IPv4 /24, an
- * IPv6 /64.
+ * IPv6 /64 - and {@code ratelimit-header-e2e} / {@code ratelimit-cookie-e2e} per value of {@code X-Api-Key} / the
+ * cookie {@code e2e_sid}.
  *
- * Each request comes from an address of its own: the test reaches the node over {@code [::1]}, the one peer the node
- * trusts, and names the client in {@code X-Forwarded-For}, as nginx in front of a node would. What is pinned: the
+ * For the prefix rule each request comes from an address of its own: the test reaches the node over {@code [::1]}, the
+ * one peer the node trusts, and names the client in {@code X-Forwarded-For}, as nginx in front of a node would. The
+ * header and cookie rules are reached from one address, {@code 127.0.0.1}: each value has a budget of its own, and a
+ * request without one spends the address's. What is pinned: the
  * addresses of one network share one budget (the client rotating through its /64 that a per-address counter never
  * counts twice), another network keeps its own, and the management API shows the key as written.
  */
@@ -52,13 +55,15 @@ public class StandaloneRateLimitKeyTests extends TestsBase {
 	private static final long WINDOW_MILLIS = 2000L;
 
 	private static final String TRUSTED = "http://[::1]:9080/";
+	private static final String UNTRUSTED = TestConfig.FRONTCACHE_STANDALONE_TEST_BASE_URI_LOOPBACK;
 	private static final String PAGE = "common/rate-prefix/a.jsp";
+	private static final String HEADER_PAGE = "common/rate-header/a.jsp";
+	private static final String COOKIE_PAGE = "common/rate-cookie/a.jsp";
 
 	private CloseableHttpClient client;
 
 	@Before
 	public void openClient() throws Exception {
-		Assume.assumeTrue("this host has no IPv6 loopback to be the trusted peer on", ipv6LoopbackReachable());
 		// no automatic retries: HttpClient 5 retries a 429 after its Retry-After, which turns the refusal into a late 200
 		client = HttpClients.custom().disableAutomaticRetries().build();
 	}
@@ -71,12 +76,24 @@ public class StandaloneRateLimitKeyTests extends TestsBase {
 
 	@Test
 	public void anIpv6ClientRotatingThroughItsSixtyFourIsCountedOnce() throws Exception {
+		Assume.assumeTrue("this host has no IPv6 loopback to be the trusted peer on", ipv6LoopbackReachable());
 		assertNetworkIsOneClient("2001:db8:5:6::", "2001:db8:5:7::1");
 	}
 
 	@Test
 	public void theAddressesOfAnIpv4TwentyFourShareOneBudget() throws Exception {
+		Assume.assumeTrue("this host has no IPv6 loopback to be the trusted peer on", ipv6LoopbackReachable());
 		assertNetworkIsOneClient("198.51.100.", "198.51.101.1");
+	}
+
+	@Test
+	public void eachValueOfTheHeaderHasABudgetOfItsOwn() throws Exception {
+		assertEachValueIsOneClient(HEADER_PAGE, "X-Api-Key");
+	}
+
+	@Test
+	public void eachValueOfTheCookieHasABudgetOfItsOwn() throws Exception {
+		assertEachValueIsOneClient(COOKIE_PAGE, "Cookie");
 	}
 
 	@Test
@@ -88,6 +105,8 @@ public class StandaloneRateLimitKeyTests extends TestsBase {
 			String json = EntityUtils.toString(response.getEntity(), StandardCharsets.UTF_8);
 			assertTrue("the condition as written, key included:\n" + json,
 					json.contains("uri~^/common/rate-prefix/ ; rate:" + LIMIT + "/2s key=prefix"));
+			assertTrue("the header's name, as written:\n" + json,
+					json.contains("uri~^/common/rate-header/ ; rate:" + LIMIT + "/2s key=header:X-Api-Key"));
 		}
 	}
 
@@ -130,6 +149,64 @@ public class StandaloneRateLimitKeyTests extends TestsBase {
 	{
 		HttpGet get = new HttpGet(TRUSTED + PAGE);
 		get.addHeader("X-Forwarded-For", forwardedFor);
+		return status(get);
+	}
+
+	/**
+	 * From one address: LIMIT requests with one value pass and the next is refused, another value passes, and requests
+	 * with no value spend the address's own budget. Retried for a burst straddling a window, as above.
+	 *
+	 * @param header {@code X-Api-Key} for the header rule, {@code Cookie} for the cookie rule ({@code e2e_sid=<value>})
+	 */
+	private void assertEachValueIsOneClient(String page, String header) throws Exception
+	{
+		for (int attempt = 1; attempt <= 5; attempt++)
+		{
+			Thread.sleep(WINDOW_MILLIS + 200);
+
+			String value = "v-" + attempt + "-" + System.nanoTime();
+			boolean straddled = false;
+			for (int i = 1; i <= LIMIT; i++)
+				if (200 != valued(page, header, value))
+				{
+					straddled = true;
+					break;
+				}
+			if (straddled)
+				continue;
+			int next = valued(page, header, value);
+			if (200 == next)
+				continue;
+			assertEquals("the value's fourth request is over its limit", 429, next);
+			assertEquals("another value from the same address has its own budget", 200, valued(page, header, value + "-other"));
+
+			for (int i = 1; i <= LIMIT; i++)
+				if (200 != valued(page, header, null))
+				{
+					straddled = true;
+					break;
+				}
+			if (straddled)
+				continue;
+			int bare = valued(page, header, null);
+			if (200 == bare)
+				continue;
+			assertEquals("without a value the address is counted - leaving it off is no way out", 429, bare);
+			return;
+		}
+		fail("no value was refused on " + page + " after 5 bursts - is its rule loaded on the standalone node?");
+	}
+
+	private int valued(String page, String header, String value) throws Exception
+	{
+		HttpGet get = new HttpGet(UNTRUSTED + page);
+		if (null != value)
+			get.addHeader(header, "Cookie".equals(header) ? "e2e_sid=" + value : value);
+		return status(get);
+	}
+
+	private int status(HttpGet get) throws Exception
+	{
 		try (ClassicHttpResponse response = client.executeOpen(null, get, null)) {
 			EntityUtils.consume(response.getEntity());
 			return response.getCode();

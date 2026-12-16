@@ -76,7 +76,7 @@ and `#` comments are ignored.
 | `header:<name>` or `header:<name>~<regex>` | the header is present / matches. Refused on the header the node reads the TLS fingerprint from — write `ja4:` there (§4.5) |
 | `ja4:<pattern>[,…]`, `ja4:@<file>` or `ja4~<regex>` | the visitor's TLS fingerprint (JA4), as the TLS terminator forwarded it from a trusted proxy, matches — `t13d1516h2_8daaf6152771_02713d6af862`, `t12*`, `*_8daaf6152771_*`; `@lists/<file>` may change while the node runs. **With no fingerprint the rule does not match, negated or not** (§4.5, since 2.16.0) |
 | `request-type:<toplevel\|include\|include-async>` | `toplevel` is a request from a client; the others are `<fc:include>` fragments re-entering the engine |
-| `rate:<limit>/<window>` | one client IP — or, with `key=prefix`, its network — has already sent `<limit>` requests in the current `<window>` — **§5**, and it needs one property set first |
+| `rate:<limit>/<window>` | one client IP — or, with `key=`, its network, one API key, one session — has already sent `<limit>` requests in the current `<window>` — **§5**, and it needs one property set first |
 
 Regexes are Java regexes, matched anywhere in the value (`find()` semantics) — the
 same behaviour as `dynamic-urls.conf`. Anchor with `^` when you mean "starts with".
@@ -91,7 +91,7 @@ same behaviour as `dynamic-urls.conf`. Anchor with `^` when you mean "starts wit
 | `challenge <provider> [else <reject:…\|redirect:…>]` | send the visitor to a challenge provider's page, served by a plugin under `/fc-x/` — and, when no plugin offers the provider, act as a dry run or as the `else` action (§4.2, since 2.13.0) |
 | `delay:<d> => <reject:…\|redirect:…>` | the same answer, held for `<d>` first (`5s`, `500ms`, or a range `2s..8s`, at most `20s`) — a brake on a client that waits for each answer (§4.6, since 2.15.0) |
 | `delay:<d>` | the slow lane: hold the request for `<d>`, then serve it as usual; checking goes on past the rule (§4.6, since 2.15.0) |
-| `pace:<n>/<window> [burst=<n>] [max-wait=<d>] [bucket=<name>] [key=<ip\|prefix>] [else <reject:…\|redirect:…>]` | an enforced rate per client address (or network, `key=prefix`): within it served at once, over it held for its turn, past `max-wait` the `else` (§4.7, since 2.15.0) |
+| `pace:<n>/<window> [burst=<n>] [max-wait=<d>] [bucket=<name>] [key=<key>] [else <reject:…\|redirect:…>]` | an enforced rate per client address (or what `key=` names): within it served at once, over it held for its turn, past `max-wait` the `else` (§4.7, since 2.15.0) |
 
 A redirect target can be relative (`/login.htm`) or absolute. Absolute targets must
 point at a host you serve — see §8 if a rule is refused.
@@ -616,7 +616,7 @@ search-pace | uri~^/search\.htm ; client-ip:@bot-networks/cloud.txt          | p
 ```
 
 ```
-pace:<n>/<window> [burst=<n>] [max-wait=<d>] [bucket=<name>] [key=<ip|prefix[:<v4>,<v6>]>] [else <reject:…|redirect:…>]
+pace:<n>/<window> [burst=<n>] [max-wait=<d>] [bucket=<name>] [key=<key>] [else <reject:…|redirect:…>]
 ```
 
 | Field | Meaning | Default |
@@ -625,7 +625,7 @@ pace:<n>/<window> [burst=<n>] [max-wait=<d>] [bucket=<name>] [key=<ip|prefix[:<v
 | `burst=<n>` | requests that may arrive ahead of the rate without waiting | `0` |
 | `max-wait=<d>` | the longest a request is held for its turn (`500ms`, `5s`, at most `20s` — the reason is §4.6's) | `10s` |
 | `bucket=<name>` | rules naming the same bucket share one schedule | the rule name |
-| `key=` | what a schedule is kept for: `ip` each address, `prefix` each network — as `rate:`'s `key=` (§5.2, since 2.16.0) | `ip` |
+| `key=` | what a schedule is kept for: `ip` each address, `prefix` each network, `ip-ua`, `header:<name>`, `cookie:<name>` — as `rate:`'s `key=` (§5.2, since 2.16.0) | `ip` |
 | `else <answer>` | what a request whose turn is past `max-wait` gets, at once — a `reject:` or a `redirect:`, never held | `reject:429 Too Many Requests` |
 
 - **A sequential client is served at exactly the rate.** Each client address has one number, when
@@ -666,11 +666,12 @@ the arriving one starts from its own arrival — so undersizing lets a client wa
 New in **2.8.0**. One predicate, usable in any rule, alongside every condition above:
 
 ```
-rate:<limit>/<window> [bucket=<name>] [scope=<toplevel|all>] [key=<ip|prefix[:<v4>,<v6>]>]
+rate:<limit>/<window> [bucket=<name>] [scope=<toplevel|all>] [key=<key>]
 ```
 
-It is true once **one client IP** — or, with `key=prefix`, one network — has sent `<limit>` requests
-inside the current `<window>`, and for every further request until the window rolls over.
+It is true once **one client IP** — or, with `key=`, one network, one API key, one session — has sent
+`<limit>` requests inside the current `<window>`, and for every further request until the window
+rolls over.
 
 A step-by-step walkthrough of this predicate — motivation, a worked scenario per abuse shape,
 and a five-minute version you can run locally — is in
@@ -682,7 +683,7 @@ and a five-minute version you can run locally — is in
 | `<window>` | `<n>s`, `<n>m` or `<n>h`; a bare unit means 1, so `/s` is `/1s`. Max 1h | — |
 | `bucket=<name>` | counter namespace; rules sharing a name share one counter | the rule name |
 | `scope=` | `toplevel` counts client requests only; `all` also counts includes | `toplevel` |
-| `key=` | what is counted: `ip` each address; `prefix` each network — an IPv4 `/24`, an IPv6 `/64`; `prefix:<v4>,<v6>` other widths (IPv4 16–32, IPv6 32–128). See §5.2 (since 2.16.0) | `ip` |
+| `key=` | what is counted: `ip` each address; `prefix` each network — an IPv4 `/24`, an IPv6 `/64`; `prefix:<v4>,<v6>` other widths (IPv4 16–32, IPv6 32–128); `ip-ua` each address and User-Agent; `header:<name>` each value of a request header; `cookie:<name>` each value of a cookie. A request without the header or cookie is counted by its address. The last three refuse `scope=all`. See §5.2 (since 2.16.0) | `ip` |
 
 Both numbers live in the rule, so `reload-guard-rules` changes them without a restart.
 
@@ -774,6 +775,20 @@ debugging a 429 asks.
   `ratelimit.exceeded` event still names the address that crossed the limit, with the network
   beside it; the log line's `<rule>#<address>` is the address too. `delay:` and `pace:` holds
   stay bounded per address (`max-held-per-client`), whatever the key.
+- **A key can be something the client sends** (since 2.16.0): `key=header:X-Api-Key` gives
+  each API key one budget, whichever addresses it comes from — what an API behind a shared NAT,
+  or one called from a fleet of servers, needs; `key=cookie:<name>` does the same per session;
+  `key=ip-ua` gives each browser behind one address its own budget. Three things to know:
+  - **The client chooses the value, so it can rotate it.** A key means something only for a
+    value your origin validates — keep a per-address rule beside it, so a client inventing a
+    new value per request is still counted. A client cannot spend someone else's budget unless
+    it knows their value, which for an API key or a session id is the credential itself.
+  - **A request without the header or the cookie** (or with an empty one) is counted by its
+    address, in the same bucket — leaving the header off is never the way out of the rule.
+  - **The value is never written anywhere**: not the log, the event, a metric or the console —
+    it is hashed into the counter and dropped. `key=header:` on the node's TLS-fingerprint
+    header is refused (write `ja4:` there). These keys count client requests only:
+    `scope=all` is refused with them.
 - **Includes do not spend a visitor's budget.** A page stitched from twelve `<fc:include>`
   fragments costs its visitor one request, not thirteen — that is what the default
   `scope=toplevel` is for. Use `scope=all` only on a node fronted by another Frontcache,

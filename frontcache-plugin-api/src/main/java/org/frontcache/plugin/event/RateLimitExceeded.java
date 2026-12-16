@@ -27,8 +27,10 @@ package org.frontcache.plugin.event;
  * @param uri          host + path + query of the request that crossed the limit, truncated
  * @param clientKey    the address of the request that crossed the limit - <b>always an address</b>, whatever the rule
  *                     counts by (a defense plugin bans it); personal data, see {@link FcEvent}
- * @param keyKind      what the bucket counts by (2.16.0): {@value #KEY_IP} or {@value #KEY_PREFIX}. More kinds may
- *                     follow - a reader that does not know one goes by the address alone
+ * @param keyKind      what the bucket counts by (2.16.0): {@value #KEY_IP}, {@value #KEY_PREFIX}, {@value #KEY_IP_UA},
+ *                     {@value #KEY_HEADER} or {@value #KEY_COOKIE}. More kinds may follow - a reader that does not know
+ *                     one goes by the address alone. A header's or a cookie's value is never in the event: for those
+ *                     kinds only the address says who
  * @param keyNetwork   the network counted, as CIDR ({@code 203.0.113.0/24}), when {@code keyKind} is
  *                     {@value #KEY_PREFIX}; null otherwise. Personal data, as the address is
  */
@@ -42,6 +44,15 @@ public record RateLimitExceeded(long time, String node, String site, String requ
 
 	/** {@code key=prefix} - the bucket counts each network; {@code keyNetwork} names it. */
 	public static final String KEY_PREFIX = "prefix";
+
+	/** {@code key=ip-ua} - the bucket counts each address and User-Agent. */
+	public static final String KEY_IP_UA = "ip-ua";
+
+	/** {@code key=header:<name>} - the bucket counts each value of a header (one without it by its address). */
+	public static final String KEY_HEADER = "header";
+
+	/** {@code key=cookie:<name>} - the bucket counts each value of a cookie (one without it by its address). */
+	public static final String KEY_COOKIE = "cookie";
 
 	/**
 	 * The event as it was before 2.16.0 - a bucket counting by address. Kept so a plugin's tests (and the testkit's

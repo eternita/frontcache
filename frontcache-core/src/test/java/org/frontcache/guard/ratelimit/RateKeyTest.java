@@ -86,13 +86,54 @@ public class RateKeyTest {
 	@Test
 	public void widthsOutOfRangeAndUnknownKeysAreRefused() {
 		for (String value : new String[] { "prefix:15,64", "prefix:33,64", "prefix:24,31", "prefix:24,129", "prefix:24",
-				"prefix:a,64", "prefix:", "network", "IP", "header:X-Api-Key", "" })
+				"prefix:a,64", "prefix:", "network", "IP", "IP-UA", "ja4", "header", "header:", "header:X Api", "header:a/b",
+				"cookie:", "cookie:a;b", "cookie:" + "x".repeat(65), "" })
 			try {
 				RateKey.parse(value, "rate:1/1m key=" + value);
 				fail("key=" + value + " must be refused");
 			} catch (GuardConfigException expected) {
 				assertTrue(expected.getMessage(), expected.getMessage().contains("rate:1/1m key=" + value));
 			}
+	}
+
+	@Test
+	public void theClientChosenKindsParseAndWriteBack() {
+		RateKey ipUa = RateKey.parse("ip-ua", "x");
+		assertEquals("ip-ua", ipUa.toString());
+		assertEquals(RateKey.IP_UA, ipUa.kind());
+
+		RateKey header = RateKey.parse("header:X-Api-Key", "x");
+		assertEquals("header:X-Api-Key", header.toString());
+		assertEquals("X-Api-Key", header.getName());
+		assertEquals(RateKey.HEADER, header.kind());
+		assertEquals("a header's name is case-insensitive", "header:x-api-key", header.id());
+		assertEquals(header, RateKey.parse("header:x-api-KEY", "x"));
+
+		RateKey cookie = RateKey.parse("cookie:JSESSIONID", "x");
+		assertEquals("cookie:JSESSIONID", cookie.toString());
+		assertEquals(RateKey.COOKIE, cookie.kind());
+		assertNotEquals("a cookie's name is not", cookie, RateKey.parse("cookie:jsessionid", "x"));
+
+		for (RateKey key : new RateKey[] { ipUa, header, cookie })
+			assertTrue(key + " is the client's to choose", key.isClientChosen());
+		for (RateKey key : new RateKey[] { RateKey.ADDRESS, RateKey.parse("prefix", "x") })
+			assertTrue(key + " is not", !key.isClientChosen());
+	}
+
+	@Test
+	public void theFingerprintHeaderIsNoKey() {
+		String original = org.frontcache.FCConfig.getProperty(org.frontcache.core.TlsFingerprint.HEADER_PROPERTY, "");
+		org.frontcache.FCConfig.setProperty(org.frontcache.core.TlsFingerprint.HEADER_PROPERTY, "X-JA4");
+		org.frontcache.core.TlsFingerprint.reload();
+		try {
+			RateKey.parse("header:x-ja4", "rate:1/1m key=header:x-ja4");
+			fail("the raw fingerprint header is any client's to send");
+		} catch (GuardConfigException expected) {
+			assertTrue(expected.getMessage(), expected.getMessage().contains(org.frontcache.core.TlsFingerprint.HEADER_PROPERTY));
+		} finally {
+			org.frontcache.FCConfig.setProperty(org.frontcache.core.TlsFingerprint.HEADER_PROPERTY, original);
+			org.frontcache.core.TlsFingerprint.install(null);
+		}
 	}
 
 	// ---- the network ----------------------------------------------------------------------------------
@@ -154,11 +195,57 @@ public class RateKeyTest {
 	}
 
 	@Test
+	public void ipUaHashesTheAddressAndTheUserAgent() {
+		RateKey key = RateKey.parse("ip-ua", "x");
+		assertEquals("u|203.0.113.7|Mozilla/5.0", key.keyOf(RateKeyRequests.from("203.0.113.7").userAgent("Mozilla/5.0").context()));
+		assertEquals("no User-Agent is an empty one", "u|203.0.113.7|", key.keyOf(RateKeyRequests.from("203.0.113.7").context()));
+		assertNotEquals(key.keyOf(RateKeyRequests.from("203.0.113.7").userAgent("A").context()),
+				key.keyOf(RateKeyRequests.from("203.0.113.7").userAgent("B").context()));
+		assertNull(key.networkOf(RateKeyRequests.from("203.0.113.7").context()));
+	}
+
+	@Test
+	public void aHeaderKeyHashesTheValueAndAMissingOneTheAddress() {
+		RateKey key = RateKey.parse("header:X-Api-Key", "x");
+		String a = key.keyOf(RateKeyRequests.from("203.0.113.7").header("x-api-key", "k-1").context());
+		assertEquals("h|x-api-key|k-1", a);
+		assertEquals("one value from another address is one key", a,
+				key.keyOf(RateKeyRequests.from("198.51.100.9").header("X-API-KEY", "k-1").context()));
+		assertNotEquals(a, key.keyOf(RateKeyRequests.from("203.0.113.7").header("X-Api-Key", "k-2").context()));
+		assertEquals("absent: the address - leaving it off is no way out", "203.0.113.7",
+				key.keyOf(RateKeyRequests.from("203.0.113.7").context()));
+		assertEquals("empty: the address too", "203.0.113.7",
+				key.keyOf(RateKeyRequests.from("203.0.113.7").header("X-Api-Key", "").context()));
+	}
+
+	@Test
+	public void aCookieKeyHashesTheValueAndAMissingOneTheAddress() {
+		RateKey key = RateKey.parse("cookie:sid", "x");
+		assertEquals("c|sid|s-1", key.keyOf(RateKeyRequests.from("203.0.113.7").cookie("sid", "s-1").context()));
+		assertEquals("203.0.113.7", key.keyOf(RateKeyRequests.from("203.0.113.7").cookie("other", "s-1").context()));
+		assertEquals("203.0.113.7", key.keyOf(RateKeyRequests.from("203.0.113.7").cookie("SID", "s-1").context()));
+		assertEquals("203.0.113.7", key.keyOf(RateKeyRequests.from("203.0.113.7").cookie("sid", "").context()));
+	}
+
+	@Test
+	public void aValueNeverHashesAsAnAddressOrAnotherKind() {
+		RequestContext context = RateKeyRequests.from("203.0.113.7").header("X-Api-Key", "203.0.113.7")
+				.cookie("sid", "203.0.113.7").userAgent("203.0.113.7").context();
+		java.util.Set<String> keys = new java.util.HashSet<String>();
+		for (String value : new String[] { "ip", "prefix:32,128", "ip-ua", "header:X-Api-Key", "cookie:sid" })
+			keys.add(RateKey.parse(value, "x").keyOf(context));
+		assertEquals("five kinds, five keyspaces: " + keys, 5, keys.size());
+	}
+
+	@Test
 	public void anUndecidableAddressIsNotCounted() {
 		RequestContext noRequest = new RequestContext();
 		assertNull(RateKey.ADDRESS.keyOf(noRequest));
 		assertNull(RateKey.parse("prefix", "x").keyOf(noRequest));
 		assertNull(RateKey.parse("prefix", "x").networkOf(noRequest));
+		assertNull(RateKey.parse("ip-ua", "x").keyOf(noRequest));
+		assertNull("no request, no value and no address", RateKey.parse("header:X-Api-Key", "x").keyOf(noRequest));
+		assertNull(RateKey.parse("cookie:sid", "x").keyOf(noRequest));
 	}
 
 	@Test

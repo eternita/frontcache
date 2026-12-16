@@ -182,6 +182,70 @@ public class RateLimitPredicateTest {
 		assertTrue("the network is still over its limit after the reload", after.matches(toplevel("203.0.113.9")));
 	}
 
+	// ---- key=ip-ua, header:, cookie: (2.16.0, K2) ------------------------------------------------------
+
+	@Test
+	public void ipUaGivesEachBrowserBehindOneAddressItsOwnBudget() {
+		// a NAT: one address, several people - the presence proposal's section 7.2
+		GuardRule rule = bound(parser, "nat | rate:2/1m key=ip-ua | reject:429");
+
+		for (String ua : new String[] { "Firefox/1", "Chrome/2", "Safari/3" })
+		{
+			assertFalse(rule.matches(RateKeyRequests.from("203.0.113.7").userAgent(ua).context()));
+			assertFalse(rule.matches(RateKeyRequests.from("203.0.113.7").userAgent(ua).context()));
+		}
+		assertTrue("one browser's third", rule.matches(RateKeyRequests.from("203.0.113.7").userAgent("Chrome/2").context()));
+		assertFalse("the same User-Agent elsewhere is another client",
+				rule.matches(RateKeyRequests.from("198.51.100.9").userAgent("Chrome/2").context()));
+	}
+
+	@Test
+	public void aHeaderKeyCountsOneValueFromEveryAddress() {
+		GuardRule rule = bound(parser, "api | rate:3/1m key=header:X-Api-Key | reject:429");
+
+		for (String address : new String[] { "203.0.113.1", "198.51.100.2", "2001:db8::3" })
+			assertFalse(rule.matches(RateKeyRequests.from(address).header("X-Api-Key", "tenant-a").context()));
+		assertTrue("the key's fourth, from a fourth address",
+				rule.matches(RateKeyRequests.from("192.0.2.4").header("x-api-key", "tenant-a").context()));
+		assertFalse("another key has its own budget, from the same address",
+				rule.matches(RateKeyRequests.from("192.0.2.4").header("X-Api-Key", "tenant-b").context()));
+	}
+
+	@Test
+	public void aRequestWithoutTheHeaderIsCountedByItsAddress() {
+		GuardRule rule = bound(parser, "api | rate:2/1m key=header:X-Api-Key | reject:429");
+
+		assertFalse(rule.matches(RateKeyRequests.from("203.0.113.7").context()));
+		assertFalse(rule.matches(RateKeyRequests.from("203.0.113.7").header("X-Api-Key", "").context()));
+		assertTrue("leaving the header off is not the way out of the rule",
+				rule.matches(RateKeyRequests.from("203.0.113.7").context()));
+		assertFalse("with a key the client has the key's budget",
+				rule.matches(RateKeyRequests.from("203.0.113.7").header("X-Api-Key", "k").context()));
+	}
+
+	@Test
+	public void aCookieKeyCountsOneSessionAndARequestWithoutItByAddress() {
+		GuardRule rule = bound(parser, "cart | rate:2/1m key=cookie:sid | reject:429");
+
+		assertFalse(rule.matches(RateKeyRequests.from("203.0.113.1").cookie("sid", "s-1").context()));
+		assertFalse(rule.matches(RateKeyRequests.from("203.0.113.2").cookie("sid", "s-1").context()));
+		assertTrue("one session from a third address", rule.matches(RateKeyRequests.from("203.0.113.3").cookie("sid", "s-1").context()));
+
+		assertFalse(rule.matches(RateKeyRequests.from("198.51.100.9").context()));
+		assertFalse(rule.matches(RateKeyRequests.from("198.51.100.9").cookie("other", "x").context()));
+		assertTrue("no session: the address", rule.matches(RateKeyRequests.from("198.51.100.9").context()));
+	}
+
+	@Test
+	public void aClientChosenKeyNeverCountsAnInclude() {
+		GuardRule rule = bound(parser, "api | rate:1/1m key=header:X-Api-Key | reject:429");
+
+		for (int i = 0; i < 5; i++)
+			assertFalse(rule.matches(RateKeyRequests.from("203.0.113.7").header("X-Api-Key", "k").include().context()));
+		assertFalse("the visitor's own budget is intact",
+				rule.matches(RateKeyRequests.from("203.0.113.7").header("X-Api-Key", "k").context()));
+	}
+
 	// ---- what it must not count ------------------------------------------------------------------
 
 	@Test

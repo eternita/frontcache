@@ -21,12 +21,13 @@ import org.frontcache.guard.GuardConfigException;
  * The parsed form of a {@code rate:} predicate, computed once at load time.
  *
  * <pre>
- *   rate:&lt;limit&gt;/&lt;window&gt; [bucket=&lt;name&gt;] [scope=&lt;toplevel|all&gt;] [key=&lt;ip|prefix[:v4,v6]&gt;]
+ *   rate:&lt;limit&gt;/&lt;window&gt; [bucket=&lt;name&gt;] [scope=&lt;toplevel|all&gt;] [key=&lt;key&gt;]
  *
  *   rate:100/10s                 100 requests per 10-second slot, per IP
  *   rate:10/s                    a bare unit means 1, so this is 10 per second
  *   rate:10/1m bucket=login      shares its counter with any other rule naming bucket 'login'
  *   rate:300/1m key=prefix       per network: an IPv4 /24, an IPv6 /64 (2.16.0, {@link RateKey})
+ *   rate:1000/1h key=header:X-Api-Key   per API key - top-level requests only, a missing one counted by address
  * </pre>
  *
  * {@code bucket} defaults to the rule name, which is resolved by the rule parser - the predicate
@@ -116,6 +117,10 @@ public class RateLimitSpec {
 				throw new GuardConfigException("unknown rate attribute '" + name + "' in '" + expr + "'");
 			}
 		}
+
+		if (null != key && key.isClientChosen() && !toplevelOnly)
+			throw new GuardConfigException("key=" + key + " counts what the client sends, so it counts client requests only -"
+					+ " scope=all is refused in '" + expr + "' (an include re-enters with a copy of its page's request)");
 
 		return new RateLimitSpec(limit, windowMillis, bucket, toplevelOnly, (null != key) ? key : RateKey.ADDRESS, expr);
 	}

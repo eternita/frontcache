@@ -76,7 +76,7 @@ public class GuardRateLimiterRegistry {
 	public static synchronized WindowLimiter limiter(RateLimitSpec spec)
 	{
 		String bucket = spec.getBucket();
-		String key = spec.getKey().toString();
+		String key = spec.getKey().id();
 
 		WindowLimiter existing = limiters.get(bucket);
 		if (null != existing

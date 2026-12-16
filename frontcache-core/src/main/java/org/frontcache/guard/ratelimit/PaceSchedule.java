@@ -149,7 +149,7 @@ public final class PaceSchedule {
 		return intervalMicros;
 	}
 
-	/** @return what the bucket schedules by - {@code ip}, {@code prefix}, {@code prefix:22,56} */
+	/** @return what the bucket schedules by - its key's identity, {@link RateKey#id()} */
 	public String getKey() {
 		return key;
 	}

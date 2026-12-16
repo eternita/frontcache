@@ -157,9 +157,36 @@ public class RateLimitRuleParsingTest {
 	}
 
 	@Test
+	public void theClientChosenKeysAreParsed() {
+		assertEquals(RateKey.parse("ip-ua", "x"), specOf(parse("a | rate:3/10m key=ip-ua | reject:429")).getKey());
+		assertEquals(RateKey.parse("header:X-Api-Key", "x"),
+				specOf(parse("b | uri~^/api/ ; rate:1000/1h key=header:X-Api-Key | reject:429")).getKey());
+		assertEquals(RateKey.parse("cookie:sid", "x"), specOf(parse("c | rate:30/1m key=cookie:sid | reject:429")).getKey());
+		assertEquals("the condition names the header, as written",
+				"uri~^/api/ ; rate:1000/1h key=header:X-Api-Key", parse("d | uri~^/api/ ; rate:1000/1h key=header:X-Api-Key | reject:429").getCondition());
+	}
+
+	@Test
+	public void aClientChosenKeyCountsClientRequestsOnly() {
+		for (String key : new String[] { "ip-ua", "header:X-Api-Key", "cookie:sid" })
+			expectRefused("r | rate:10/1m scope=all key=" + key + " | reject:429", "scope=all is refused");
+		assertTrue("an address or a network may count includes",
+				!specOf(parse("n | rate:10/1m scope=all key=prefix | reject:429")).isToplevelOnly());
+	}
+
+	@Test
+	public void aHeadersNameIsOneKeyWhateverItsCase() {
+		parse("one | rate:10/1m bucket=api key=header:X-Api-Key | reject:429");
+		parse("two | rate:10/1m bucket=api key=header:x-api-key | reject:429");
+		assertEquals(1, GuardRateLimiterRegistry.getLimiters().size());
+		assertEquals("header:x-api-key", GuardRateLimiterRegistry.getLimiters().iterator().next().getKey());
+		expectRefused("three | rate:10/1m bucket=api key=header:X-Other | reject:429", "a bucket has one key");
+	}
+
+	@Test
 	public void aRepeatedOrUnknownKeyIsRefused() {
 		expectRefused("r | rate:10/1m key=prefix key=ip | reject:429", "repeated");
-		expectRefused("r | rate:10/1m key=header:X-Api-Key | reject:429", "unknown key");
+		expectRefused("r | rate:10/1m key=ja4 | reject:429", "unknown key");
 		expectRefused("r | rate:10/1m key= | reject:429", "unknown key");
 		expectRefused("r | rate:10/1m key=prefix:8,64 | reject:429", "IPv4 prefix");
 	}

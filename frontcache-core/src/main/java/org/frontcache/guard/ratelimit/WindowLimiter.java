@@ -236,7 +236,7 @@ public class WindowLimiter {
 		return limit;
 	}
 
-	/** @return what the bucket counts by - {@code ip}, {@code prefix}, {@code prefix:22,56} */
+	/** @return what the bucket counts by - its key's identity, {@link RateKey#id()}: {@code ip}, {@code prefix:22,56}, {@code header:x-api-key} */
 	public String getKey() {
 		return key;
 	}

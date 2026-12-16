@@ -729,9 +729,10 @@ public class RequestContext extends ConcurrentHashMap<String, Object> {
 	}
 
 	/**
-	 * The values of the cookies the client sent under one name - for the two readers allowed to see a value: the
-	 * {@code cookie-hmac:} predicate, which verifies it and logs nothing of it ({@link EvidenceCookies}), and a
-	 * serving plugin's view of its own request, for a cookie its manifest names. Not memoized, so no value is kept on
+	 * The values of the cookies the client sent under one name - for the three readers allowed to see a value: the
+	 * {@code cookie-hmac:} predicate, which verifies it and logs nothing of it ({@link EvidenceCookies}), a
+	 * {@code rate: key=cookie:<name>} counter, which hashes it and keeps nothing of it (2.16.0,
+	 * {@code guard.ratelimit.RateKey}), and a serving plugin's view of its own request, for a cookie its manifest names. Not memoized, so no value is kept on
 	 * the context (an include's context is a copy of its page's).
 	 *
 	 * @return every value sent under the name, in order - empty when there is none, or no longer a usable servlet

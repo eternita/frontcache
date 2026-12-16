@@ -182,8 +182,8 @@ public class GuardRuleParser {
 			String line)
 	{
 		String[] first = seen.get(bucket);
-		if (null != first && !first[1].equals(key.toString()))
-			throw new GuardConfigException("rule '" + name + "' counts " + kind + " bucket '" + bucket + "' by key=" + key
+		if (null != first && !first[1].equals(key.id()))
+			throw new GuardConfigException("rule '" + name + "' counts " + kind + " bucket '" + bucket + "' by key=" + key.id()
 					+ ", but rule '" + first[0] + "' counts it by key=" + first[1] + ", in '" + line + "' - a bucket has one key:"
 					+ " give this rule a bucket of its own");
 	}
@@ -195,12 +195,12 @@ public class GuardRuleParser {
 			if (predicate instanceof RateLimitPredicate)
 			{
 				RateLimitSpec spec = ((RateLimitPredicate) predicate).getSpec();
-				rateBucketKeys.putIfAbsent(spec.getBucket(), new String[] { rule.getName(), spec.getKey().toString() });
+				rateBucketKeys.putIfAbsent(spec.getBucket(), new String[] { rule.getName(), spec.getKey().id() });
 			}
 		if (GuardAction.Type.PACE == rule.getAction().getType())
 		{
 			PaceSpec pace = rule.getAction().getPace();
-			paceBucketKeys.putIfAbsent(pace.getBucket(), new String[] { rule.getName(), pace.getKey().toString() });
+			paceBucketKeys.putIfAbsent(pace.getBucket(), new String[] { rule.getName(), pace.getKey().id() });
 		}
 	}
 

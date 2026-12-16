@@ -416,6 +416,47 @@ What else to know:
 - **The holds stay per address**: `delay:` and `pace:` are bounded per client address by
   `max-held-per-client`, whatever the rule counts by.
 
+### 4.10 One budget per API key, per session, per browser
+
+Counting by address is wrong in two opposite ways for some traffic. An API called from a
+customer's fleet of servers comes from many addresses with one key; an office or a mobile
+carrier puts many people behind one address. Since 2.16.0 a rule can count by something the
+client sends:
+
+```
+api-budget   | uri~^/api/ ; rate:1000/1h key=header:X-Api-Key | reject:429 Too Many Requests
+api-per-ip   | uri~^/api/ ; rate:3000/1h                       | reject:429 Too Many Requests
+cart-session | uri~^/cart ; rate:30/1m key=cookie:JSESSIONID    | reject:429 Too Many Requests
+nat-friendly | client-type:nohuman ; rate:3/10m key=ip-ua       | challenge presence
+```
+
+| # | Request | `X-Api-Key` | `api-budget` count | Result |
+| --- | --- | --- | --- | --- |
+| 1–1000 | from 40 servers of one customer | `k-acme` | 1000 | 200 |
+| 1001 | from a 41st | `k-acme` | 1001 | **429** |
+| 1002 | from the same server | `k-globex` | 1 | 200 — another key's budget |
+| 1003 | without the header | — | the address's count | 200, until the address has sent 1000 |
+
+- **`key=header:<name>`** counts each value of the header; the name is case-insensitive, the
+  value exact. **`key=cookie:<name>`** each value of the cookie (the first sent under the name;
+  the name is case-sensitive). **`key=ip-ua`** each address and User-Agent together.
+- **A request without the value** — no header, an empty one, no cookie — is counted **by its
+  address**, in the same bucket. Leaving the header off is never the way out of the rule.
+- **The client chooses the value, so it can rotate it.** A new API key per request is a new
+  counter per request. A key is worth counting by only when your origin validates it — refused
+  keys then fail at the origin — and the per-address rule beside it (`api-per-ip` above) still
+  counts the client that invents keys. A client cannot spend another's budget without knowing
+  their value, i.e. their credential. A User-Agent is anyone's to choose: `ip-ua` is for being
+  fair to people behind one address, never as the only rule.
+- **The value is never written down.** It is hashed into the counter and nothing else: the log
+  line still reads `<rule>#<address>`, the `ratelimit.exceeded` event names the address with
+  `keyKind` `header` / `cookie` / `ip-ua`, and no metric is labelled by it. The console and
+  `get-guard-rules` show the rule as written — the header's name, never a value.
+- **Client requests only**: these keys refuse `scope=all` — an include re-enters the engine with
+  a copy of its page's request, which is not something a counter should depend on.
+- **Per node**, like every limit: behind *N* nodes divide the limit by *N* (§5.2 of the guard
+  reference).
+
 ---
 
 ## 5. Try it on your laptop in five minutes
