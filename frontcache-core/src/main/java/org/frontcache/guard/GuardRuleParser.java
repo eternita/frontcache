@@ -223,6 +223,8 @@ public class GuardRuleParser {
 	private static String counted(String countsId) {
 		if (RateLimitSpec.COUNTS_REQUESTS.equals(countsId))
 			return "every request (no count-if, no cost)";
+		if (countsId.startsWith(RateLimitSpec.COST_SCORE))
+			return "cost=" + countsId;
 		String cost = RateLimitSpec.COST_ORIGIN_TIME;
 		if (countsId.equals(cost))
 			return "cost=" + cost;

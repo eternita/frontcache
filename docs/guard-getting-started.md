@@ -76,7 +76,7 @@ and `#` comments are ignored.
 | `header:<name>` or `header:<name>~<regex>` | the header is present / matches. Refused on the header the node reads the TLS fingerprint from — write `ja4:` there (§4.5) |
 | `ja4:<pattern>[,…]`, `ja4:@<file>` or `ja4~<regex>` | the visitor's TLS fingerprint (JA4), as the TLS terminator forwarded it from a trusted proxy, matches — `t13d1516h2_8daaf6152771_02713d6af862`, `t12*`, `*_8daaf6152771_*`; `@lists/<file>` may change while the node runs. **With no fingerprint the rule does not match, negated or not** (§4.5, since 2.16.0) |
 | `request-type:<toplevel\|include\|include-async>` | `toplevel` is a request from a client; the others are `<fc:include>` fragments re-entering the engine |
-| `rate:<limit>/<window>` | one client IP — or, with `key=`, its network, one API key, one session — has already sent `<limit>` requests in the current `<window>` — **§5**, and it needs one property set first |
+| `rate:<limit>/<window>` | one client IP — or, with `key=`, its network, one API key, one session — has already sent `<limit>` requests in the current `<window>` (or, with `cost=score:<name>`, a score total — §4.8) — **§5**, and it needs one property set first |
 | `score:<name>>=<n>` | the request's score `<name>` — the weights of the `score` rules above that matched it — is at least `<n>`; `!score:<name>>=<n>` is "below" (§4.8, since 2.16.0) |
 
 Regexes are Java regexes, matched anywhere in the value (`find()` semantics) — the
@@ -697,8 +697,9 @@ score:<name>>=<n>               <n> is 1..10000; negate for "below": !score:susp
 ```
 
 - **Per request.** A score is this request's alone: nothing is remembered between requests, so one
-  weak signal never adds up to a refusal however often it fires. (A score over a window — "how much
-  suspicious traffic has this client sent" — is the next step, not yet built.)
+  weak signal never adds up to a refusal however often it fires. A score over a window — "how much
+  suspicious traffic has this client sent" — is `rate:<n>/<window> cost=score:<name>`
+  ([rate-limit-howto.md](rate-limit-howto.md) §4.14): each request adds its score instead of 1.
 - **Signals above, readers below.** Rules run top to bottom, so every rule reading a score must sit
   below every rule adding to it. The parser checks: a reader with no signal above it (a misspelt name,
   usually) and a signal below a rule that already read its score are refused at load, each line on its

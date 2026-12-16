@@ -105,7 +105,7 @@ public class GuardRateLimiterRegistry {
 		limiters.put(bucket, limiter);
 
 		String keyed = (RateKey.IP.equals(key) ? "" : " by " + key)
-				+ (spec.isDeferred() ? ", counting " + spec.countsId() : "");
+				+ (!RateLimitSpec.COUNTS_REQUESTS.equals(spec.countsId()) ? ", counting " + spec.countsId() : "");
 		if (null != existing)
 			logger.info("Rate-limit bucket '" + bucket + "' rebuilt for " + spec.getLimit() + " per "
 					+ spec.getWindowMillis() + "ms" + keyed + " - its counts were reset because its limit, window, key or count-if changed");

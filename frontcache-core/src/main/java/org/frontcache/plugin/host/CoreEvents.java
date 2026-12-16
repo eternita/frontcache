@@ -67,12 +67,26 @@ public final class CoreEvents {
 
 	/** @param delayMillis how long the answer was held before it was sent (2.15.0); 0 - at once */
 	public static void guardMatched(RequestContext context, String rule, String disposition, int status, long delayMillis) {
+		guardMatched(context, rule, disposition, status, delayMillis, java.util.List.of());
+	}
+
+	/** As above, for the rule itself: a rule reading a score names the score rules that added to it (2.16.0). */
+	public static void guardMatched(RequestContext context, org.frontcache.guard.GuardRule rule, String disposition,
+			int status, long delayMillis) {
+		if (!FcEventBus.wants(FcEventBus.GUARD_MATCHED))
+			return;
+		guardMatched(context, rule.getName(), disposition, status, delayMillis,
+				org.frontcache.guard.GuardScores.scoredBy(context, rule));
+	}
+
+	private static void guardMatched(RequestContext context, String rule, String disposition, int status,
+			long delayMillis, java.util.List<String> scoredBy) {
 		if (!FcEventBus.wants(FcEventBus.GUARD_MATCHED))
 			return;
 		try {
 			FcEventBus.publish(new GuardMatched(System.currentTimeMillis(), node(), site, context.getRequestId(), rule,
 					disposition, status, uri(context), context.getClientType(), context.getRateLimitKey(),
-					context.getVisitorType(), delayMillis, context.getTlsFingerprint()));
+					context.getVisitorType(), delayMillis, context.getTlsFingerprint(), scoredBy));
 		} catch (RuntimeException e) {
 			// a request view that cannot answer (a recycled request) is no reason to fail the request
 		}

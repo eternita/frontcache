@@ -57,7 +57,7 @@ ip-flood | rate:100/10s | reject:429 Too Many Requests | dry-run
 condition:
 
 ```
-rate:<limit>/<window> [bucket=<name>] [scope=<toplevel|all>] [key=<key>] [count-if=<outcome>] [cost=request|origin-time]
+rate:<limit>/<window> [bucket=<name>] [scope=<toplevel|all>] [key=<key>] [count-if=<outcome>] [cost=request|origin-time|score:<name>]
 ```
 
 | Field | Meaning | Default |
@@ -68,7 +68,7 @@ rate:<limit>/<window> [bucket=<name>] [scope=<toplevel|all>] [key=<key>] [count-
 | `scope=` | `toplevel` counts client requests only; `all` also counts `<fc:include>` fragments | `toplevel` |
 | `key=` | what one counter is: an address, a network, a header's value… (§4.9–§4.11) | `ip` |
 | `count-if=` | count a request by **its answer**, after it was served: `status:<codes>` or `miss` (§4.12) | every request, on arrival |
-| `cost=` | what a counted request adds: `request` 1, `origin-time` the milliseconds the origin spent on it — the limit is then a time, `20s/1m` (§4.13) | `request` |
+| `cost=` | what a counted request adds: `request` 1, `origin-time` the milliseconds the origin spent on it — the limit is then a time, `20s/1m` (§4.13) — or `score:<name>` the request's score, a sum of weighted signals (§4.14) | `request` |
 
 It is true on the request that would be the **`limit`+1-th** inside the current window, and on
 every further request until the window rolls over. The window is a fixed slot on a grid, not a
@@ -583,6 +583,52 @@ miss-budget   | client-type:bot ; rate:30s/1m count-if=miss cost=origin-time | r
   only; one kind of amount per `bucket=`. The `ratelimit.exceeded` event says `counts` =
   `origin-time`, and its `limit` is then milliseconds.
 
+### 4.14 Count how suspicious a client's traffic is: `cost=score:`
+
+A guard **score** (since 2.16.0, [guard-getting-started.md](guard-getting-started.md) §4.8) is
+the sum of the weights of the `score` rules a request matched — signals that decide nothing on
+their own. `score:<name>>=<n>` decides on one request's score. `cost=score:<name>` asks the slower
+question: how much suspicious traffic has this client sent? Each request adds its score instead of 1:
+
+```
+s-impostor | client-type:impostor                 | score suspicion +3
+s-dc       | client-ip:@lists/datacenter.txt      | score suspicion +2
+s-no-lang  | !header:Accept-Language              | score suspicion +2
+
+pair       | score:suspicion>=4                                     | challenge pow
+suspicious | score:suspicion>=2 ; rate:40/10m cost=score:suspicion   | challenge pow
+```
+
+| # | Request (one client, on a datacenter address) | Score | `suspicious` total | Result |
+| --- | --- | --- | --- | --- |
+| 1–20 | pages, each with `Accept-Language` | 2 | 40 | 200 — under `pair`'s 4, and at the window's 40 |
+| 21 | a page | 2 | 42 | **challenged** until the ten minutes end |
+| 22 | a page with no `Accept-Language` | 4 | — | **challenged** by `pair`, on its own |
+
+- **It counts on arrival**, like a plain `rate:` — the score is known when the request reaches the
+  rule, because the parser keeps every `score` rule above every rule reading its score (a reader
+  above one, or of a score nothing above it adds to, is refused at load). Over is **above** the
+  limit, as for requests: 40 allowed, the request taking the total past 40 refused.
+- **A request that scored nothing adds nothing** — and writes nothing to the counter, so it never
+  takes another client's slot. A client over its window has every request refused until the window
+  ends, as with any `rate:` — the ones that scored nothing too. To refuse only its suspicious
+  requests, put `score:<name>>=<n>` before the `rate:` in the condition, as `suspicious` does: a
+  request below the threshold never reaches the counter.
+- **This is where one weak signal can add up** — a datacenter address browsing (2 a page) reaches
+  40 on its 21st page in ten minutes. That is the question this form asks; when a signal must never
+  act alone, read it only through `score:<name>>=<n>`, or start the window's condition with a
+  threshold no single signal reaches.
+- **`key=` works as everywhere**: `key=prefix` sums a network's score. `count-if=` is refused beside
+  it (a score is known on arrival, not after the answer), and so is `scope=all` (only a client's own
+  requests are scored). One counting form per `bucket=`.
+- **It explains the request, not the total**: the refusal's request-log line names the signals that
+  scored *this* request (`s-dc:scored,suspicious:challenged`) and its failed-requests reason the
+  request's score (`suspicious#203.0.113.7#score:suspicion=2`) — the counter keeps a sum, not who
+  added to it. `ratelimit.exceeded` says `counts` = `score`, and its `limit` is a score total.
+- **Size it in dry-run** like any limit: the signals enforced (they decide nothing), the window
+  `| dry-run`, and its lines show what it would have refused. Per node, like every limit: divide by
+  the node count behind a load balancer.
+
 ---
 
 ## 5. Try it on your laptop in five minutes
@@ -791,6 +837,10 @@ limiter actually buys is where people get hurt.
   they took (§4.13) — a few requests late: the requests already in flight when it reaches the
   limit are served. Many slow requests at once from one client are still not limited until they
   finish.
+- **Telling a bot from a person.** A counter counts; it does not judge. A score (§4.14) adds up
+  signals you chose — a datacenter address, a missing header, a browser's name without a browser's
+  headers — and is as good as they are: a scraper sending a real browser's headers from a home
+  address scores nothing.
 - **Bursts across a window boundary.** Up to `2 × limit` in a short span, by construction
   (§4.7).
 - **Anything content-based** — injection, payload inspection, credential validity. Not a WAF.

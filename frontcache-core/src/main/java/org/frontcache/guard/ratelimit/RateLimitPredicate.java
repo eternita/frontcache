@@ -18,6 +18,7 @@ package org.frontcache.guard.ratelimit;
 import org.frontcache.core.FCHeaders;
 import org.frontcache.core.RequestContext;
 import org.frontcache.guard.GuardPredicate;
+import org.frontcache.guard.GuardScores;
 import org.frontcache.plugin.host.CoreEvents;
 
 /**
@@ -47,6 +48,11 @@ import org.frontcache.plugin.host.CoreEvents;
  * <b>A deferred rule</b> ({@code count-if=}, 2.16.0) counts nothing here: it reads its counter
  * ({@link WindowLimiter#peek}) and leaves a count on the request ({@link OutcomeCounts}), which the engine
  * settles once the request was served, by its answer. Its crossing event is fired then, after the response.
+ *
+ * <b>A score rule</b> ({@code cost=score:<name>}, 2.16.0, ideas O3) counts on arrival, adding the request's score
+ * ({@code GuardScores}, the weights of the score rules above that matched) instead of 1
+ * ({@link WindowLimiter#checkAndAddFlagged}); a request that scored nothing (or less) adds nothing and only reads
+ * ({@link WindowLimiter#over}), so it is refused while its client is over and never writes a slot.
  */
 public class RateLimitPredicate implements GuardPredicate {
 
@@ -140,7 +146,16 @@ public class RateLimitPredicate implements GuardPredicate {
 			return true;
 		}
 
-		long answer = current.checkAndCountFlagged(keyHash, WindowLimiter.nowMillis());
+		long answer;
+		String score = spec.getScore();
+		if (null == score)
+			answer = current.checkAndCountFlagged(keyHash, WindowLimiter.nowMillis());
+		else
+		{
+			int amount = GuardScores.total(context, score);
+			answer = (0 < amount) ? current.checkAndAddFlagged(keyHash, WindowLimiter.nowMillis(), amount)
+					: current.over(keyHash, WindowLimiter.nowMillis());
+		}
 		long retryMillis = answer & ~WindowLimiter.FIRST_OVER_LIMIT;
 		if (0 == retryMillis)
 			return false;
@@ -150,7 +165,7 @@ public class RateLimitPredicate implements GuardPredicate {
 		if (0 != (answer & WindowLimiter.FIRST_OVER_LIMIT))
 			CoreEvents.rateLimitExceeded(context, current.getBucket(), ruleName, current.getLimit(),
 					current.getWindowMillis(), context.getRateLimitKey(), rateKey.kind(), rateKey.networkOf(context),
-					RateLimitSpec.COUNTS_REQUESTS);
+					spec.countsKind());
 
 		// carried to applyGuardAction, which turns it into Retry-After on the 429
 		context.setGuardRetryAfterSeconds((int) Math.max(1, (retryMillis + 999) / 1000));
@@ -171,6 +186,12 @@ public class RateLimitPredicate implements GuardPredicate {
 	@Override
 	public String describe() {
 		return spec.getSource();
+	}
+
+	/** {@code cost=score:<name>} reads the request's score: the parser keeps it below every rule adding to it. */
+	@Override
+	public String readsScore() {
+		return spec.getScore();
 	}
 
 }

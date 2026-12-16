@@ -27,24 +27,35 @@ import java.util.Set;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
+import org.frontcache.FCConfig;
 import org.frontcache.core.ClientIpResolver;
 import org.frontcache.core.FCHeaders;
 import org.frontcache.core.RequestContext;
+import org.frontcache.guard.GuardOutcome;
 import org.frontcache.guard.GuardRule;
+import org.frontcache.guard.GuardRuleEngine;
 import org.frontcache.guard.GuardRuleParser;
 import org.frontcache.guard.ratelimit.GuardRateLimiterRegistry;
 import org.frontcache.guard.ratelimit.OutcomeCounts;
 import org.frontcache.plugin.event.FcEvent;
+import org.frontcache.plugin.event.GuardMatched;
 import org.frontcache.plugin.event.GuardSummary;
 import org.frontcache.plugin.event.RateLimitExceeded;
 import org.junit.After;
 import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 /** The core's emit points that need the guard: the once-per-window rate-limit event and the guard summary. */
 public class CoreEventsTest {
 
 	private final GuardRuleParser parser = new GuardRuleParser(Collections.<String>emptySet());
+
+	@Rule
+	public TemporaryFolder folder = new TemporaryFolder();
+
+	private final String previousHome = System.getProperty(FCConfig.FRONT_CACHE_HOME_SYSTEM_KEY);
 
 	@Before
 	public void setUp() {
@@ -54,6 +65,10 @@ public class CoreEventsTest {
 
 	@After
 	public void tearDown() {
+		if (null == previousHome)
+			System.clearProperty(FCConfig.FRONT_CACHE_HOME_SYSTEM_KEY);
+		else
+			System.setProperty(FCConfig.FRONT_CACHE_HOME_SYSTEM_KEY, previousHome);
 		FcEventBus.stopAll();
 		GuardRateLimiterRegistry.reset();
 		ClientIpResolver.reload();
@@ -161,6 +176,78 @@ public class CoreEventsTest {
 						return null;
 					}
 				});
+	}
+
+	/** A node's engine over {@code rules}, as a node loads them - scores need the whole evaluation. */
+	private GuardRuleEngine engine(String rules) throws java.io.IOException {
+		FCConfig.getProperty("front-cache.id"); // FCConfig reads its properties once - before the home moves
+		java.io.File home = folder.newFolder();
+		new java.io.File(home, "conf").mkdirs();
+		java.nio.file.Files.writeString(new java.io.File(home, "conf/guard-rules.conf").toPath(), rules);
+		System.setProperty(FCConfig.FRONT_CACHE_HOME_SYSTEM_KEY, home.getAbsolutePath());
+		FCConfig.setProperty("front-cache.guard-rules.enabled", "true");
+		return new GuardRuleEngine(4096);
+	}
+
+	@Test
+	public void aScoreBucketsEventSaysItCountsScoresOnceTheSumGoesAbove() throws Exception {
+		List<FcEvent> received = Collections.synchronizedList(new ArrayList<>());
+		PluginCounters counters = new PluginCounters();
+		FcEventBus.subscribe("test", FcEventBusTest.listener(Set.of(RateLimitExceeded.class), received::addAll), 100,
+				counters);
+
+		GuardRuleEngine engine = engine(String.join("\n",
+				"s-dc   | client-ip:203.0.113.0/24 | score suspicion +3",
+				"s-all  | uri~^/search             | score suspicion +1",
+				"heavy  | rate:10/1m cost=score:suspicion | reject:429",
+				""));
+		assertTrue("4 + 4 = 8", !engine.evaluate(request("203.0.113.7")).isTerminal());
+		assertTrue("10 is the limit, not over it", !engine.evaluate(request("203.0.113.7")).isTerminal());
+		GuardOutcome over = engine.evaluate(request("203.0.113.7"));
+		assertTrue("12 is over 10", over.isTerminal());
+		assertEquals("heavy", over.getRule().getName());
+		assertTrue(engine.evaluate(request("203.0.113.7")).isTerminal());
+
+		FcEventBusTest.waitFor(() -> 1 == counters.delivered.sum());
+		Thread.sleep(100);
+		assertEquals("one per client and window", 1, received.size());
+		RateLimitExceeded event = (RateLimitExceeded) received.get(0);
+		assertEquals("heavy", event.bucket());
+		assertEquals(10, event.limit());
+		assertEquals(RateLimitExceeded.COUNTS_SCORE, event.counts());
+		assertEquals("203.0.113.7", event.clientKey());
+	}
+
+	@Test
+	public void aRuleReadingAScoreNamesItsContributorsInItsEvent() throws Exception {
+		List<FcEvent> received = Collections.synchronizedList(new ArrayList<>());
+		PluginCounters counters = new PluginCounters();
+		FcEventBus.subscribe("test", FcEventBusTest.listener(Set.of(GuardMatched.class), received::addAll), 100,
+				counters);
+
+		GuardRuleEngine engine = engine(String.join("\n",
+				"s-dc   | client-ip:203.0.113.0/24 | score suspicion +3",
+				"s-x    | client-ip:192.0.2.0/24   | score other +3",
+				"s-all  | uri~^/search             | score suspicion +1",
+				"pair   | score:suspicion>=4       | reject:403",
+				"plain  | uri~^/plain              | reject:404",
+				""));
+		RequestContext context = request("203.0.113.7");
+		GuardOutcome outcome = engine.evaluate(context);
+		assertEquals("pair", outcome.getRule().getName());
+		CoreEvents.guardMatched(context, outcome.getRule(), "rejected", 403, 0);
+
+		RequestContext plain = request("203.0.113.7");
+		plain.setRequestURI("/plain");
+		GuardOutcome other = engine.evaluate(plain);
+		assertEquals("plain", other.getRule().getName());
+		CoreEvents.guardMatched(plain, other.getRule(), "rejected", 404, 0);
+
+		FcEventBusTest.waitFor(() -> 2 == counters.delivered.sum());
+		assertEquals(List.of("s-dc", "s-all"), ((GuardMatched) received.get(0)).scoredBy());
+		assertEquals("a rule reading no score names none", List.of(), ((GuardMatched) received.get(1)).scoredBy());
+		assertEquals("the constructor before scoredBy", List.of(), new GuardMatched(0, "n", "s", null, "r", "rejected",
+				403, "/", "bot", "203.0.113.7", "bot", 0, null).scoredBy());
 	}
 
 	@Test

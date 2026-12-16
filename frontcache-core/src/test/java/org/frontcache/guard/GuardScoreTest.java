@@ -71,10 +71,12 @@ public class GuardScoreTest {
 		FCConfig.getProperty("front-cache.id"); // see ChallengeRuleTest: FCConfig reads its properties once
 		previousHome = System.getProperty(FCConfig.FRONT_CACHE_HOME_SYSTEM_KEY);
 		FCConfig.setProperty("front-cache.guard-rules.enabled", "true");
+		org.frontcache.guard.ratelimit.GuardRateLimiterRegistry.reset();
 	}
 
 	@After
 	public void tearDown() {
+		org.frontcache.guard.ratelimit.GuardRateLimiterRegistry.reset();
 		if (null == previousHome)
 			System.clearProperty(FCConfig.FRONT_CACHE_HOME_SYSTEM_KEY);
 		else
@@ -297,6 +299,89 @@ public class GuardScoreTest {
 		assertTrue(engine.evaluate(request(HOME_ADDRESS, lang())).isTerminal());
 		assertFalse(engine.evaluate(request(DATACENTER, lang())).isTerminal());
 		assertEquals("!score:suspicion>=2 ; uri~^/en/", rule(engine, "low").getCondition());
+	}
+
+	// ---- the window: cost=score: (W2) -------------------------------------------------------------------
+
+	private static final String WINDOW = String.join("\n",
+			"s-bot  | header:X-Bot | score suspicion +3",
+			"heavy  | rate:10/1m cost=score:suspicion | reject:429 slow down",
+			"");
+
+	@Test
+	public void theWindowSumsAClientsScoresAndRefusesAboveTheLimit() throws IOException {
+		GuardRuleEngine engine = engine(WINDOW);
+		for (int i = 1; i <= 3; i++)
+			assertFalse("score " + (3 * i) + " of 10", engine.evaluate(request(HOME_ADDRESS, lang("X-Bot"))).isTerminal());
+
+		RequestContext fourth = request(HOME_ADDRESS, lang("X-Bot"));
+		GuardOutcome refused = engine.evaluate(fourth);
+		assertTrue("12 is over 10", refused.isTerminal());
+		assertEquals("heavy", refused.getRule().getName());
+		assertTrue(0 < fourth.getGuardRetryAfterSeconds());
+		assertEquals("s-bot:scored,heavy:rejected", GuardScores.withContributors(fourth, refused.logSummary()));
+		assertEquals("heavy#" + HOME_ADDRESS + "#score:suspicion=3", refused.getRule().logReason(fourth, false));
+
+		assertTrue("a client over its score has every request refused - one that scored nothing too",
+				engine.evaluate(request(HOME_ADDRESS, lang())).isTerminal());
+		assertFalse("another client keeps its own window", engine.evaluate(request(DATACENTER, lang())).isTerminal());
+		assertEquals("heavy reads suspicion", List.of("suspicion"), rule(engine, "heavy").getReadScores());
+	}
+
+	@Test
+	public void aThresholdBeforeTheWindowSparesTheClientsCleanRequests() throws IOException {
+		GuardRuleEngine engine = engine(String.join("\n",
+				"s-bot  | header:X-Bot | score suspicion +3",
+				"heavy  | score:suspicion>=3 ; rate:5/1m cost=score:suspicion | reject:429 slow down",
+				""));
+		assertFalse(engine.evaluate(request(HOME_ADDRESS, lang("X-Bot"))).isTerminal());
+		assertTrue("6 is over 5", engine.evaluate(request(HOME_ADDRESS, lang("X-Bot"))).isTerminal());
+		assertFalse("a request that scored nothing never reaches the counter",
+				engine.evaluate(request(HOME_ADDRESS, lang())).isTerminal());
+	}
+
+	@Test
+	public void aPrefixKeySumsTheScoresOfANetwork() throws IOException {
+		GuardRuleEngine engine = engine(String.join("\n",
+				"s-bot  | header:X-Bot | score suspicion +3",
+				"heavy  | rate:10/1m cost=score:suspicion key=prefix | reject:429 slow down",
+				""));
+		assertFalse(engine.evaluate(request("198.51.100.1", lang("X-Bot"))).isTerminal());
+		assertFalse(engine.evaluate(request("198.51.100.2", lang("X-Bot"))).isTerminal());
+		assertFalse(engine.evaluate(request("198.51.100.3", lang("X-Bot"))).isTerminal());
+		assertTrue("the /24's fourth scored request, from a fourth address",
+				engine.evaluate(request("198.51.100.4", lang("X-Bot"))).isTerminal());
+	}
+
+	@Test
+	public void aDryRunWindowCountsAndRefusesNobody() throws IOException {
+		GuardRuleEngine engine = engine(String.join("\n",
+				"s-bot  | header:X-Bot | score suspicion +6",
+				"heavy  | rate:10/1m cost=score:suspicion | reject:429 slow down | dry-run",
+				""));
+		assertFalse(engine.evaluate(request(HOME_ADDRESS, lang("X-Bot"))).isTerminal());
+		RequestContext second = request(HOME_ADDRESS, lang("X-Bot"));
+		GuardOutcome outcome = engine.evaluate(second);
+		assertFalse(outcome.isTerminal());
+		assertEquals("heavy", outcome.getDryRunMatches().get(0).getName());
+		assertEquals("s-bot:scored,heavy:dry-run", GuardScores.withContributors(second, outcome.logSummary()));
+	}
+
+	@Test
+	public void theWindowsGrammarIsChecked() throws IOException {
+		engine("");
+		String feeder = "s | header:X | score suspicion +1\n";
+		assertTrue(refusals(feeder + "r | rate:10/1m cost=score:suspicion | reject:429\n").isEmpty());
+		assertRefused(feeder + "r | rate:10/1m cost=score:Suspicion | reject:429\n", "not a score name");
+		assertRefused(feeder + "r | rate:10/1m cost=score: | reject:429\n", "not a score name");
+		assertRefused(feeder + "r | rate:10/1m cost=score:suspicion count-if=status:404 | reject:429\n",
+				"count-if=status:404 is refused");
+		assertRefused(feeder + "r | rate:10/1m cost=score:suspicion scope=all | reject:429\n", "scope=all is refused");
+		assertRefused(feeder + "r | rate:10s/1m cost=score:suspicion | reject:429\n", "is a time");
+		assertRefused(feeder + "r | rate:10/1m cost=score:other | reject:429\n", "no rule above");
+		assertRefused("r | rate:10/1m cost=score:suspicion | reject:429\n" + feeder, "line 1", "no rule above");
+		assertRefused(feeder + "a | uri~^/a ; rate:10/1m bucket=shared cost=score:suspicion | reject:429\n"
+				+ "b | uri~^/b ; rate:10/1m bucket=shared | reject:429\n", "line 3", "cost=score:suspicion");
 	}
 
 	// ---- the file: grammar and order ----------------------------------------------------------------------

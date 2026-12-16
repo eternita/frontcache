@@ -1344,7 +1344,7 @@ public class FrontCacheEngine {
 			// a dry run holds nothing; its line's runtime is the hold enforcing it would add
 			logGuardAction(context, dryRunRule.logReason(context, true), 0, GuardAction.DISPOSITION_DRY_RUN, false,
 					guardOutcome.dryRunHoldMillis(dryRunRule, context));
-			CoreEvents.guardMatched(context, dryRunRule.getName(), GuardAction.DISPOSITION_DRY_RUN, 0);
+			CoreEvents.guardMatched(context, dryRunRule, GuardAction.DISPOSITION_DRY_RUN, 0, 0);
 		}
 
 		// answered now, its answer held, held then served (released into the top of this method), or served now - and,
@@ -1434,7 +1434,7 @@ public class FrontCacheEngine {
 		// the request ends here, so this is its request-log line too
 		logGuardAction(context, rule.logReason(context, false), status, action.getDisposition(), true, heldMillis);
 		// after the response is written (after the hold, too): an observing plugin learns of it, it never takes part in it
-		CoreEvents.guardMatched(context, rule.getName(), action.getDisposition(), status, heldMillis);
+		CoreEvents.guardMatched(context, rule, action.getDisposition(), status, heldMillis);
 		if (GuardAction.Type.CHALLENGE == action.getType())
 			CoreEvents.challengeIssued(context, rule.getName(), action.getProvider(), outcome.getChallengePlugin());
 		return;

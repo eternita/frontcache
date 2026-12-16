@@ -173,6 +173,26 @@ public final class GuardScores {
 	}
 
 	/**
+	 * The score rules that added to a score {@code rule} reads, in order, each once - {@code GuardMatched.scoredBy}.
+	 * Empty for a rule that reads no score, and for a request no score rule matched.
+	 */
+	public static List<String> scoredBy(RequestContext context, GuardRule rule)
+	{
+		List<String> read = rule.getReadScores();
+		GuardScores scores = existing(context);
+		if (read.isEmpty() || null == scores)
+			return java.util.Collections.emptyList();
+		List<String> names = new ArrayList<String>(scores.contributors.size());
+		for (int i = 0; i < scores.contributors.size(); i++)
+		{
+			String name = scores.contributors.get(i).getName();
+			if (read.contains(scores.contributedTo.get(i)) && !names.contains(name))
+				names.add(name);
+		}
+		return names;
+	}
+
+	/**
 	 * What a guard log line's reason adds for a rule that read scores: {@code #score:<name>=<total>} per score, so a
 	 * refusal says how much was seen. Empty for any other rule.
 	 */

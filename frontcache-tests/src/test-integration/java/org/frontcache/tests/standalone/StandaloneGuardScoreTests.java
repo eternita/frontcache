@@ -40,7 +40,8 @@ import org.junit.Test;
  * Guard scores (ideas O3) on a running node: the standalone home's {@code score-a-e2e} and {@code score-b-e2e} each add
  * 2 to {@code e2e-suspicion} on {@code /common/score/} when their header is sent, and {@code score-e2e |
  * score:e2e-suspicion>=4 | reject:403} reads it. Weak alone, refused in pairs; the refusal's request-log line names the
- * signals that added, its failed-requests line the total; a served request's line names no signal.
+ * signals that added, its failed-requests line the total; a served request's line names no signal. And over a window
+ * ({@code cost=score:}): {@code score-window-e2e} sums {@code score-w-e2e}'s 3 per request to 10 a minute.
  */
 public class StandaloneGuardScoreTests {
 
@@ -103,6 +104,44 @@ public class StandaloneGuardScoreTests {
 		String rules = guardRules();
 		assertTrue(rules, rules.contains("\"action\":\"score e2e-suspicion +2\""));
 		assertTrue(rules, rules.contains("\"condition\":\"score:e2e-suspicion>=4\""));
+	}
+
+	@Test
+	public void aWindowOfScoresRefusesAboveItsLimitAndTheClientsCleanRequestsWithIt() throws Exception {
+		long hits = hits("score-window-e2e");
+		String marker = null;
+		int refusedAt = 0;
+		// 3 a request against 10 a minute: the fourth is over - or, when the minute turned mid-run, a later one
+		for (int i = 1; i <= 8 && 0 == refusedAt; i++)
+		{
+			marker = UUID.randomUUID().toString();
+			if (429 == windowGet(marker, true))
+				refusedAt = i;
+		}
+		assertTrue("no scored request was refused after 8 - is score-window-e2e loaded on the standalone node?",
+				0 < refusedAt);
+		assertTrue("refused at " + refusedAt, 4 <= refusedAt);
+		assertEquals(hits + 1, hits("score-window-e2e"));
+
+		String requestLine = awaitLogLine("frontcache-requests.log", marker);
+		assertTrue(requestLine, requestLine.endsWith(" \"score-w-e2e:scored,score-window-e2e:rejected\" \"-\""));
+		String failedLine = awaitLogLine("frontcache-failed-requests.log", marker);
+		assertTrue(failedLine, failedLine.contains("\"score-window-e2e#127.0.0.1#score:e2e-window=3\" 429"));
+
+		assertEquals("over its window, the client's request that scored nothing is refused too", 429,
+				windowGet(UUID.randomUUID().toString(), false));
+	}
+
+	private int windowGet(String marker, boolean signal) throws Exception {
+		HttpGet get = new HttpGet(STANDALONE + "common/score-window/a.jsp?m=" + marker);
+		if (signal)
+			get.addHeader("X-E2e-Signal-W", "1");
+		try (ClassicHttpResponse response = client.executeOpen(null, get, null)) {
+			EntityUtils.consume(response.getEntity());
+			if (429 == response.getCode())
+				assertNotNull("a refusal says when to come back", response.getFirstHeader("Retry-After"));
+			return response.getCode();
+		}
 	}
 
 	private int get(String marker, String... signals) throws Exception {

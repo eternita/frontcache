@@ -146,12 +146,25 @@ public class WindowLimiter {
 	 */
 	public long checkAndCountFlagged(long keyHash, long nowMillis)
 	{
+		return checkAndAddFlagged(keyHash, nowMillis, 1);
+	}
+
+	/**
+	 * {@link #checkAndCountFlagged} with an amount - a {@code cost=score:<name>} rule adds the request's score (2.16.0,
+	 * ideas O3). The comparison is the arrival one: over when the new count is ABOVE the limit, and
+	 * {@link #FIRST_OVER_LIMIT} on the add that took it from at or below the limit to above it - so with an amount of 1
+	 * this is exactly the count of arrivals it always was.
+	 *
+	 * @param amount at least 1 - a request that adds nothing is {@link #over}'s, which writes nothing
+	 */
+	public long checkAndAddFlagged(long keyHash, long nowMillis, long amount)
+	{
+		if (1 > amount)
+			throw new IllegalArgumentException("an amount is at least 1, got " + amount + " - read with over()");
+
 		long window = (nowMillis / windowMillis) & WINDOW_MASK;
 		int index = (int) (keyHash & indexMask);
-
-		long tag = (keyHash >>> TAG_SHIFT) & TAG_MASK;
-		if (0 == tag)
-			tag = 1; // 0 is reserved so that an empty slot is a zero long
+		long tag = tagOf(keyHash);
 
 		for (int attempt = 0; attempt <= MAX_CAS_RETRIES; attempt++)
 		{
@@ -174,9 +187,7 @@ public class WindowLimiter {
 				count = current & COUNT_MASK;
 			}
 
-			long next = count + 1;
-			if (next > COUNT_MASK)
-				next = COUNT_MASK;             // saturate rather than overflow into windowId
+			long next = Math.min(COUNT_MASK, count + amount); // saturate rather than overflow into windowId
 
 			long updated = (tag << TAG_SHIFT) | (window << WINDOW_SHIFT) | next;
 
@@ -187,7 +198,7 @@ public class WindowLimiter {
 
 				if (next <= limit)
 					return 0L;
-				if (count == limit) // not next == limit + 1: a saturated count stays there
+				if (count <= limit) // the crossing - never from a saturated count, which is above the limit already
 				{
 					overLimit.increment();
 					return millisToWindowEnd(nowMillis) | FIRST_OVER_LIMIT;
@@ -199,6 +210,28 @@ public class WindowLimiter {
 		// Contention beyond the retries: under-count rather than refuse. A rate limiter that fails
 		// closed converts its own bug into the outage it exists to prevent.
 		return 0L;
+	}
+
+	/**
+	 * Reads {@code keyHash}'s count with the arrival comparison - a {@code cost=score:<name>} rule's check of a request
+	 * that scored nothing (2.16.0): it is refused while its client is over, as any request of a client over a
+	 * {@code rate:} limit is, and it writes nothing, so it never takes another client's slot. Not {@link #peek}, whose
+	 * "at or above" is a deferred rule's.
+	 *
+	 * @return 0 while the key's count in this window is at or below the limit; above it, the millis remaining until the
+	 *         window rolls over (the Retry-After)
+	 */
+	public long over(long keyHash, long nowMillis)
+	{
+		long window = (nowMillis / windowMillis) & WINDOW_MASK;
+		long current = slots.get((int) (keyHash & indexMask));
+		if (0 == current)
+			return 0L;
+
+		if (((current >>> TAG_SHIFT) & TAG_MASK) != tagOf(keyHash) || ((current >>> WINDOW_SHIFT) & WINDOW_MASK) != window)
+			return 0L;
+
+		return ((current & COUNT_MASK) > limit) ? millisToWindowEnd(nowMillis) : 0L;
 	}
 
 	/**

@@ -15,6 +15,8 @@
  */
 package org.frontcache.plugin.event;
 
+import java.util.List;
+
 /**
  * A guard rule matched a request and acted on it ({@code rejected} / {@code redirected} / {@code challenged} - a
  * {@code challenge} rule's redirect to its provider's page, also a {@link ChallengeIssued}), or matched as a dry run
@@ -36,12 +38,27 @@ package org.frontcache.plugin.event;
  * @param tlsFingerprint the visitor's TLS fingerprint (a JA4) as the node resolved it from a trusted proxy, or null -
  *                    none configured, sent or trusted (2.16.0). A software stack shared by every user of it, never a
  *                    person: a key to alert on, never one to ban
+ * @param scoredBy    for a rule reading a score ({@code score:<name>>=<n>}, {@code cost=score:<name>} - 2.16.0): the
+ *                    score rules that added to it on this request, in order - why it matched; empty for any other rule.
+ *                    For a {@code cost=score:} rule it explains this request, not the window's total
  */
 public record GuardMatched(long time, String node, String site, String requestId, String rule, String disposition,
 		int status, String uri, String clientType, String clientKey, String visitorType, long delayMillis,
-		String tlsFingerprint) implements FcEvent {
+		String tlsFingerprint, List<String> scoredBy) implements FcEvent {
 
 	public static final String TYPE = "guard.matched";
+
+	public GuardMatched {
+		scoredBy = (null == scoredBy) ? List.of() : List.copyOf(scoredBy);
+	}
+
+	/** The constructor before {@code scoredBy}: a rule that reads no score. */
+	public GuardMatched(long time, String node, String site, String requestId, String rule, String disposition,
+			int status, String uri, String clientType, String clientKey, String visitorType, long delayMillis,
+			String tlsFingerprint) {
+		this(time, node, site, requestId, rule, disposition, status, uri, clientType, clientKey, visitorType, delayMillis,
+				tlsFingerprint, List.of());
+	}
 
 	/** The constructor before {@code tlsFingerprint}: a request with no fingerprint. */
 	public GuardMatched(long time, String node, String site, String requestId, String rule, String disposition,
