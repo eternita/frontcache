@@ -71,7 +71,7 @@ public final class GuardPaceRegistry {
 	}
 
 	/**
-	 * The schedule of a bucket, created on first use and kept across reloads while its interval is unchanged.
+	 * The schedule of a bucket, created on first use and kept across reloads while its interval and key are unchanged.
 	 *
 	 * @throws GuardConfigException when allocating it would exceed max-total-slots (with the rate limiters'), so the rule
 	 *                              is skipped with an error instead of the node running out of heap
@@ -80,9 +80,10 @@ public final class GuardPaceRegistry {
 	{
 		String bucket = spec.getBucket();
 		long interval = spec.getIntervalMicros();
+		String key = spec.getKey().toString();
 
 		PaceSchedule existing = schedules.get(bucket);
-		if (null != existing && existing.getIntervalMicros() == interval)
+		if (null != existing && existing.getIntervalMicros() == interval && existing.getKey().equals(key))
 			return existing;
 
 		int slotCount = slotCount();
@@ -93,14 +94,16 @@ public final class GuardPaceRegistry {
 			throw new GuardConfigException("pace bucket '" + bucket + "' would need " + slotCount + " slots on top of " + inUse
 					+ " already allocated, over the " + maxTotal + " allowed by " + GuardRateLimiterRegistry.MAX_TOTAL_SLOTS_PROPERTY);
 
-		PaceSchedule schedule = new PaceSchedule(bucket, interval, slotCount);
+		PaceSchedule schedule = new PaceSchedule(bucket, key, interval, slotCount);
 		schedules.put(bucket, schedule);
 
+		String keyed = RateKey.IP.equals(key) ? "" : " by " + key;
 		if (null != existing)
-			logger.info("Pace bucket '" + bucket + "' rebuilt for one request every " + interval + "us - its schedules were"
-					+ " reset because the rate changed");
+			logger.info("Pace bucket '" + bucket + "' rebuilt for one request every " + interval + "us" + keyed + " - its"
+					+ " schedules were reset because the rate or the key changed");
 		else
-			logger.info("Pace bucket '" + bucket + "' allocated: one request every " + interval + "us, " + slotCount + " slots");
+			logger.info("Pace bucket '" + bucket + "' allocated: one request every " + interval + "us" + keyed + ", "
+					+ slotCount + " slots");
 		return schedule;
 	}
 

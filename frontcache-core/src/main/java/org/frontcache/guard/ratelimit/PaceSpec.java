@@ -20,11 +20,12 @@ package org.frontcache.guard.ratelimit;
  * the schedule ({@link PaceSchedule}, from {@link GuardPaceRegistry}).
  *
  * <pre>
- *   pace:&lt;n&gt;/&lt;window&gt; [burst=&lt;n&gt;] [max-wait=&lt;d&gt;] [bucket=&lt;name&gt;] [else &lt;reject|redirect&gt;]
+ *   pace:&lt;n&gt;/&lt;window&gt; [burst=&lt;n&gt;] [max-wait=&lt;d&gt;] [bucket=&lt;name&gt;] [key=&lt;ip|prefix[:v4,v6]&gt;] [else &lt;reject|redirect&gt;]
  *
  *   pace:2/1s                    one request every 500 ms per client address; the excess waits its turn, up to 10 s
  *   pace:10/1s burst=30          30 requests may arrive ahead of the rate without waiting
  *   pace:1/3s max-wait=5s        a request whose turn is more than 5 s away gets the else answer (a 429) at once
+ *   pace:2/1s key=prefix         one schedule per network - an IPv4 /24, an IPv6 /64 (2.16.0, {@link RateKey})
  * </pre>
  *
  * The {@code else} action is the rule's, not the spec's ({@code GuardAction}). {@code bucket} defaults to the rule name,
@@ -44,12 +45,21 @@ public final class PaceSpec {
 	private final long maxWaitMillis;
 	private final String bucket;      // the rule name until the rule names one
 	private final boolean bucketNamed; // written as bucket=..., so toString writes it back
+	private final RateKey key;
 
 	/**
 	 * @throws IllegalArgumentException for a spacing under 1 ms, a burst outside {@code [0, MAX_BURST]}, or a max-wait
 	 *                                  that is not positive
 	 */
 	public PaceSpec(int count, long windowMillis, int burst, long maxWaitMillis, String bucket, boolean bucketNamed) {
+		this(count, windowMillis, burst, maxWaitMillis, bucket, bucketNamed, RateKey.ADDRESS);
+	}
+
+	/**
+	 * @param key what the schedule keys by (2.16.0) - {@link RateKey#ADDRESS} unless the action names one
+	 */
+	public PaceSpec(int count, long windowMillis, int burst, long maxWaitMillis, String bucket, boolean bucketNamed,
+			RateKey key) {
 		if (1 > count || windowMillis < count)
 			throw new IllegalArgumentException("a pace spaces requests at least 1 ms apart, got " + count + "/" + windowMillis + "ms");
 		if (0 > burst || MAX_BURST < burst)
@@ -62,11 +72,12 @@ public final class PaceSpec {
 		this.maxWaitMillis = maxWaitMillis;
 		this.bucket = bucket;
 		this.bucketNamed = bucketNamed;
+		this.key = (null != key) ? key : RateKey.ADDRESS;
 	}
 
 	/** @return a copy with the bucket resolved to the rule's name, unless the rule names one */
 	public PaceSpec withDefaultBucket(String ruleName) {
-		return bucketNamed ? this : new PaceSpec(count, windowMillis, burst, maxWaitMillis, ruleName, false);
+		return bucketNamed ? this : new PaceSpec(count, windowMillis, burst, maxWaitMillis, ruleName, false, key);
 	}
 
 	/** @return the {@code n} of {@code n/window} */
@@ -100,7 +111,12 @@ public final class PaceSpec {
 		return bucket;
 	}
 
-	/** {@code pace:2/1s burst=10 max-wait=5s bucket=crawl} - defaults left out; the parser reads it back. */
+	/** @return what the schedule keys a request by - {@link RateKey#ADDRESS} unless the action names a key */
+	public RateKey getKey() {
+		return key;
+	}
+
+	/** {@code pace:2/1s burst=10 max-wait=5s bucket=crawl key=prefix} - defaults left out; the parser reads it back. */
 	@Override
 	public String toString() {
 		StringBuilder sb = new StringBuilder("pace:").append(count).append('/').append(formatWindow(windowMillis));
@@ -110,6 +126,8 @@ public final class PaceSpec {
 			sb.append(" max-wait=").append((0 == maxWaitMillis % 1000) ? (maxWaitMillis / 1000) + "s" : maxWaitMillis + "ms");
 		if (bucketNamed)
 			sb.append(" bucket=").append(bucket);
+		if (!key.isAddress())
+			sb.append(" key=").append(key);
 		return sb.toString();
 	}
 

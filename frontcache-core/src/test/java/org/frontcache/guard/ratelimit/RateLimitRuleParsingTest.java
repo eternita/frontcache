@@ -16,6 +16,7 @@
 package org.frontcache.guard.ratelimit;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -118,6 +119,73 @@ public class RateLimitRuleParsingTest {
 		parse("b | uri~^/y ; rate:5/10s bucket=shared | reject:429");
 
 		assertEquals(1, GuardRateLimiterRegistry.getLimiters().size());
+	}
+
+	// ---- key= (2.16.0) -------------------------------------------------------------------------------
+
+	@Test
+	public void theKeyIsTheAddressUnlessTheRuleNamesOne() {
+		assertSame(RateKey.ADDRESS, specOf(parse("r | rate:10/1m | reject:429")).getKey());
+		assertSame(RateKey.ADDRESS, specOf(parse("s | rate:10/1m key=ip | reject:429")).getKey());
+		assertEquals(RateKey.prefix(24, 64), specOf(parse("t | rate:10/1m key=prefix | reject:429")).getKey());
+		assertEquals(RateKey.prefix(22, 56),
+				specOf(parse("u | rate:10/1m bucket=v scope=all key=prefix:22,56 | reject:429")).getKey());
+	}
+
+	@Test
+	public void theConditionShowsTheKeyAsWritten() {
+		assertEquals("uri~^/x ; rate:20/10s key=prefix:22,56",
+				parse("r | rate:20/10s key=prefix:22,56 ; uri~^/x | reject:429").getCondition());
+	}
+
+	@Test
+	public void aRepeatedOrUnknownKeyIsRefused() {
+		expectRefused("r | rate:10/1m key=prefix key=ip | reject:429", "repeated");
+		expectRefused("r | rate:10/1m key=header:X-Api-Key | reject:429", "unknown key");
+		expectRefused("r | rate:10/1m key= | reject:429", "unknown key");
+		expectRefused("r | rate:10/1m key=prefix:8,64 | reject:429", "IPv4 prefix");
+	}
+
+	@Test
+	public void rulesSharingABucketMustShareItsKey() {
+		parse("per-ip | rate:10/1m bucket=shared | reject:429");
+		parse("also-ip | rate:10/1m bucket=shared key=ip | reject:429");
+
+		expectRefused("per-net | rate:10/1m bucket=shared key=prefix | reject:429", "rule 'per-ip'");
+		expectRefused("wider | rate:10/1m bucket=shared key=prefix:16,48 | reject:429", "a bucket has one key");
+		assertEquals(1, GuardRateLimiterRegistry.getLimiters().size());
+		assertEquals("a refused line never rebuilds the bucket", "ip",
+				GuardRateLimiterRegistry.getLimiters().iterator().next().getKey());
+	}
+
+	@Test
+	public void aRuleNamedTwiceIsOneBucketWithOneKey() {
+		parse("dup | rate:10/1m | reject:429");
+		expectRefused("dup | rate:10/1m key=prefix | reject:429", "a bucket has one key");
+	}
+
+	@Test
+	public void aRefusedLineClaimsNoBucket() {
+		// the first line naming the bucket fails a later check - the second, with another key, is the bucket's first
+		expectRefused("first | rate:10/1m bucket=b key=prefix | allow | trap", "trap");
+		assertEquals(RateKey.ADDRESS, specOf(parse("second | rate:10/1m bucket=b | reject:429")).getKey());
+	}
+
+	@Test
+	public void aBucketsKeyIsPerFile() {
+		parse("r | rate:10/1m | reject:429");
+		// the next load is a new parser: an operator changing a rule's key is a reload, not a clash
+		RateLimitSpec spec = ((RateLimitPredicate) new GuardRuleParser(Collections.<String>emptySet())
+				.parse("r | rate:10/1m key=prefix | reject:429").getPredicates().get(0)).getSpec();
+		assertEquals(RateKey.prefix(24, 64), spec.getKey());
+	}
+
+	@Test
+	public void aPaceBucketAndARateBucketOfOneNameAreTwo() {
+		parse("crawl | rate:10/1m | reject:429");
+		GuardRule pace = parse("paced | uri~^/x | pace:1/1s bucket=crawl key=prefix");
+		assertEquals(RateKey.prefix(24, 64), pace.getAction().getPace().getKey());
+		expectRefused("paced-too | uri~^/y | pace:1/1s bucket=crawl", "pace bucket 'crawl'");
 	}
 
 	@Test

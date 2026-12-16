@@ -82,6 +82,38 @@ public class CoreEventsTest {
 		assertEquals("203.0.113.7", first.clientKey());
 		assertEquals("www.example.com/search?q=x", first.uri());
 		assertEquals(RateLimitExceeded.TYPE, first.type());
+		assertEquals(RateLimitExceeded.KEY_IP, first.keyKind());
+		assertEquals(null, first.keyNetwork());
+	}
+
+	@Test
+	public void aPrefixBucketsEventNamesTheAddressAndTheNetwork() throws InterruptedException {
+		// the client key stays the address whatever the rule counts by: a defense plugin bans it, alerts hash it
+		List<FcEvent> received = Collections.synchronizedList(new ArrayList<>());
+		PluginCounters counters = new PluginCounters();
+		FcEventBus.subscribe("test", FcEventBusTest.listener(Set.of(RateLimitExceeded.class), received::addAll), 100,
+				counters);
+
+		GuardRule rule = parser.parse("v6-flood | rate:2/1m key=prefix | reject:429");
+		rule.matches(request("2001:db8:1:2::1"));
+		rule.matches(request("2001:db8:1:2::2"));
+		rule.matches(request("2001:db8:1:2::3"));
+		rule.matches(request("2001:db8:1:2::4"));
+
+		FcEventBusTest.waitFor(() -> 1 == counters.delivered.sum());
+		Thread.sleep(100);
+		assertEquals("one per network and window", 1, received.size());
+		RateLimitExceeded event = (RateLimitExceeded) received.get(0);
+		assertEquals("the address that crossed", "2001:db8:1:2:0:0:0:3", event.clientKey());
+		assertEquals(RateLimitExceeded.KEY_PREFIX, event.keyKind());
+		assertEquals("2001:db8:1:2:0:0:0:0/64", event.keyNetwork());
+	}
+
+	@Test
+	public void theEventOfBefore2_16IsAnAddressBuckets() {
+		RateLimitExceeded old = new RateLimitExceeded(0, "n", "s", null, "b", "r", 1, 1000, "/", "203.0.113.7");
+		assertEquals(RateLimitExceeded.KEY_IP, old.keyKind());
+		assertEquals(null, old.keyNetwork());
 	}
 
 	@Test

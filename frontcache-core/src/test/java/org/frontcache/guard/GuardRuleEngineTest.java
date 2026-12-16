@@ -292,6 +292,19 @@ public class GuardRuleEngineTest {
 	}
 
 	@Test
+	public void aPaceByPrefixGivesANetworkOneSchedule() {
+		assertEquals(0, engine.evaluate(paced("/pace/net/x.htm", "2001:db8:7:1::1")).getHoldMillis());
+
+		GuardOutcome sameNetwork = engine.evaluate(paced("/pace/net/x.htm", "2001:db8:7:1::2"));
+		assertTrue("another address of the /64 waits for the network's turn: " + sameNetwork.getHoldMillis(),
+				9_000 < sameNetwork.getHoldMillis() && sameNetwork.getHoldMillis() <= 10_000);
+		assertEquals("pace-net:paced", sameNetwork.logSummary());
+
+		assertEquals("another /64 has a schedule of its own", 0,
+				engine.evaluate(paced("/pace/net/x.htm", "2001:db8:7:2::1")).getHoldMillis());
+	}
+
+	@Test
 	public void aBurstArrivesAheadOfTheRate() {
 		for (int i = 0; i < 3; i++)
 			assertEquals("burst=2: the request on the rate and two ahead of it", 0,
@@ -518,11 +531,12 @@ public class GuardRuleEngineTest {
 			assertFalse("two rate predicates in one rule must not load", "double-rate".equals(name));
 			assertFalse("a negated rate predicate must not load", "negated-rate".equals(name));
 			assertFalse("rate: beside pace: must not load", "pace-and-rate".equals(name));
+			assertFalse("a bucket counted by two keys must not load", "key-clash".equals(name));
 		}
 
 		// 2 built-ins + 3 allow + ip-access + anon-analytics + noisy-bots(dry-run) + own-site + api-flood + 6 slow-*
-		// + 4 pace-*
-		assertEquals(20, engine.getRules().size());
+		// + 5 pace-*
+		assertEquals(21, engine.getRules().size());
 	}
 
 	/**

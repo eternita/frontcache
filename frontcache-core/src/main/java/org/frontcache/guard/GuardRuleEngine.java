@@ -801,7 +801,8 @@ public class GuardRuleEngine {
 	}
 
 	/**
-	 * Takes this request's turn on the pace's schedule, keyed on the address the node resolved (as {@code rate:} is).
+	 * Takes this request's turn on the pace's schedule, keyed on the address the node resolved - or its network, with
+	 * {@code key=prefix} (2.16.0) - as {@code rate:} is.
 	 *
 	 * @return the wait in microseconds ({@link PaceSchedule#take}); 0 - served now: within the rate, or not paced at all
 	 *         (holds off, the schedule not bound, the address undecidable - fail open)
@@ -811,10 +812,10 @@ public class GuardRuleEngine {
 		PaceSchedule schedule = action.getPaceSchedule();
 		if (null == schedule || !paceEnabled || null == context.getRequest())
 			return 0;
-		String key = context.getRateLimitKey();
+		PaceSpec spec = action.getPace();
+		String key = spec.getKey().keyOf(context);
 		if (null == key)
 			return 0;
-		PaceSpec spec = action.getPace();
 		return schedule.take(WindowLimiter.hash(spec.getBucket(), key), PaceSchedule.nowMicros(), spec.getToleranceMicros(),
 				spec.getMaxWaitMillis() * 1000L);
 	}

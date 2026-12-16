@@ -98,6 +98,90 @@ public class RateLimitPredicateTest {
 		assertTrue("the third request is over the limit even in dry-run", rule.matches(toplevel("203.0.113.7")));
 	}
 
+	// ---- key=prefix (2.16.0) ------------------------------------------------------------------------
+
+	@Test
+	public void anIpv6ClientRotatingThroughItsSixtyFourIsOneClientUnderPrefix() {
+		// the how-to's "largest known gap": every request from a new address of one /64
+		GuardRule byAddress = parser.parse("v6-by-ip | rate:3/1m | reject:429");
+		GuardRule byNetwork = parser.parse("v6-by-prefix | rate:3/1m key=prefix | reject:429");
+
+		int refusedByAddress = 0;
+		int refusedByNetwork = 0;
+		for (int i = 1; i <= 300; i++)
+		{
+			String address = "2001:db8:1:2::" + Integer.toHexString(i);
+			if (byAddress.matches(toplevel(address)))
+				refusedByAddress++;
+			if (byNetwork.matches(toplevel(address)))
+				refusedByNetwork++;
+		}
+
+		assertEquals("one counter per address: never counted twice", 0, refusedByAddress);
+		assertEquals("one counter for the /64: everything past the third refused", 297, refusedByNetwork);
+		assertFalse("the next /64 has a budget of its own", byNetwork.matches(toplevel("2001:db8:1:3::1")));
+	}
+
+	@Test
+	public void prefixCountsAnIpv4TwentyFourAsOne() {
+		GuardRule rule = parser.parse("v4-net | rate:2/1m key=prefix | reject:429");
+
+		assertFalse(rule.matches(toplevel("203.0.113.7")));
+		assertFalse(rule.matches(toplevel("203.0.113.8")));
+		assertTrue("a third address of the /24 is over the network's limit", rule.matches(toplevel("203.0.113.9")));
+		assertFalse("another /24 is untouched", rule.matches(toplevel("203.0.114.9")));
+	}
+
+	@Test
+	public void prefixWidthsAreTheRules() {
+		GuardRule rule = parser.parse("v4-net | rate:1/1m key=prefix:16,48 | reject:429");
+
+		assertFalse(rule.matches(toplevel("10.1.0.1")));
+		assertTrue("one /16", rule.matches(toplevel("10.1.200.1")));
+		assertFalse(rule.matches(toplevel("2001:db8:1:1::1")));
+		assertTrue("one /48", rule.matches(toplevel("2001:db8:1:ff::1")));
+	}
+
+	@Test
+	public void aPrefixRuleAndAnAddressRuleKeepTheirOwnCounters() {
+		// the docs' recipe: a looser per-network rule beside the per-address one
+		GuardRule perAddress = parser.parse("per-ip | rate:2/1m | reject:429");
+		GuardRule perNetwork = parser.parse("per-net | rate:4/1m key=prefix | reject:429");
+
+		for (String address : new String[] { "203.0.113.1", "203.0.113.2", "203.0.113.3", "203.0.113.4" })
+		{
+			assertFalse(perAddress.matches(toplevel(address)));
+			assertFalse(perNetwork.matches(toplevel(address)));
+		}
+		assertTrue("the network's fifth", perNetwork.matches(toplevel("203.0.113.5")));
+		assertFalse("while that address has used one of its own two", perAddress.matches(toplevel("203.0.113.5")));
+	}
+
+	@Test
+	public void aChangedKeyRebuildsTheCounter() {
+		GuardRule before = parser.parse("flood | rate:2/1m | reject:429");
+		before.matches(toplevel("203.0.113.7"));
+		before.matches(toplevel("203.0.113.7"));
+		assertTrue(before.matches(toplevel("203.0.113.7")));
+
+		GuardRule after = new GuardRuleParser(Collections.<String>emptySet()).parse("flood | rate:2/1m key=prefix | reject:429");
+
+		assertFalse("counts of one keyspace mean nothing in another, so they reset", after.matches(toplevel("203.0.113.7")));
+		assertEquals(1, GuardRateLimiterRegistry.getLimiters().size());
+		assertEquals("prefix", GuardRateLimiterRegistry.getLimiters().iterator().next().getKey());
+	}
+
+	@Test
+	public void anUnchangedKeyKeepsItsCountsAcrossAReload() {
+		GuardRule before = parser.parse("flood | rate:2/1m key=prefix | reject:429");
+		before.matches(toplevel("203.0.113.7"));
+		before.matches(toplevel("203.0.113.8"));
+
+		GuardRule after = new GuardRuleParser(Collections.<String>emptySet()).parse("flood | rate:2/1m key=prefix | reject:429");
+
+		assertTrue("the network is still over its limit after the reload", after.matches(toplevel("203.0.113.9")));
+	}
+
 	// ---- what it must not count ------------------------------------------------------------------
 
 	@Test

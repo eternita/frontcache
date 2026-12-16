@@ -302,7 +302,9 @@ have 30 + 30.
 
 **Every rule naming one bucket must declare the same limit and window.** They are one counter
 array, sized once; a second rule asking for different numbers rebuilds it — the last one loaded
-wins and the counts reset each time the rules load.
+wins and the counts reset each time the rules load. The same holds for `key=` (§4.9), and that
+one is checked: a rule counting a bucket by another key than the first rule naming it is refused
+at load.
 
 ### 4.6 Enforce one limit while measuring a tighter one
 
@@ -369,6 +371,50 @@ inner-flood | rate:200/10s scope=all | reject:429 Too Many Requests
 On that node, list the sibling edge in `front-cache.client-ip.trusted-proxies` — a Frontcache
 node passes the original visitor's address on, and it is honoured only from a trusted peer, so
 without it every fragment counts against the sibling's own address instead of the visitor's.
+
+### 4.9 A client rotating addresses: count the network
+
+A client holding an IPv6 `/64` — a normal residential or cloud allocation — owns eighteen
+quintillion addresses and can send every request from a new one. Counted per address, it is
+never counted twice (§9). Since 2.16.0 a rule can count the network instead, with `key=prefix`:
+an IPv4 `/24`, an IPv6 `/64`.
+
+```
+ip-flood  | rate:100/10s             | reject:429 Too Many Requests
+net-flood | rate:1000/10s key=prefix | reject:429 Too Many Requests
+```
+
+| # | Request from | `ip-flood` count | `net-flood` count (`2001:db8:5:6::/64`) | Result |
+| --- | --- | --- | --- | --- |
+| 1 | `2001:db8:5:6::1` | 1 | 1 | 200 |
+| 2 | `2001:db8:5:6::2` | 1 | 2 | 200 |
+| … | a new address each time | 1 | … | 200 |
+| 1000 | `2001:db8:5:6::3e8` | 1 | 1000 | 200 |
+| 1001 | `2001:db8:5:6::3e9` | 1 | 1001 | **429** |
+| 1002 | `2001:db8:5:7::1` | 1 | 1 (another `/64`) | 200 |
+
+**Keep the per-address rule, and make the network's looser.** On IPv6 a `/64` is one subscriber,
+so the second rule could be as tight as the first. On IPv4 a `/24` is not: an office, a
+university or a mobile carrier's gateway puts hundreds of people behind one network, and a `/24`
+limit as tight as the per-address one refuses all of them because of one. A looser network
+rule beside the per-address one stops the rotator without touching them — and ships `dry-run`
+first, like every rule (§3, step 3), so the dry run shows which networks it would have caught.
+
+**Other widths**: `key=prefix:<v4>,<v6>` — `prefix:24,48` for a provider that hands out `/48`s,
+`prefix:16,64` for a much wider IPv4 brake. IPv4 takes 16 to 32 bits, IPv6 32 to 128.
+
+What else to know:
+
+- **`pace:` takes the same key** — `pace:2/1s key=prefix` gives a network one schedule.
+- **The 429 and the log line are as for an address rule**: `Retry-After` is the network's window,
+  and the log's `<rule>#<address>` names the address of the request that was refused, not the
+  network (§6).
+- **A plugin is told both**: the `ratelimit.exceeded` event's `clientKey` is the address that
+  crossed the limit, `keyKind` is `prefix` and `keyNetwork` the network, as CIDR.
+- **Changing a rule's key resets its counts** at the next `reload-guard-rules`, as changing its
+  limit or window does.
+- **The holds stay per address**: `delay:` and `pace:` are bounded per client address by
+  `max-held-per-client`, whatever the rule counts by.
 
 ---
 
@@ -471,7 +517,8 @@ refused with the flood, and then through the CDN. Chapter 14 does the same for s
 The reason field is `<rule>#<address>` — **the address the limiter actually counted**. It is
 recorded because the limiter's resolution (trusted proxies only) and the log's own client-IP
 column can legitimately differ, and "which address was counted?" is the first question anyone
-debugging a 429 asks. A dry-run match writes the same line shape with the reason
+debugging a 429 asks. For a `key=prefix` rule (§4.9) it is the address of the refused request,
+inside the network that was counted. A dry-run match writes the same line shape with the reason
 `search-flood:dry-run`, disposition `dry-run` and status `0`; there the address to read is the
 log's client-IP column.
 
@@ -561,11 +608,13 @@ limiter actually buys is where people get hurt.
 
 - **Distributed attacks.** Ten thousand hosts under a `100/10s` limit are permitted 100 000
   requests per 10 s. This stops one loud client, not a botnet.
-- **Address rotation, and IPv6 especially.** One address is one counter, with no subnet
-  grouping — so a shared-NAT office is never limited because of one user behind it, and a
-  client holding an IPv6 `/64` (a normal residential or cloud allocation) can send every
-  request from a different address and never be counted twice. Rotating IPv4 proxy pools do the
-  same. This is the largest known gap, and it is a deliberate trade.
+- **Address rotation across networks.** By default one address is one counter, with no subnet
+  grouping — so a shared-NAT office is never limited because of one user behind it. A client
+  rotating inside its own network — an IPv6 `/64` above all — is counted once by a rule with
+  `key=prefix` (§4.9, since 2.16.0), which closes the IPv6 half of what used to be the largest
+  known gap. What remains: a rotating proxy pool spread over many unrelated networks is still
+  many clients, each under the limit, and a `/24` limit loose enough for an office lets a
+  rotator inside it through.
 - **Slow, expensive requests.** One query per second that each cost the origin two seconds is
   invisible to a request *counter*. That is a concurrency limit, and it is what the circuit
   breakers in [resilience-command-flow.md](resilience-command-flow.md) are for.

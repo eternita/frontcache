@@ -25,12 +25,32 @@ package org.frontcache.plugin.event;
  * @param limit        requests allowed per window
  * @param windowMillis the window
  * @param uri          host + path + query of the request that crossed the limit, truncated
- * @param clientKey    the address counted; personal data, see {@link FcEvent}
+ * @param clientKey    the address of the request that crossed the limit - <b>always an address</b>, whatever the rule
+ *                     counts by (a defense plugin bans it); personal data, see {@link FcEvent}
+ * @param keyKind      what the bucket counts by (2.16.0): {@value #KEY_IP} or {@value #KEY_PREFIX}. More kinds may
+ *                     follow - a reader that does not know one goes by the address alone
+ * @param keyNetwork   the network counted, as CIDR ({@code 203.0.113.0/24}), when {@code keyKind} is
+ *                     {@value #KEY_PREFIX}; null otherwise. Personal data, as the address is
  */
 public record RateLimitExceeded(long time, String node, String site, String requestId, String bucket, String rule,
-		int limit, long windowMillis, String uri, String clientKey) implements FcEvent {
+		int limit, long windowMillis, String uri, String clientKey, String keyKind, String keyNetwork) implements FcEvent {
 
 	public static final String TYPE = "ratelimit.exceeded";
+
+	/** {@code key=ip} - the bucket counts each address. */
+	public static final String KEY_IP = "ip";
+
+	/** {@code key=prefix} - the bucket counts each network; {@code keyNetwork} names it. */
+	public static final String KEY_PREFIX = "prefix";
+
+	/**
+	 * The event as it was before 2.16.0 - a bucket counting by address. Kept so a plugin's tests (and the testkit's
+	 * sample events) that build one still compile.
+	 */
+	public RateLimitExceeded(long time, String node, String site, String requestId, String bucket, String rule, int limit,
+			long windowMillis, String uri, String clientKey) {
+		this(time, node, site, requestId, bucket, rule, limit, windowMillis, uri, clientKey, KEY_IP, null);
+	}
 
 	@Override
 	public String type() {

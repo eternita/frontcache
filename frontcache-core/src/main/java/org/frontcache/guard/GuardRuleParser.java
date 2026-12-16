@@ -17,11 +17,16 @@ package org.frontcache.guard;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
+import org.frontcache.guard.ratelimit.PaceSpec;
+import org.frontcache.guard.ratelimit.RateKey;
 import org.frontcache.guard.ratelimit.RateLimitPredicate;
+import org.frontcache.guard.ratelimit.RateLimitSpec;
 
 /**
  * Parses one line of guard-rules.conf into a {@link GuardRule}.
@@ -40,8 +45,12 @@ import org.frontcache.guard.ratelimit.RateLimitPredicate;
  *   challenge &lt;provider&gt; [else &lt;reject:...|redirect:...&gt;]
  *   delay:&lt;d&gt;[..&lt;d&gt;] =&gt; &lt;reject:...|redirect:...&gt;   (2.15.0: the answer, held - see {@link #parseDelay})
  *   delay:&lt;d&gt;[..&lt;d&gt;]                                  (2.15.0: the slow lane - held, then served)
- *   pace:&lt;n&gt;/&lt;window&gt; [burst=&lt;n&gt;] [max-wait=&lt;d&gt;] [bucket=&lt;name&gt;] [else &lt;reject:...|redirect:...&gt;]
+ *   pace:&lt;n&gt;/&lt;window&gt; [burst=&lt;n&gt;] [max-wait=&lt;d&gt;] [bucket=&lt;name&gt;] [key=&lt;key&gt;] [else &lt;reject:...|redirect:...&gt;]
  *                                                        (2.15.0: an enforced rate - see {@link #parsePace})
+ *
+ * A bucket has one key (2.16.0, {@code key=ip|prefix[:v4,v6]} on {@code rate:} and {@code pace:}): a parser is one
+ * file's, and refuses a rule naming a bucket an earlier rule of the file counts by another key - see
+ * {@link #checkBucketKey}.
  *
  * Every rejection is reported as a {@link GuardConfigException} so the caller can skip that single
  * line and keep the rest of the file working.
@@ -101,6 +110,10 @@ public class GuardRuleParser {
 
 	private final org.frontcache.bots.VisitorTypes visitorTypes;
 
+	/** bucket -> the first rule of this file counting in it, and its key: one key per bucket (2.16.0) */
+	private final Map<String, String[]> rateBucketKeys = new HashMap<String, String[]>();
+	private final Map<String, String[]> paceBucketKeys = new HashMap<String, String[]>();
+
 	public GuardRule parse(String line)
 	{
 		List<String> parts = splitFields(line);
@@ -119,7 +132,10 @@ public class GuardRuleParser {
 		bindRateLimit(predicates, name, line);
 		GuardAction action = parseAction(parts.get(2).trim(), line);
 		if (GuardAction.Type.PACE == action.getType())
+		{
 			action = resolvePace(action, predicates, name, line);
+			checkBucketKey(paceBucketKeys, "pace", action.getPace().getBucket(), action.getPace().getKey(), name, line);
+		}
 
 		boolean dryRun = false;
 		boolean onErrorAllow = false;
@@ -150,7 +166,41 @@ public class GuardRuleParser {
 			throw new GuardConfigException("'" + TRAP + "' is for a rule that answers the request - reject, redirect or"
 					+ " challenge, or a dry run of one - not a pace that serves it, in '" + line + "'");
 
-		return new GuardRule(name, predicates, action, dryRun, onErrorAllow, trap);
+		GuardRule rule = new GuardRule(name, predicates, action, dryRun, onErrorAllow, trap);
+		recordBucketKeys(rule);
+		return rule;
+	}
+
+	/**
+	 * A bucket has one key: two rules counting in one bucket by different keys would each hash its own keyspace into
+	 * the other's slots, and the registry - whose identity of a bucket includes its key - would rebuild the bucket for
+	 * every second rule bound, resetting the first's counts at every load. Refused, naming the rule that set the key.
+	 * Checked before the rule binds its bucket, so a refused line never rebuilds a live one.
+	 */
+	private static void checkBucketKey(Map<String, String[]> seen, String kind, String bucket, RateKey key, String name,
+			String line)
+	{
+		String[] first = seen.get(bucket);
+		if (null != first && !first[1].equals(key.toString()))
+			throw new GuardConfigException("rule '" + name + "' counts " + kind + " bucket '" + bucket + "' by key=" + key
+					+ ", but rule '" + first[0] + "' counts it by key=" + first[1] + ", in '" + line + "' - a bucket has one key:"
+					+ " give this rule a bucket of its own");
+	}
+
+	/** Remembers the buckets of a rule that parsed - after every check, so a refused line claims no bucket. */
+	private void recordBucketKeys(GuardRule rule)
+	{
+		for (GuardPredicate predicate : rule.getPredicates())
+			if (predicate instanceof RateLimitPredicate)
+			{
+				RateLimitSpec spec = ((RateLimitPredicate) predicate).getSpec();
+				rateBucketKeys.putIfAbsent(spec.getBucket(), new String[] { rule.getName(), spec.getKey().toString() });
+			}
+		if (GuardAction.Type.PACE == rule.getAction().getType())
+		{
+			PaceSpec pace = rule.getAction().getPace();
+			paceBucketKeys.putIfAbsent(pace.getBucket(), new String[] { rule.getName(), pace.getKey().toString() });
+		}
 	}
 
 	/**
@@ -268,6 +318,9 @@ public class GuardRuleParser {
 
 		if (null == rateLimit)
 			return;
+
+		RateLimitSpec spec = rateLimit.getSpec().withDefaultBucket(ruleName);
+		checkBucketKey(rateBucketKeys, "rate", spec.getBucket(), spec.getKey(), ruleName, line);
 
 		predicates.remove(index);
 		predicates.add(rateLimit.bind(ruleName));
@@ -464,8 +517,8 @@ public class GuardRuleParser {
 	}
 
 	/**
-	 * {@code pace:<n>/<window> [burst=<n>] [max-wait=<d>] [bucket=<name>] [else <reject|redirect>]}: an enforced rate per
-	 * client address - within it served at once, over it held for the client's turn, past {@code max-wait} (default
+	 * {@code pace:<n>/<window> [burst=<n>] [max-wait=<d>] [bucket=<name>] [key=<key>] [else <reject|redirect>]}: an
+	 * enforced rate per client address (or network, {@code key=prefix} - 2.16.0) - within it served at once, over it held for the client's turn, past {@code max-wait} (default
 	 * {@code 10s}, at most {@value GuardAction#MAX_DELAY_MILLIS} ms, for the reason a delay is) the {@code else} answer,
 	 * at once ({@code reject:429 Too Many Requests} when there is none).
 	 *
@@ -508,6 +561,7 @@ public class GuardRuleParser {
 		int burst = 0;
 		long maxWait = org.frontcache.guard.ratelimit.PaceSpec.DEFAULT_MAX_WAIT_MILLIS;
 		String bucket = null;
+		RateKey key = RateKey.ADDRESS;
 		Set<String> seen = new HashSet<String>();
 		for (int i = 1; i < tokens.length; i++)
 		{
@@ -515,7 +569,7 @@ public class GuardRuleParser {
 			int eq = token.indexOf('=');
 			if (-1 == eq)
 				throw new GuardConfigException("unknown pace attribute '" + token + "' in '" + line
-						+ "' (burst=<n>, max-wait=<d>, bucket=<name>, then else <action>)");
+						+ "' (burst=<n>, max-wait=<d>, bucket=<name>, key=<key>, then else <action>)");
 			String attribute = token.substring(0, eq).trim().toLowerCase();
 			String value = token.substring(eq + 1).trim();
 			if (!seen.add(attribute))
@@ -549,9 +603,12 @@ public class GuardRuleParser {
 					throw new GuardConfigException("bucket needs a name in '" + line + "'");
 				bucket = value;
 				break;
+			case "key":
+				key = RateKey.parse(value, line);
+				break;
 			default:
 				throw new GuardConfigException("unknown pace attribute '" + attribute + "' in '" + line
-						+ "' (burst=<n>, max-wait=<d>, bucket=<name>, then else <action>)");
+						+ "' (burst=<n>, max-wait=<d>, bucket=<name>, key=<key>, then else <action>)");
 			}
 		}
 
@@ -570,7 +627,7 @@ public class GuardRuleParser {
 		}
 
 		return GuardAction.pace(new org.frontcache.guard.ratelimit.PaceSpec(count, windowMillis, burst, maxWait, bucket,
-				null != bucket), answer);
+				null != bucket, key), answer);
 	}
 
 	/**

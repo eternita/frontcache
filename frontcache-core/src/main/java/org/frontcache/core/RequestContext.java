@@ -857,6 +857,25 @@ public class RequestContext extends ConcurrentHashMap<String, Object> {
         return getResolvedClientIP();
     }
 
+    private static final String RESOLVED_NETWORK = "resolvedNetwork/";
+
+    /**
+     * The network {@link #getResolvedClientIP()} is in, as CIDR ({@link Cidr#network}) - memoized per pair of widths, so
+     * a request counted by several {@code key=prefix} rules masks its address once per width (2.16.0).
+     *
+     * @return the network, or null when the address cannot be established
+     */
+    public String getResolvedClientNetwork(int v4Bits, int v6Bits) {
+        String memo = RESOLVED_NETWORK + v4Bits + "," + v6Bits;
+        String network = (String) get(memo);
+        if (null == network) {
+            String address = getResolvedClientIP();
+            network = (null != address) ? Cidr.network(address, v4Bits, v6Bits) : null;
+            set(memo, (null != network) ? network : RATE_LIMIT_KEY_NONE);
+        }
+        return RATE_LIMIT_KEY_NONE.equals(network) ? null : network;
+    }
+
     private static final String USER_AGENT = "userAgent";
     private static final String USER_AGENT_NONE = ""; // sentinel: read, and there was none
 

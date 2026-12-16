@@ -78,6 +78,7 @@ public class WindowLimiter {
 	private static final long NANO_BASE = System.nanoTime();
 
 	private final String bucket;
+	private final String key; // what the bucket counts by, as its rule writes it (RateKey) - part of its identity
 	private final int limit;
 	private final long windowMillis;
 	private final AtomicLongArray slots;
@@ -97,7 +98,15 @@ public class WindowLimiter {
 	 * @param slotCount number of array slots; rounded up to a power of two by the caller
 	 */
 	public WindowLimiter(String bucket, int limit, long windowMillis, int slotCount) {
+		this(bucket, RateKey.IP, limit, windowMillis, slotCount);
+	}
+
+	/**
+	 * @param key what the bucket counts by ({@link RateKey#toString()}) - a registry rebuilds a bucket whose key changed
+	 */
+	public WindowLimiter(String bucket, String key, int limit, long windowMillis, int slotCount) {
 		this.bucket = bucket;
+		this.key = key;
 		this.limit = limit;
 		this.windowMillis = windowMillis;
 		this.slots = new AtomicLongArray(slotCount);
@@ -225,6 +234,11 @@ public class WindowLimiter {
 
 	public int getLimit() {
 		return limit;
+	}
+
+	/** @return what the bucket counts by - {@code ip}, {@code prefix}, {@code prefix:22,56} */
+	public String getKey() {
+		return key;
 	}
 
 	public long getWindowMillis() {

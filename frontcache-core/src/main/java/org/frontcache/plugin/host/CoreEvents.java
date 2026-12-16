@@ -103,14 +103,20 @@ public final class CoreEvents {
 		}
 	}
 
-	/** A client crossed a bucket's limit - called once per client per window, by the rate-limit predicate. */
+	/**
+	 * A client crossed a bucket's limit - called once per client per window, by the rate-limit predicate.
+	 *
+	 * @param clientKey  the address, whatever the bucket counts by
+	 * @param keyKind    what it counts by - {@code ip}, {@code prefix}
+	 * @param keyNetwork the network counted for {@code prefix}, else null
+	 */
 	public static void rateLimitExceeded(RequestContext context, String bucket, String rule, int limit,
-			long windowMillis, String clientKey) {
+			long windowMillis, String clientKey, String keyKind, String keyNetwork) {
 		if (!FcEventBus.wants(FcEventBus.RATE_LIMIT_EXCEEDED))
 			return;
 		try {
 			FcEventBus.publish(new RateLimitExceeded(System.currentTimeMillis(), node(), site, context.getRequestId(),
-					bucket, rule, limit, windowMillis, uri(context), clientKey));
+					bucket, rule, limit, windowMillis, uri(context), clientKey, keyKind, keyNetwork));
 		} catch (RuntimeException e) {
 			// as above
 		}

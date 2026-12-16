@@ -76,7 +76,7 @@ and `#` comments are ignored.
 | `header:<name>` or `header:<name>~<regex>` | the header is present / matches. Refused on the header the node reads the TLS fingerprint from — write `ja4:` there (§4.5) |
 | `ja4:<pattern>[,…]`, `ja4:@<file>` or `ja4~<regex>` | the visitor's TLS fingerprint (JA4), as the TLS terminator forwarded it from a trusted proxy, matches — `t13d1516h2_8daaf6152771_02713d6af862`, `t12*`, `*_8daaf6152771_*`; `@lists/<file>` may change while the node runs. **With no fingerprint the rule does not match, negated or not** (§4.5, since 2.16.0) |
 | `request-type:<toplevel\|include\|include-async>` | `toplevel` is a request from a client; the others are `<fc:include>` fragments re-entering the engine |
-| `rate:<limit>/<window>` | one client IP has already sent `<limit>` requests in the current `<window>` — **§5**, and it needs one property set first |
+| `rate:<limit>/<window>` | one client IP — or, with `key=prefix`, its network — has already sent `<limit>` requests in the current `<window>` — **§5**, and it needs one property set first |
 
 Regexes are Java regexes, matched anywhere in the value (`find()` semantics) — the
 same behaviour as `dynamic-urls.conf`. Anchor with `^` when you mean "starts with".
@@ -91,7 +91,7 @@ same behaviour as `dynamic-urls.conf`. Anchor with `^` when you mean "starts wit
 | `challenge <provider> [else <reject:…\|redirect:…>]` | send the visitor to a challenge provider's page, served by a plugin under `/fc-x/` — and, when no plugin offers the provider, act as a dry run or as the `else` action (§4.2, since 2.13.0) |
 | `delay:<d> => <reject:…\|redirect:…>` | the same answer, held for `<d>` first (`5s`, `500ms`, or a range `2s..8s`, at most `20s`) — a brake on a client that waits for each answer (§4.6, since 2.15.0) |
 | `delay:<d>` | the slow lane: hold the request for `<d>`, then serve it as usual; checking goes on past the rule (§4.6, since 2.15.0) |
-| `pace:<n>/<window> [burst=<n>] [max-wait=<d>] [bucket=<name>] [else <reject:…\|redirect:…>]` | an enforced rate per client address: within it served at once, over it held for its turn, past `max-wait` the `else` (§4.7, since 2.15.0) |
+| `pace:<n>/<window> [burst=<n>] [max-wait=<d>] [bucket=<name>] [key=<ip\|prefix>] [else <reject:…\|redirect:…>]` | an enforced rate per client address (or network, `key=prefix`): within it served at once, over it held for its turn, past `max-wait` the `else` (§4.7, since 2.15.0) |
 
 A redirect target can be relative (`/login.htm`) or absolute. Absolute targets must
 point at a host you serve — see §8 if a rule is refused.
@@ -616,7 +616,7 @@ search-pace | uri~^/search\.htm ; client-ip:@bot-networks/cloud.txt          | p
 ```
 
 ```
-pace:<n>/<window> [burst=<n>] [max-wait=<d>] [bucket=<name>] [else <reject:…|redirect:…>]
+pace:<n>/<window> [burst=<n>] [max-wait=<d>] [bucket=<name>] [key=<ip|prefix[:<v4>,<v6>]>] [else <reject:…|redirect:…>]
 ```
 
 | Field | Meaning | Default |
@@ -625,6 +625,7 @@ pace:<n>/<window> [burst=<n>] [max-wait=<d>] [bucket=<name>] [else <reject:…|r
 | `burst=<n>` | requests that may arrive ahead of the rate without waiting | `0` |
 | `max-wait=<d>` | the longest a request is held for its turn (`500ms`, `5s`, at most `20s` — the reason is §4.6's) | `10s` |
 | `bucket=<name>` | rules naming the same bucket share one schedule | the rule name |
+| `key=` | what a schedule is kept for: `ip` each address, `prefix` each network — as `rate:`'s `key=` (§5.2, since 2.16.0) | `ip` |
 | `else <answer>` | what a request whose turn is past `max-wait` gets, at once — a `reject:` or a `redirect:`, never held | `reject:429 Too Many Requests` |
 
 - **A sequential client is served at exactly the rate.** Each client address has one number, when
@@ -654,7 +655,7 @@ pace:<n>/<window> [burst=<n>] [max-wait=<d>] [bucket=<name>] [else <reject:…|r
 
 The schedules are fixed slot arrays, like the rate limiter's: `front-cache.guard-rules.pace.slots`
 per bucket (§9), counted against `rate-limit.max-total-slots`. They survive `reload-guard-rules`
-unless the rate (`n` or the window) changed. Two addresses sharing a slot do not share a schedule —
+unless the rate (`n` or the window) or the key changed. Two addresses sharing a slot do not share a schedule —
 the arriving one starts from its own arrival — so undersizing lets a client wait less, never more.
 `front-cache.guard-rules.delay.enabled=false` turns every pace off: served at once, never refused.
 
@@ -665,11 +666,11 @@ the arriving one starts from its own arrival — so undersizing lets a client wa
 New in **2.8.0**. One predicate, usable in any rule, alongside every condition above:
 
 ```
-rate:<limit>/<window> [bucket=<name>] [scope=<toplevel|all>]
+rate:<limit>/<window> [bucket=<name>] [scope=<toplevel|all>] [key=<ip|prefix[:<v4>,<v6>]>]
 ```
 
-It is true once **one client IP** has sent `<limit>` requests inside the current
-`<window>`, and for every further request until the window rolls over.
+It is true once **one client IP** — or, with `key=prefix`, one network — has sent `<limit>` requests
+inside the current `<window>`, and for every further request until the window rolls over.
 
 A step-by-step walkthrough of this predicate — motivation, a worked scenario per abuse shape,
 and a five-minute version you can run locally — is in
@@ -681,6 +682,7 @@ and a five-minute version you can run locally — is in
 | `<window>` | `<n>s`, `<n>m` or `<n>h`; a bare unit means 1, so `/s` is `/1s`. Max 1h | — |
 | `bucket=<name>` | counter namespace; rules sharing a name share one counter | the rule name |
 | `scope=` | `toplevel` counts client requests only; `all` also counts includes | `toplevel` |
+| `key=` | what is counted: `ip` each address; `prefix` each network — an IPv4 `/24`, an IPv6 `/64`; `prefix:<v4>,<v6>` other widths (IPv4 16–32, IPv6 32–128). See §5.2 (since 2.16.0) | `ip` |
 
 Both numbers live in the rule, so `reload-guard-rules` changes them without a restart.
 
@@ -753,16 +755,32 @@ debugging a 429 asks.
   requests spread — so configure `limit ≈ fleet_target / N`, and re-check it when you
   resize the fleet. There is no shared counter, deliberately: a network hop on the request
   path of a component whose purpose is surviving the origin being down is a bad trade.
-- **One address is one counter.** No prefix or subnet grouping, so a shared-NAT office is
-  never limited because of one user behind it. The cost, plainly: an IPv6 client holding a
-  `/64` can rotate addresses and evade the limit, and so can a rotating IPv4 pool.
+- **One address is one counter — unless the rule says `key=prefix`.** By default there is no
+  subnet grouping, so a shared-NAT office is never limited because of one user behind it. The
+  cost, plainly: an IPv6 client holding a `/64` can rotate addresses and evade the limit, and so
+  can a rotating IPv4 pool. `key=prefix` (since 2.16.0) counts the network instead — a `/64` *is*
+  one subscriber, so on IPv6 it closes the gap outright:
+
+  ```
+  ip-flood  | rate:100/10s              | reject:429 Too Many Requests
+  net-flood | rate:1000/10s key=prefix  | reject:429 Too Many Requests
+  ```
+
+  An IPv4 `/24` is **not** one subscriber — it may be an office, or a mobile carrier's gateway
+  with thousands of people behind it. Give `key=prefix` a second, looser rule beside the
+  per-address one, as above, never instead of it. `key=prefix:<v4>,<v6>` sets other widths
+  (`prefix:24,48` for a provider handing out `/48`s). Rules sharing a `bucket=` must share its
+  key — a rule naming a bucket another rule counts by another key is refused at load. The
+  `ratelimit.exceeded` event still names the address that crossed the limit, with the network
+  beside it; the log line's `<rule>#<address>` is the address too. `delay:` and `pace:` holds
+  stay bounded per address (`max-held-per-client`), whatever the key.
 - **Includes do not spend a visitor's budget.** A page stitched from twelve `<fc:include>`
   fragments costs its visitor one request, not thirteen — that is what the default
   `scope=toplevel` is for. Use `scope=all` only on a node fronted by another Frontcache,
   which sees include traffic and nothing else.
 - **Counts survive `reload-guard-rules`.** Editing an unrelated rule during an attack does
-  not hand every attacker a fresh window. They reset on restart, and when a rule's limit or
-  window changes.
+  not hand every attacker a fresh window. They reset on restart, and when a rule's limit,
+  window or key changes.
 - **`bucket` defaults to the rule name**, so a dry-run copy of a rule measures a stricter
   limit against real traffic without disturbing the live one:
   `ip-flood-tighter | rate:50/10s | reject:429 | dry-run` beside

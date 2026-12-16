@@ -21,11 +21,12 @@ import org.frontcache.guard.GuardConfigException;
  * The parsed form of a {@code rate:} predicate, computed once at load time.
  *
  * <pre>
- *   rate:&lt;limit&gt;/&lt;window&gt; [bucket=&lt;name&gt;] [scope=&lt;toplevel|all&gt;]
+ *   rate:&lt;limit&gt;/&lt;window&gt; [bucket=&lt;name&gt;] [scope=&lt;toplevel|all&gt;] [key=&lt;ip|prefix[:v4,v6]&gt;]
  *
  *   rate:100/10s                 100 requests per 10-second slot, per IP
  *   rate:10/s                    a bare unit means 1, so this is 10 per second
  *   rate:10/1m bucket=login      shares its counter with any other rule naming bucket 'login'
+ *   rate:300/1m key=prefix       per network: an IPv4 /24, an IPv6 /64 (2.16.0, {@link RateKey})
  * </pre>
  *
  * {@code bucket} defaults to the rule name, which is resolved by the rule parser - the predicate
@@ -42,13 +43,15 @@ public class RateLimitSpec {
 	private final long windowMillis;
 	private final String bucket;       // null until the rule parser binds the rule name
 	private final boolean toplevelOnly;
+	private final RateKey key;
 	private final String source;       // the predicate exactly as written, for describe()
 
-	private RateLimitSpec(int limit, long windowMillis, String bucket, boolean toplevelOnly, String source) {
+	private RateLimitSpec(int limit, long windowMillis, String bucket, boolean toplevelOnly, RateKey key, String source) {
 		this.limit = limit;
 		this.windowMillis = windowMillis;
 		this.bucket = bucket;
 		this.toplevelOnly = toplevelOnly;
+		this.key = key;
 		this.source = source;
 	}
 
@@ -71,6 +74,7 @@ public class RateLimitSpec {
 
 		String bucket = null;
 		boolean toplevelOnly = true;
+		RateKey key = null;
 
 		for (int i = 1; i < tokens.length; i++)
 		{
@@ -102,12 +106,18 @@ public class RateLimitSpec {
 					throw new GuardConfigException("unknown scope '" + value + "' in '" + expr + "' (expected toplevel or all)");
 				break;
 
+			case "key":
+				if (null != key)
+					throw new GuardConfigException("key is repeated in '" + expr + "' - a counter has one key");
+				key = RateKey.parse(value, expr);
+				break;
+
 			default:
 				throw new GuardConfigException("unknown rate attribute '" + name + "' in '" + expr + "'");
 			}
 		}
 
-		return new RateLimitSpec(limit, windowMillis, bucket, toplevelOnly, expr);
+		return new RateLimitSpec(limit, windowMillis, bucket, toplevelOnly, (null != key) ? key : RateKey.ADDRESS, expr);
 	}
 
 	private static int parseLimit(String text, String expr)
@@ -183,7 +193,7 @@ public class RateLimitSpec {
 	 * @return a copy with the bucket resolved, called by the rule parser once the rule name is known
 	 */
 	public RateLimitSpec withDefaultBucket(String ruleName) {
-		return (null != bucket) ? this : new RateLimitSpec(limit, windowMillis, ruleName, toplevelOnly, source);
+		return (null != bucket) ? this : new RateLimitSpec(limit, windowMillis, ruleName, toplevelOnly, key, source);
 	}
 
 	public int getLimit() {
@@ -200,6 +210,11 @@ public class RateLimitSpec {
 
 	public boolean isToplevelOnly() {
 		return toplevelOnly;
+	}
+
+	/** @return what the counter counts a request by - {@link RateKey#ADDRESS} unless the predicate names a key */
+	public RateKey getKey() {
+		return key;
 	}
 
 	public String getSource() {

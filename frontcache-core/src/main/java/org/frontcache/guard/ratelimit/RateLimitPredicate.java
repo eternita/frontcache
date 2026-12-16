@@ -21,8 +21,8 @@ import org.frontcache.guard.GuardPredicate;
 import org.frontcache.plugin.host.CoreEvents;
 
 /**
- * The {@code rate:} predicate - true when this request's client IP has already used up its budget
- * for the current window.
+ * The {@code rate:} predicate - true when this request's client IP (or, with {@code key=prefix}, its network - 2.16.0,
+ * {@link RateKey}) has already used up its budget for the current window.
  *
  * <b>This is the one guard predicate with a side effect</b>, and the pipeline assumes predicates
  * have none. Four consequences, each silent when it is wrong:
@@ -99,7 +99,8 @@ public class RateLimitPredicate implements GuardPredicate {
 		if (spec.isToplevelOnly() && !FCHeaders.COMPONENT_TOPLEVEL.equals(context.getRequestType()))
 			return false;
 
-		String key = context.getRateLimitKey();
+		RateKey rateKey = spec.getKey();
+		String key = rateKey.keyOf(context);
 		if (null == key)
 			return false; // address undecidable (recycled request, unparseable header) - fail open
 
@@ -108,10 +109,11 @@ public class RateLimitPredicate implements GuardPredicate {
 		if (0 == retryMillis)
 			return false;
 
-		// once per client and window, on the request that crossed the limit - for an observing plugin only
+		// once per client and window, on the request that crossed the limit - for an observing plugin only. The client
+		// key is the ADDRESS whatever the rule counts by: the defense plugin bans it, the alerts plugin hashes it
 		if (0 != (answer & WindowLimiter.FIRST_OVER_LIMIT))
 			CoreEvents.rateLimitExceeded(context, current.getBucket(), ruleName, current.getLimit(),
-					current.getWindowMillis(), key);
+					current.getWindowMillis(), context.getRateLimitKey(), rateKey.kind(), rateKey.networkOf(context));
 
 		// carried to applyGuardAction, which turns it into Retry-After on the 429
 		context.setGuardRetryAfterSeconds((int) Math.max(1, (retryMillis + 999) / 1000));

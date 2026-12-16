@@ -169,6 +169,43 @@ public final class Cidr {
 		}
 	}
 
+	/**
+	 * The network an address is in, as CIDR - {@code 203.0.113.7} at {@code /24} is {@code 203.0.113.0/24}, an IPv6
+	 * address is masked at {@code v6Bits} and written as {@link InetAddress#getHostAddress()} writes it (the canonical
+	 * form {@link ClientIpResolver} keys by). What {@code rate: key=prefix} counts by (2.16.0).
+	 *
+	 * @param addressLiteral an address literal, parsed as {@link #parseAddress} does - never a host name
+	 * @param v4Bits         the prefix for an IPv4 address, 0-32
+	 * @param v6Bits         the prefix for an IPv6 address, 0-128
+	 * @return the network, or null when the text is not an address literal
+	 */
+	public static String network(String addressLiteral, int v4Bits, int v6Bits)
+	{
+		InetAddress address = parseAddress(addressLiteral);
+		if (null == address)
+			return null;
+
+		byte[] bytes = address.getAddress();
+		int bits = (4 == bytes.length) ? v4Bits : v6Bits;
+		if (0 > bits || bits > bytes.length * 8)
+			return null;
+
+		for (int i = 0; i < bytes.length; i++)
+		{
+			int keep = bits - i * 8;
+			if (8 <= keep)
+				continue;
+			bytes[i] = (byte) ((0 >= keep) ? 0 : bytes[i] & (0xFF << (8 - keep)));
+		}
+
+		try {
+			// from raw bytes: no lookup, and an IPv4-mapped IPv6 address was folded to IPv4 by parseAddress already
+			return InetAddress.getByAddress(bytes).getHostAddress() + "/" + bits;
+		} catch (java.net.UnknownHostException e) {
+			return null; // a byte array of another length - not reachable from a parsed address
+		}
+	}
+
 	@Override
 	public String toString() {
 		return source;

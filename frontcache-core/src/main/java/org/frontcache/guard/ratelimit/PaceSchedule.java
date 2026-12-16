@@ -58,6 +58,7 @@ public final class PaceSchedule {
 	private static final long NANO_BASE = System.nanoTime();
 
 	private final String bucket;
+	private final String key; // what the bucket schedules by (RateKey) - part of its identity
 	private final long intervalMicros;
 	private final AtomicLongArray slots;
 	private final int indexMask;
@@ -67,7 +68,16 @@ public final class PaceSchedule {
 	 * @param slotCount a power of two (the caller rounds it)
 	 */
 	public PaceSchedule(String bucket, long intervalMicros, int slotCount) {
+		this(bucket, RateKey.IP, intervalMicros, slotCount);
+	}
+
+	/**
+	 * @param key       what the bucket schedules by ({@link RateKey#toString()}) - the registry rebuilds it when it changes
+	 * @param slotCount a power of two (the caller rounds it)
+	 */
+	public PaceSchedule(String bucket, String key, long intervalMicros, int slotCount) {
 		this.bucket = bucket;
+		this.key = key;
 		this.intervalMicros = intervalMicros;
 		this.slots = new AtomicLongArray(slotCount);
 		this.indexMask = slotCount - 1;
@@ -137,6 +147,11 @@ public final class PaceSchedule {
 
 	public long getIntervalMicros() {
 		return intervalMicros;
+	}
+
+	/** @return what the bucket schedules by - {@code ip}, {@code prefix}, {@code prefix:22,56} */
+	public String getKey() {
+		return key;
 	}
 
 	public int getSlotCount() {
