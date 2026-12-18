@@ -3,7 +3,7 @@
 Notes on the console, and on the four ways to get Frontcache's numbers into software
 you already run. Current as of **2.16.0**.
 
-![Frontcache console](frontcache-console/images/console-demo.png "Frontcache console")
+![Frontcache console](../frontcache-console/images/console-demo.png "Frontcache console")
 
 ---
 
