@@ -214,6 +214,7 @@ public class FcMetricsExport {
 		bindGuardMetrics();
 		bindVisitorTypeMetrics();
 		bindTlsFingerprintMetrics();
+		bindIncludeMarkerMetrics();
 		bindJvmMetrics();
 
 		bindPluginMetrics();
@@ -857,6 +858,25 @@ public class FcMetricsExport {
 	 * a fingerprint ({@code front-cache.tls-fingerprint.header}), so a node without one exports exactly what it did;
 	 * then lifetime, like the other request counters. {@code state} is a fixed set of four.
 	 */
+	private boolean boundIncludeMarker = false;
+
+	/**
+	 * Requests that said they were a Frontcache's ({@code x-frontcache-request-id}) with no proof of it (2.17.0,
+	 * {@code IncludeMarker}) - served as a client's. A client probing for the guard bypass, or a chain whose nodes lack
+	 * the edge token: either way something to look at.
+	 */
+	private synchronized void bindIncludeMarkerMetrics()
+	{
+		if (boundIncludeMarker)
+			return;
+		boundIncludeMarker = true;
+		FunctionCounter.builder("forged.include", org.frontcache.core.IncludeMarker.class,
+					c -> org.frontcache.core.IncludeMarker.forgedCount())
+				.description("Requests carrying x-frontcache-request-id or x-frontcache-include-level with no edge token,"
+						+ " node token or include proof - served as a client's, since JVM start")
+				.register(registry);
+	}
+
 	private synchronized void bindTlsFingerprintMetrics()
 	{
 		if (boundTlsFingerprint || !org.frontcache.core.TlsFingerprint.getInstance().isConfigured())

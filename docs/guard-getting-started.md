@@ -88,6 +88,7 @@ same behaviour as `dynamic-urls.conf`. Anchor with `^` when you mean "starts wit
 | --- | --- |
 | `allow` | stop checking, let the request through — this is how you write exemptions |
 | `reject:<status> [message]` | send the status and a short plain-text body (default body: `"<status> Rejected"`) |
+| `reject:<status> @pages/<file>` | send the status and a page of your own from `conf/pages/`, carrying the request id — to a person's request; everyone else gets `"<status> Rejected"` (§4.10, since 2.17.0) |
 | `redirect:<301\|302\|303\|307\|308> <target>` | send a `Location` header, plus `Cache-Control: no-store` so nobody caches the decision |
 | `challenge <provider> [else <reject:…\|redirect:…>]` | send the visitor to a challenge provider's page, served by a plugin under `/fc-x/` — and, when no plugin offers the provider, act as a dry run or as the `else` action (§4.2, since 2.13.0) |
 | `delay:<d> => <reject:…\|redirect:…>` | the same answer, held for `<d>` first (`5s`, `500ms`, or a range `2s..8s`, at most `20s`) — a brake on a client that waits for each answer (§4.6, since 2.15.0) |
@@ -752,6 +753,67 @@ admin-outside | uri~^/admin ; !client-ip:198.51.100.0/24 | mark
   `dry-run`. `trap`, a held mark (`delay:<d> => mark`) and a mark as a challenge's or pace's `else`
   are refused: there is nothing to answer, hold or fall back to.
 
+### 4.10 A page of your own, carrying the request id: `reject:<status> @pages/<file>`
+
+A refused person sees `403 Rejected` and your support has nothing to search for. A page of your own
+can say *show this code to support* — and the code is the request id every log line of the request
+starts with (§7), so the ticket can be answered (since 2.17.0):
+
+```
+# guard-rules.conf
+listed     | client-ip:@lists/banned.txt   | reject:403 @pages/blocked.html
+api-burst  | uri~^/api/ ; rate:60/1m       | reject:429 @pages/slow-down.json
+honeypot   | uri~^/no-crawl/               | reject:404 Not Found | trap      # a trap stays plain
+```
+
+```html
+<!-- conf/pages/blocked.html -->
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Access denied</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:36em;margin:4em auto;padding:0 1em;color:#222}
+code{background:#f3f3f3;padding:.1em .3em}</style></head>
+<body><h1>We could not serve this page</h1>
+<p>Our protection refused this request. If you think that is a mistake, contact support and quote:</p>
+<p><code>${request-id}</code> &middot; ${time}</p>
+</body></html>
+```
+
+| Placeholder | Becomes |
+| --- | --- |
+| `${request-id}` | the request id — empty when the id is not of a safe shape (letters, digits, `.`, `_`, `-`, at most 64); every id a node makes is |
+| `${time}` | the answer's time, UTC, to the second: `2026-12-18T14:03:07Z` |
+| `${status}` | the rule's status |
+| `${retry-after}` | the seconds `Retry-After` carries (a `rate:` rule's); empty without one |
+| `${node}` | the node's `front-cache.id` — which node's log to search |
+
+- **The file**: under `conf/pages/`, ending in `.html` / `.htm`, `.txt` or `.json` (the extension is the
+  content type), UTF-8, at most **32 KiB** — keep it under 8: the page goes to everyone the rule refuses,
+  floods included. Every value is escaped for the page's type. Anything else in `${…}` is left as written,
+  with a WARN at load naming it.
+- **Who gets it**: a person's request — a top-level request, not `HEAD`, and for an `.html` page one whose
+  `Accept` names `text/html` (a browser's navigation). An `<fc:include>`, `fetch()`, `curl` and most
+  scanners get `"<status> Rejected"`. A `.txt` or `.json` page goes to every top-level request: it is
+  written for code. Every guard answer, page or not, carries the request id in `x-frontcache-request-id`.
+- **Self-contained**: every asset the page loads is the refused client's next request, which the same rule
+  refuses. Inline the CSS, use `data:` images; the load WARNs on a `src=`, `<link href=` or CSS `url(…)`
+  that points at your own site. An image on another host works, and tells that host who was refused.
+- **Read at load**: an edited page is served after `reload-guard-rules` (or the console's reload). The load
+  logs each page — `Guard rule 'listed': page conf/pages/blocked.html: 412 bytes, placeholders request-id,
+  time` — so you can see which version is live.
+- **A page that cannot be read never lifts the block**: missing, empty, over 32 KiB or not UTF-8, the rule
+  still refuses and answers `"<status> Rejected"`, with an ERROR at every load; `get-guard-rules` (the
+  console's Guard tab) shows it in the action, `(page unreadable: … - answering in text)`. Saving a rules
+  file through the console refuses a page the node cannot read.
+- Anywhere a reject is written: a rule's action, a held answer (`delay:2s => reject:403 @pages/blocked.html`),
+  a challenge's or a pace's `else`.
+- **Not on a trap**: a honeypot's answer should look like nothing is there — a page says the scanner was
+  caught. It is accepted, with a WARN.
+- **Not offered**: the rule's name (the request id gives it to whoever reads the log; on the page it would
+  tell the client which signal to change) and the client's address.
+- **An older node** reads `@pages/blocked.html` as the text of the body and sends it as it is — upgrade the
+  node before the rules file.
+
 ---
 
 ## 5. Rate limiting: how often, not what
@@ -964,6 +1026,12 @@ rejection long after its window ended.
   budgets on every request, which is not what anyone means by it. Both are refused at load
   with an explanatory error — write the rule around the over-limit case, and use `allow`
   rules above it for exemptions.
+- **An include is a Frontcache's, never a client's** (since 2.17.0). A rule's `rate:` counts a
+  client's own requests (`scope=toplevel`, the default) - and challenges, holds, paces, scores,
+  marks and traps skip an `<fc:include>` too. A client can no longer claim to be one by sending
+  `x-frontcache-request-id`: the node believes it only from a node of its chain (the edge token, its
+  own token, an include proof), and otherwise serves the request as the client's. In a chain of
+  nodes, set `front-cache.edge-token` on every one (security.md §5).
 
 ### 5.5 What this is not
 
@@ -1017,6 +1085,91 @@ status sent:
 ```
 2026-08-18T10:49:14,638-0600 5606c79f … direct redirected 0 -1 "127.0.0.1/whatever.htm" "160.202.254.65" fc-us-1 guest "curl/8.7.1" "ip-access" 301
 ```
+
+The second field is the **request id** — what a block page shows (§4.10) and what every guard answer
+carries in `x-frontcache-request-id`. A ticket quoting one is answered by `grep <id>
+frontcache-failed-requests.log` on each node; `${node}` on the page says which.
+
+### 7.1 "Why was this visitor refused?" — `guard-lookup`
+
+As of 2.17.0 a node remembers its own recent guard answers - every reject, redirect and challenge it sent, at once or
+held, and every challenge result - and answers for a request id or an address without a shell:
+
+```bash
+curl -H "Authorization: Bearer <your-api-key>" "http://<edge>/frontcache-io?action=guard-lookup&request-id=8e1c4b0a-…"
+curl -H "Authorization: Bearer <your-api-key>" "http://<edge>/frontcache-io?action=guard-lookup&address=203.0.113.7"
+```
+
+- **`entries`** - the answers: time, rule, disposition and status, host and **path without its query** (a query can
+  carry a token; the log keeps the whole URL), client and visitor type, user agent, whether the block page was shown.
+  By request id: the page's own answer, its includes' and its challenge results; by address: its newest 200.
+- **`addresses`** - for the address asked, or each address the id's entries name, what holds it **now**:
+  - `lists` - every list under `conf/lists/` holding it, with its owner (`plugin:<id>` from a plugin's first line,
+    else `operator`), the rules that read the list (none: the list refuses nobody), and each entry with the comment
+    line directly above it - which is where a plugin or a feeder writes why (`# until … - listed-ratelimit`);
+  - `namedBy` - every guard and `bots.conf` rule whose `client-ip:` predicate names it, as written. *Named by* is not
+    *matches*: the rule may need its other predicates too;
+  - `buckets` - every `rate:`, `cost=score:` and `pace:` bucket, with this window's count for the address, `over`, and
+    the seconds until it may pass. A bucket keyed `ip-ua` is `readable: false` (the user agent is part of the key); one
+    keyed `header:`, `cookie:` or `ja4` reads the count of the requests **without** that header, cookie or fingerprint
+    (`addressFallback`). Reading never counts;
+  - `trustedProxy` - the address is one of `front-cache.client-ip.trusted-proxies`: an answer to it refused everyone
+    behind it, and the fix is the proxy configuration (§5.1), not the rule.
+
+**An empty `entries` is not "never refused".** The journal is in memory and bounded: two rings, one for browser
+navigations (a top-level request whose `Accept` names `text/html` - the requests a person sees a block page for) and
+challenge results, one for everything else, so a flood of scripted requests cannot push a person's entry out. Each
+answer carries `coverage` - per ring its size, whether it has wrapped, and its oldest entry's time - and `since`, when
+the node started. A ticket older than that is answered by the failed-requests log. Not journaled: a dry-run match (it
+changed nothing for the visitor) and a `delay:` alone (served, only slower - the request log says `<rule>:delayed`).
+
+| property | default | |
+|---|---|---|
+| `front-cache.guard-rules.journal.navigations` | `4096` | entries of the navigations ring; `0` - off |
+| `front-cache.guard-rules.journal.other` | `4096` | entries of the other ring; `0` - off |
+
+Each entry is a few hundred bytes (path and user agent are cut at 256 and 200 characters); the defaults stay under a few
+MiB. Read at start. The lookup is a read of the management API like `get-guard-rules`, and its answer holds client
+addresses, paths and user agents - keep the management path behind the API key.
+
+**Older than the journal: `day=`.** With a request id, `day=<yyyy-MM-dd>` also searches that day's failed-requests log
+on the node - the ticket's date, in the time zone the archives are named in (the node's, unless `%d{…, <zone>}` says
+otherwise):
+
+```bash
+curl -H "Authorization: Bearer <your-api-key>" "http://<edge>/frontcache-io?action=guard-lookup&request-id=8e1c4b0a-…&day=2026-12-18"
+```
+
+The answer's **`log`** says what was read and what was found:
+
+- `state` - `searched`; `busy` (another search was running on the node - ask again); `not-searchable`, with a `reason`.
+- `files` - the day's files, oldest first: each rolled archive of the day (`.zip` and `.gz` are read; `.xz` is named
+  and not read) and the active file when its first line is not after the day - after a quiet midnight it still holds
+  the day before's last lines. Per file: its name, size, `scanned` (bytes, uncompressed), `complete`. No file at all is
+  "the node has no log of that day" - `maxHistory` deleted it, or the node did not run.
+- `scanned` / `limit` / `stopped` - a search stops at the read budget (`limit`), at 10 seconds (`time`) or at 50 lines
+  (`matches`); **nothing found in a search that stopped is not "never refused"**.
+- `entries` - the lines whose second column is the id, newest first, in the journal's shape: path without its query,
+  user agent cut at 200. `kind` is `answer` for a guard answer, `dry-run` for a dry-run match, `failed` for a fallback
+  or a failed plugin-served answer (`outcome` is its reason: `timeout`, `plugin:<id>`). The log does not say whether
+  the block page was shown (`page` is false). A line's `address` is its client-IP column, or the address its reason
+  names (`<rule>#<address>`, below) - the one the rules used.
+
+Each address the lines name is explained in `addresses`, as for the journal's. **Where the files are comes from the
+node's logging config, never from a parameter**: the logback appender of the logger `frontcache.failed-requests`
+(looked up through an `AsyncAppender`), its `File` and its rolling policy's `FileNamePattern`. The shipped
+`conf/fc-logback.xml` is searchable as it is. `not-searchable` means the config gives no day to go by: another
+logging backend, no file appender on that logger, a `FixedWindowRollingPolicy`, archives rolled weekly or monthly (or
+more often than hourly - daily, half-daily and hourly are read), a date in the archives' directory rather than their
+name.
+
+| property | default | |
+|---|---|---|
+| `front-cache.guard-rules.journal.log-scan-mib` | `512` | MiB one search may read, uncompressed; `0` - `day=` off |
+
+One search runs at a time per node, on the management request's thread. A day of a busy site's failed-requests log
+can be hundreds of MiB - the reason for the budget - and the call can take up to 10 seconds: `FrontCacheClient`'s
+`guardLookup(id, null, day)` waits that long, where every other call gives up after 5 seconds.
 
 For a **rate rule** the reason field carries the address that was counted, as
 `<rule>#<address>` — `"ip-flood#203.0.113.7"` — because the limiter's resolved address

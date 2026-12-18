@@ -592,6 +592,15 @@ public abstract class IncludeProcessorBase implements IncludeProcessor {
  		if (isLoopbackOriginFetch(context))
  			requestHeaders.put(FCHeaders.X_FRONTCACHE_DYNAMIC_REQUEST, Arrays.asList(new String[]{"true"}));
 
+ 		// Edge mode fetches through the CDN, where the edge token must never go: the node that answers believes this is
+ 		// an include only with a proof of it (IncludeMarker, 2.17.0) - an HMAC of the request id, good for a minute
+ 		if (INCLUDE_FETCH_TARGET_EDGE.equals(includeFetchTarget))
+ 		{
+ 			String proof = org.frontcache.core.IncludeMarker.proof(context.getRequestId(), System.currentTimeMillis() / 1000);
+ 			if (null != proof)
+ 				requestHeaders.put(FCHeaders.X_FRONTCACHE_INCLUDE_PROOF, Arrays.asList(new String[]{proof}));
+ 		}
+
  		WebResponse outWebResponse =  FCUtils.includeDynamicCallHttpClient(fetchURL, requestHeaders, client, context);
 
  		// A combined batch's ENVELOPE is not an include leg and gets neither of the two below. It is

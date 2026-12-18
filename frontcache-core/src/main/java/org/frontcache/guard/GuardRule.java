@@ -262,7 +262,45 @@ public class GuardRule {
 	 * @return flat, JSON-friendly snapshot of this rule for the management API and the console
 	 */
 	public GuardRuleEntry toEntry() {
-		return new GuardRuleEntry(name, getCondition(), action.toString(), dryRun, getHits());
+		return new GuardRuleEntry(name, getCondition(), action.toString() + pageProblems(), dryRun, getHits());
+	}
+
+	/**
+	 * @return the pages this rule may answer with ({@code reject:<status> @pages/<file>}): its own action's, and its
+	 *         challenge's or pace's {@code else}'s - empty for most rules
+	 */
+	public List<GuardPage> getPages()
+	{
+		List<GuardPage> pages = new java.util.ArrayList<GuardPage>(1);
+		if (null != action.getPage())
+			pages.add(action.getPage());
+		GuardAction otherwise = action.getOtherwise();
+		if (null != otherwise && null != otherwise.getPage())
+			pages.add(otherwise.getPage());
+		return pages;
+	}
+
+	/**
+	 * Reads this rule's pages - the engine's, at load, as it binds the counters; a file parsed to be checked reads them
+	 * only when asked ({@code GuardRuleEngine.validate}).
+	 */
+	public void loadPages()
+	{
+		for (GuardPage page : getPages())
+			page.load();
+	}
+
+	/**
+	 * What get-guard-rules says of a page that cannot be read - in the action's text, which every console renders: a
+	 * field of its own would fail an older console's reading of the whole answer.
+	 */
+	private String pageProblems()
+	{
+		StringBuilder sb = new StringBuilder();
+		for (GuardPage page : getPages())
+			if (null != page.getProblem())
+				sb.append(" (page unreadable: ").append(page.getProblem()).append(" - answering in text)");
+		return sb.toString();
 	}
 
 	@Override

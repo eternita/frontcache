@@ -141,6 +141,7 @@ public class GuardRuleEngine {
 		warnOnMissingExemptions();
 		warnOnRateLimitWithoutTrustedProxies();
 		warnOnUnreadScores();
+		reportPages();
 		checkChallengeProviders();
 		checkPluginPredicates();
 
@@ -158,6 +159,34 @@ public class GuardRuleEngine {
 			if (rule.isLogNameRewritten())
 				logger.warn("Guard rule '" + rule.getName() + "' is written as '" + rule.getLogName()
 						+ "' in the request log's guard column - a name without white space, '\"', ',' or '\\' reads the same in both");
+	}
+
+	/**
+	 * The pages the rules answer with (2.17.0, {@link GuardPage}), read as the rules were loaded: one INFO line for each
+	 * page served - its size and placeholders, which says which version of an edited page is live - an ERROR for one
+	 * that cannot be read (the rule still refuses, in text; a load problem, as a skipped line is), a WARN for what a page
+	 * holds that will not work, and for a trap that answers with one.
+	 */
+	private void reportPages()
+	{
+		for (GuardRule rule : this.rules)
+			for (GuardPage page : rule.getPages())
+			{
+				if (null != page.getProblem())
+				{
+					String problem = "Guard rule '" + rule.getName() + "': page " + page.getProblem()
+							+ " - the rule refuses as written, answering in text";
+					logger.error(problem);
+					loadProblems.add(GUARD_RULES_CONFIG_FILE + ": " + problem);
+					continue;
+				}
+				logger.info("Guard rule '" + rule.getName() + "': page " + page.describeLoaded());
+				for (String warning : page.getWarnings())
+					logger.warn("Guard rule '" + rule.getName() + "': " + warning);
+				if (rule.isTrap())
+					logger.warn("Guard rule '" + rule.getName() + "' is a trap answering with " + page + " - a trap's answer"
+							+ " should look like nothing is there; a page tells the scanner it was caught");
+			}
 	}
 
 	/**
@@ -322,6 +351,12 @@ public class GuardRuleEngine {
 				checkNoSelfRedirect(rule);
 				for (String refusal : pluginPredicateRefusals(rule.getPredicates()))
 					errors.add("line " + (i + 1) + ": " + refusal);
+				// a page the node cannot read is refused where an operator is looking - loaded, the rule would answer in
+				// text (GuardPage)
+				rule.loadPages();
+				for (GuardPage page : rule.getPages())
+					if (null != page.getProblem())
+						errors.add("line " + (i + 1) + ": page " + page.getProblem());
 			} catch (GuardConfigException e) {
 				errors.add("line " + (i + 1) + ": " + e.getMessage());
 			}
@@ -403,6 +438,8 @@ public class GuardRuleEngine {
 					// counters are bound here, not by the parser: validate() and the portal parse a file to check it, and
 					// binding there would rebuild a live bucket the candidate file changes
 					rule.bindCounters();
+					// read here for the same reason: a parse to check a file reads only what it is asked to
+					rule.loadPages();
 					loaded.add(rule);
 				} catch (GuardConfigException e) {
 					// one bad line must not cost the whole file

@@ -86,6 +86,8 @@ public class FC_ThroughCache_HttpClient extends FcCommand<WebResponse> {
 			// page misses, include misses and a filter-mode node's own include fetch all come through
 			// here - see EdgeToken, which sends it to the origin host only
 			EdgeToken.stamp(httpRequest, httpHost.getHostName());
+			// this process's own token: a filter-mode node's include fetch comes back to it (IncludeMarker)
+			org.frontcache.core.IncludeMarker.stamp(httpRequest, httpHost.getHostName());
 
 			// executeOpen(), not execute(): the execute() overload returning an open response is
 			// deprecated in 5.3 and this one is its replacement.

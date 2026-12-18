@@ -192,6 +192,11 @@ public class GuardPredicateFactory {
 				return delegate.readsScore();
 			}
 
+			@Override
+			public boolean namesAddress(String address) {
+				return delegate.namesAddress(address);
+			}
+
 			// a negated ja4 predicate exempts the requests whose stack is NOT a listed one - not anyone's to claim
 		};
 	}
@@ -299,12 +304,12 @@ public class GuardPredicateFactory {
 				// a list under conf/lists/: read through LiveLists, so a plugin's writeList reaches this rule at once
 				checkConfPath(arg.substring(1).trim(), expr);
 				final LiveLists.LiveList list = LiveLists.addresses(arg.substring(1).trim(), expr);
-				return simplePredicate(expr, ctx -> list.contains(ctx.getResolvedClientIP()));
+				return addressPredicate(expr, list::contains, ctx -> list.contains(ctx.getResolvedClientIP()));
 			}
 
 			// indexed: the address is parsed once and looked up, not compared with every block of an @file
 			final CidrSet blocks = CidrSet.of(parseClientIpArgument(arg, expr));
-			return simplePredicate(expr, ctx -> {
+			return addressPredicate(expr, blocks::contains, ctx -> {
 				// Resolved through ClientIpResolver, NOT FCUtils.getClientIP(): the latter believes
 				// thirteen client-supplied headers, so a client could put itself inside any block
 				// named here just by sending one.
@@ -753,6 +758,27 @@ public class GuardPredicateFactory {
 			@Override
 			public String describe() {
 				return described;
+			}
+		};
+	}
+
+	/** A {@code client-ip:} predicate - one that can say whether its blocks hold an address ({@link GuardPredicate#namesAddress}). */
+	private static GuardPredicate addressPredicate(String described, java.util.function.Predicate<String> holds, ContextTest test)
+	{
+		return new GuardPredicate() {
+			@Override
+			public boolean test(RequestContext context) {
+				return test.test(context);
+			}
+
+			@Override
+			public String describe() {
+				return described;
+			}
+
+			@Override
+			public boolean namesAddress(String address) {
+				return null != address && holds.test(address);
 			}
 		};
 	}

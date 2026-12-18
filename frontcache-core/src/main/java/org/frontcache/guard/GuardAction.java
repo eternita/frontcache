@@ -106,6 +106,7 @@ public class GuardAction {
 	private volatile PaceSchedule paceSchedule; // PACE only: bound by the engine at load; null - paces nothing
 	private final String scoreName;           // SCORE only
 	private final int weight;                 // SCORE only: non-zero, -MAX_SCORE_WEIGHT..MAX_SCORE_WEIGHT
+	private final GuardPage page;             // REJECT only, may be null: {@code @pages/<file>} - the body is then its text fallback
 
 	private GuardAction(Type type, int status, String body, String target, String provider, GuardAction otherwise,
 			long delayMinMillis, long delayMaxMillis, PaceSpec pace) {
@@ -114,6 +115,12 @@ public class GuardAction {
 
 	private GuardAction(Type type, int status, String body, String target, String provider, GuardAction otherwise,
 			long delayMinMillis, long delayMaxMillis, PaceSpec pace, String scoreName, int weight) {
+		this(type, status, body, target, provider, otherwise, delayMinMillis, delayMaxMillis, pace, scoreName, weight, null);
+	}
+
+	private GuardAction(Type type, int status, String body, String target, String provider, GuardAction otherwise,
+			long delayMinMillis, long delayMaxMillis, PaceSpec pace, String scoreName, int weight, GuardPage page) {
+		this.page = page;
 		this.scoreName = scoreName;
 		this.weight = weight;
 		this.type = type;
@@ -129,6 +136,14 @@ public class GuardAction {
 
 	public static GuardAction reject(int status, String body) {
 		return new GuardAction(Type.REJECT, status, body, null, null, null, 0, 0, null);
+	}
+
+	/**
+	 * {@code reject:<status> @pages/<file>} (2.17.0): the page answers a person's request, {@code body} every other one -
+	 * and every request while the page cannot be read ({@link GuardPage}).
+	 */
+	public static GuardAction reject(int status, String body, GuardPage page) {
+		return new GuardAction(Type.REJECT, status, body, null, null, null, 0, 0, null, null, 0, page);
 	}
 
 	public static GuardAction redirect(int status, String target) {
@@ -163,7 +178,7 @@ public class GuardAction {
 		if (Type.REJECT != type && Type.REDIRECT != type)
 			throw new IllegalArgumentException("only a reject or a redirect may be held, not " + this);
 		checkDelay(minMillis, maxMillis);
-		return new GuardAction(type, status, body, target, provider, otherwise, minMillis, maxMillis, null);
+		return new GuardAction(type, status, body, target, provider, otherwise, minMillis, maxMillis, null, null, 0, page);
 	}
 
 	/**
@@ -278,6 +293,11 @@ public class GuardAction {
 
 	public String getBody() {
 		return body;
+	}
+
+	/** @return a reject's page ({@code @pages/<file>}), or null - the body is the whole answer */
+	public GuardPage getPage() {
+		return page;
 	}
 
 	/**
@@ -509,7 +529,7 @@ public class GuardAction {
 		switch (type)
 		{
 		case REJECT:
-			return "reject:" + status;
+			return "reject:" + status + ((null != page) ? " " + page : "");
 		case REDIRECT:
 			return "redirect:" + status + " " + target;
 		case CHALLENGE:

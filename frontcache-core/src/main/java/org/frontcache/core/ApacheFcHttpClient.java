@@ -90,6 +90,7 @@ public class ApacheFcHttpClient implements FcHttpClient {
 			// enforcing edge-token would otherwise refuse it. Any other host gets nothing - see
 			// EdgeToken.stamp.
 			EdgeToken.stamp(httpRequest, httpHost.getHostName());
+			IncludeMarker.stamp(httpRequest, httpHost.getHostName());
 
 			// executeOpen(), not execute(): the execute() overload returning an open response is
 			// deprecated in 5.3, executeOpen() is its non-deprecated replacement. Same everywhere in

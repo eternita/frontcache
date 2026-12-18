@@ -29,6 +29,8 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.text.DateFormat;
 import java.text.SimpleDateFormat;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
@@ -56,9 +58,15 @@ import org.frontcache.cache.CacheStats;
 import org.frontcache.core.FCHeaders;
 import org.frontcache.core.FcNodeStats;
 import org.frontcache.core.ApiKey;
+import org.frontcache.core.ClientIpResolver;
 import org.frontcache.core.WebResponse;
+import org.frontcache.guard.GuardJournal;
+import org.frontcache.guard.GuardJournalEntry;
+import org.frontcache.guard.GuardLogSearch;
+import org.frontcache.guard.GuardLookup;
 import org.frontcache.guard.GuardRule;
 import org.frontcache.guard.GuardRuleEntry;
+import org.frontcache.guard.LiveLists;
 import org.frontcache.plugin.ManagementAction;
 import org.frontcache.plugin.ManagementRequest;
 import org.frontcache.plugin.event.CacheInvalidated;
@@ -223,6 +231,10 @@ public class FrontCacheIOServlet extends HttpServlet {
 
 		case FrontcacheAction.GET_GUARD_CONFIG:
 			aResponse = getGuardConfig(request);
+			break;
+
+		case FrontcacheAction.GUARD_LOOKUP:
+			aResponse = guardLookup(request);
 			break;
 
 		case FrontcacheAction.RELOAD_GUARD_RULES:
@@ -765,6 +777,109 @@ public class FrontCacheIOServlet extends HttpServlet {
 		aResponse.setGuardRules(guardRules);
 
 		return aResponse;
+	}
+
+	/**
+	 * {@code guard-lookup} (2.17.0): {@code request-id=<id>} - the journal's entries of that id and what holds
+	 * each address they name; {@code address=<ip>} - the journal's entries of that address and what holds it. Exactly one
+	 * of the two. A request id of another shape than a node makes is refused, never searched; an address is an address,
+	 * never a block (the console's Defense screen finds blocks).
+	 *
+	 * <p>{@code day=<yyyy-MM-dd>}, with a request id only, also searches that day's failed-requests log on the node
+	 * ({@link GuardLogSearch}, bounded and one at a time) - the files are the node's logging config's, never a
+	 * parameter's - and explains the addresses its lines name as well.
+	 */
+	private ActionResponse guardLookup(HttpServletRequest req)
+	{
+		GuardLookupActionResponse aResponse = new GuardLookupActionResponse();
+		aResponse.setNode(FCConfig.getProperty(FCConfig.FRONTCACHE_ID_KEY));
+
+		String requestId = trimmed(req.getParameter("request-id"));
+		String address = trimmed(req.getParameter("address"));
+		String dayText = trimmed(req.getParameter("day"));
+		if ((null == requestId) == (null == address))
+			return lookupError(aResponse, "give exactly one of 'request-id' and 'address'");
+		LocalDate day = null;
+		if (null != dayText)
+		{
+			if (null == requestId)
+				return lookupError(aResponse, "'day' searches the failed-requests log for a request id - give it with 'request-id'");
+			day = day(dayText);
+			if (null == day)
+				return lookupError(aResponse, "'day' is not a day - yyyy-MM-dd");
+		}
+
+		List<String> addresses = new ArrayList<String>();
+		if (null != requestId)
+		{
+			if (!GuardLookup.isRequestId(requestId))
+				return lookupError(aResponse, "'request-id' is not a request id - [A-Za-z0-9._-], at most 64 characters");
+			aResponse.setQuery(GuardLookupActionResponse.BY_REQUEST_ID);
+			aResponse.setValue(requestId);
+			aResponse.setEntries(GuardJournal.byRequestId(requestId, GuardLookup.MAX_BY_REQUEST_ID));
+			for (GuardJournalEntry entry : aResponse.getEntries())
+				if (null != entry.address() && !addresses.contains(entry.address()) && addresses.size() < GuardLookup.MAX_ADDRESSES)
+					addresses.add(entry.address());
+			if (null != day)
+			{
+				aResponse.setLog(GuardLogSearch.search(requestId, day));
+				// a log line's address is as the log wrote it - explained only when it is one address
+				for (GuardJournalEntry entry : aResponse.getLog().entries())
+				{
+					String logged = GuardLookup.canonical(entry.address());
+					if (null != logged && !addresses.contains(logged) && addresses.size() < GuardLookup.MAX_ADDRESSES)
+						addresses.add(logged);
+				}
+			}
+		} else {
+			String canonical = GuardLookup.canonical(address);
+			if (null == canonical)
+				return lookupError(aResponse, "'address' is not an IP address");
+			aResponse.setQuery(GuardLookupActionResponse.BY_ADDRESS);
+			aResponse.setValue(canonical);
+			aResponse.setEntries(GuardJournal.byAddress(canonical, GuardLookup.MAX_BY_ADDRESS));
+			addresses.add(canonical);
+		}
+
+		aResponse.setSince(GuardJournal.since());
+		aResponse.setFailed(GuardJournal.failed());
+		aResponse.setCoverage(GuardJournal.coverage());
+
+		List<GuardRule> guardRules = FrontCacheEngine.getFrontCache().getGuardRuleEngine().getRules();
+		List<BotRule> botRules = BotClassifier.getInstance().getRules();
+		File lists = FCConfig.getWritableConfigFile(LiveLists.DIRECTORY);
+		List<GuardLookup.AddressFacts> facts = new ArrayList<GuardLookup.AddressFacts>();
+		for (String each : addresses)
+			facts.add(GuardLookup.facts(each, guardRules, botRules, lists, ClientIpResolver.getInstance()));
+		aResponse.setAddresses(facts);
+		return aResponse;
+	}
+
+	/** {@code yyyy-MM-dd}, a real day - else null. */
+	private static LocalDate day(String text)
+	{
+		if (!text.matches("\\d{4}-\\d{2}-\\d{2}"))
+			return null;
+		try {
+			return LocalDate.parse(text);
+		} catch (DateTimeParseException e) {
+			return null;
+		}
+	}
+
+	private static ActionResponse lookupError(GuardLookupActionResponse aResponse, String description)
+	{
+		aResponse.setResponseStatus(ActionResponse.RESPONSE_STATUS_ERROR);
+		aResponse.setErrorDescription(description);
+		return aResponse;
+	}
+
+	private static String trimmed(String value)
+	{
+		if (null == value)
+			return null;
+		String trimmed = value.trim();
+		return trimmed.isEmpty() ? null : trimmed;
 	}
 
 	/**

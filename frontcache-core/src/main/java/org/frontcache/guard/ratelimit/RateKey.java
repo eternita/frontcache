@@ -268,6 +268,44 @@ public final class RateKey {
 		}
 	}
 
+	/**
+	 * The key an address alone is counted by - the {@code guard-lookup} management action's (2.17.0), which has
+	 * an address and no request. {@code ip}: the address; {@code prefix}: its network at this key's widths;
+	 * {@code header:}, {@code cookie:} and {@code ja4}: the address too - what a request WITHOUT the header, cookie or
+	 * fingerprint is counted by ({@link #isAddressFallback}); {@code ip-ua}: null, the user agent is part of the key.
+	 *
+	 * @param address a canonical address ({@code InetAddress.getHostAddress()}, as the resolver writes it)
+	 * @return the string {@link WindowLimiter#hash} takes with the bucket, or null when an address alone is no key
+	 */
+	public String keyOfAddress(String address)
+	{
+		if (null == address)
+			return null;
+		switch (kind)
+		{
+		case IP:
+		case HEADER:
+		case COOKIE:
+		case JA4:
+			return address;
+		case PREFIX:
+		{
+			String network = org.frontcache.core.Cidr.network(address, v4Bits, v6Bits);
+			return (null != network) ? "p|" + network : null;
+		}
+		default:
+			return null;
+		}
+	}
+
+	/**
+	 * @return true for the kinds whose {@link #keyOfAddress} is only the fallback - the count of the requests that did not
+	 *         carry the header, cookie or fingerprint the key names
+	 */
+	public boolean isAddressFallback() {
+		return HEADER.equals(kind) || COOKIE.equals(kind) || JA4.equals(kind);
+	}
+
 	/** @return the network counted, as CIDR, for {@code prefix}; null for every other kind */
 	public String networkOf(RequestContext context) {
 		return PREFIX.equals(kind) ? context.getResolvedClientNetwork(v4Bits, v6Bits) : null;

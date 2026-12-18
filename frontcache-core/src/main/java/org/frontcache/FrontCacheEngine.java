@@ -71,10 +71,13 @@ import org.frontcache.cache.CacheProcessor;
 import org.frontcache.core.ClientIpResolver;
 import org.frontcache.core.EdgeToken;
 import org.frontcache.core.FCHeaders;
+import org.frontcache.core.IncludeMarker;
 import org.frontcache.guard.GuardAction;
 import org.frontcache.guard.GuardHold;
+import org.frontcache.guard.GuardJournal;
 import org.frontcache.guard.GuardMarks;
 import org.frontcache.guard.GuardOutcome;
+import org.frontcache.guard.GuardPage;
 import org.frontcache.guard.GuardRule;
 import org.frontcache.guard.GuardRuleEngine;
 import org.frontcache.guard.GuardScores;
@@ -568,6 +571,8 @@ public class FrontCacheEngine {
 		loadPublicIdentityConfig();
 
 		EdgeToken.logConfiguration(logger);
+		IncludeMarker.logConfiguration(logger, org.frontcache.include.IncludeProcessorBase.INCLUDE_FETCH_TARGET_EDGE
+				.equalsIgnoreCase(FCConfig.getProperty(org.frontcache.include.IncludeProcessorBase.INCLUDE_FETCH_TARGET_PROPERTY, "").trim()));
 
 		return;
 	}
@@ -1175,10 +1180,30 @@ public class FrontCacheEngine {
             context.setLogToHTTPHeaders();
         }
 
+        // Did this come from a Frontcache of the same chain? Before the request is classified - the edge token is one of
+        // the proofs an include marker needs - and before the guard rules, whose edge-token predicate reads it, on the
+        // request thread, while the header is still readable.
+        boolean edgeTokenValid = EdgeToken.isValid(servletRequest);
+        context.setEdgeTokenValid(edgeTokenValid);
+
         String requestId = servletRequest.getHeader(FCHeaders.X_FRONTCACHE_REQUEST_ID);
         String requestType = FCHeaders.COMPONENT_INCLUDE;
 
         String includeLevelStr = servletRequest.getHeader(FCHeaders.X_FRONTCACHE_INCLUDE_LEVEL);
+
+        // 2.17.0: the marker makes a request an include, which the guard does not challenge, count, hold, score, mark or
+        // trap - so it is believed only with proof a Frontcache sent it (IncludeMarker). A client's copy is a top-level
+        // request with an id of ours: its own is never adopted, so it is never echoed as if a node had made it.
+        if ((null != requestId || null != includeLevelStr) && !IncludeMarker.isBelieved(servletRequest, edgeTokenValid))
+        {
+            IncludeMarker.forged();
+            if (logger.isDebugEnabled())
+                logger.debug("Not believed: " + FCHeaders.X_FRONTCACHE_REQUEST_ID + " / " + FCHeaders.X_FRONTCACHE_INCLUDE_LEVEL
+                        + " from " + servletRequest.getRemoteAddr() + " with no edge token, node token or include proof"
+                        + " - served as a client's request (" + IncludeMarker.MODE_PROPERTY + ")");
+            requestId = null;
+            includeLevelStr = null;
+        }
 
         if (null == requestId)
         {
@@ -1209,10 +1234,6 @@ public class FrontCacheEngine {
 
         context.setRequestId(requestId);
         context.setRequestType(requestType);
-
-        // Did this come from a Frontcache of the same chain? Before the guard rules, whose edge-token
-        // predicate reads it, and on the request thread, while the header is still readable.
-        context.setEdgeTokenValid(EdgeToken.isValid(servletRequest));
 
         // Resolved here, on the request thread, for two reasons: it is a 13-header scan that every log
         // line and the origin call would otherwise repeat, and it is the only point at which the answer
@@ -1409,6 +1430,7 @@ public class FrontCacheEngine {
 		GuardAction action = outcome.getAction();
 		HttpServletResponse servletResponse = context.getResponse();
 		int status = action.getStatus();
+		boolean pageShown = false;
 
 		try {
 			servletResponse.setStatus(status);
@@ -1425,12 +1447,29 @@ public class FrontCacheEngine {
 			if (0 < retryAfterSeconds)
 				servletResponse.setHeader(FCHeaders.RETRY_AFTER, Integer.toString(retryAfterSeconds));
 
+			// Every response this node serves names its request id - the guard's own answers too, which until 2.17.0 were
+			// the one response without it, and the one support asks about (ideas O9)
+			servletResponse.setHeader(FCHeaders.X_FRONTCACHE_REQUEST_ID, context.getRequestId());
+
 			if (GuardAction.Type.REDIRECT == action.getType() || GuardAction.Type.CHALLENGE == action.getType())
 			{
 				servletResponse.setHeader("Location", outcome.getResolvedTarget());
 			} else {
-				servletResponse.setContentType("text/plain; charset=UTF-8");
-				servletResponse.getWriter().write(action.getBody());
+				// reject:<status> @pages/<file>: the page for a person's request, read at load; null - the text body, as
+				// for an include, a request not asking for HTML, or a page that cannot be read (GuardPage)
+				GuardPage page = action.getPage();
+				String rendered = (null != page) ? page.render(context, status) : null;
+				if (null != rendered)
+				{
+					pageShown = true;
+					servletResponse.setContentType(page.getKind().contentType());
+					servletResponse.setHeader("X-Content-Type-Options", "nosniff");
+					servletResponse.setContentLength(rendered.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
+					servletResponse.getWriter().write(rendered);
+				} else {
+					servletResponse.setContentType("text/plain; charset=UTF-8");
+					servletResponse.getWriter().write(action.getBody());
+				}
 			}
 		} catch (Exception e) {
 			logger.debug("Error writing guard rule '" + rule.getName() + "' response (" + status + "): " + e);
@@ -1438,6 +1477,8 @@ public class FrontCacheEngine {
 
 		// the request ends here, so this is its request-log line too
 		logGuardAction(context, rule.logReason(context, false), status, action.getDisposition(), true, heldMillis);
+		// what guard-lookup reads (2.17.0): the node's own memory of its recent answers - never part of this one
+		GuardJournal.answer(context, rule, action, status, heldMillis, pageShown);
 		// after the response is written (after the hold, too): an observing plugin learns of it, it never takes part in it
 		CoreEvents.guardMatched(context, rule, action.getDisposition(), status, heldMillis);
 		if (GuardAction.Type.CHALLENGE == action.getType())

@@ -164,6 +164,10 @@ public class FCHeaders {
      * sends its own value or none, so a client's copy is never relayed onward by us.
      */
     public static final String X_FRONTCACHE_EDGE_TOKEN = "x-frontcache-edge-token";
+    /** A node's own origin calls, proven with its per-process token ({@link IncludeMarker}, 2.17.0) - never relayed. */
+    public static final String X_FRONTCACHE_SELF = "x-frontcache-self";
+    /** An edge-mode include fetch's proof: an HMAC of its request id with the edge token ({@link IncludeMarker}, 2.17.0). */
+    public static final String X_FRONTCACHE_INCLUDE_PROOF = "x-frontcache-include-proof";
 
     // Standard forwarding headers. X_FORWARDED_PROTO is READ (from a trusted peer only - see
     // ClientIpResolver.isTrustedPeer) to recover the scheme the client actually used, which a
