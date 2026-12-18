@@ -202,6 +202,8 @@ all four into Elasticsearch + Kibana with ready-made dashboards.
 - Pick a topology — filter, standalone proxy, or GSLB multi-region:
   [deployment-usecases.md](deployment-usecases.md)
 - Install it: [install-guide.md](install-guide.md)
+- How the guard in front of the cache decides what a request gets:
+  [security-concept.md](security-concept.md)
 - Reject bad traffic at the edge, and rate-limit one loud client:
   [guard-getting-started.md](guard-getting-started.md)
 - Stop fragmenting from multiplying origin work: [include-combining.md](include-combining.md)
@@ -212,6 +214,7 @@ all four into Elasticsearch + Kibana with ready-made dashboards.
 
 ---
 
+Security: [security-concept.md](security-concept.md) ·
 Topologies: [deployment-usecases.md](deployment-usecases.md) ·
 Install: [install-guide.md](install-guide.md) ·
 Licensing: <https://www.eternita.co/frontcache.html>

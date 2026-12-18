@@ -1,6 +1,6 @@
 # Include combining — N fragments, one origin call
 
-Concepts: [concept.md](concept.md) · Includes: [concept.md §6](concept.md#6-fragments-and-includes) ·
+Concepts: [cache-concept.md](cache-concept.md) · Includes: [cache-concept.md §6](cache-concept.md#6-fragments-and-includes) ·
 JSP tags: [jsp-tags.md](jsp-tags.md)
 
 New in **2.8.0**.
@@ -387,7 +387,7 @@ channel ships.
 | `…concurrent.combine.unsupported-ttl` | `60000` | How long "this origin has no combine handler" is remembered, per endpoint, in ms |
 
 Combining requires the default `ConcurrentIncludeProcessor`
-([concept.md §3](concept.md#3-inside-the-engine)).
+([cache-concept.md §3](cache-concept.md#3-inside-the-engine)).
 
 ---
 
@@ -426,7 +426,7 @@ the whole point, and it is the number that should not move when you add fragment
 
 ---
 
-Concepts: [concept.md](concept.md) ·
+Concepts: [cache-concept.md](cache-concept.md) ·
 JSP tags: [jsp-tags.md](jsp-tags.md) ·
 Headers: [http-headers.md](http-headers.md) ·
 Licensing: <https://www.eternita.co/frontcache.html>

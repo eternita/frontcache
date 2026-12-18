@@ -143,7 +143,7 @@ body.render .stage{width:100vw;height:100vh;display:block}
   <p class="tag">7 scenes · 5:30 · click through it, or press play</p>
   <div class="right">
     <a href="../value.md">The measured payoff</a>
-    <a href="../concept.md">Concepts</a>
+    <a href="../cache-concept.md">Concepts</a>
     <a href="https://github.com/eternita/frontcache">Repository</a>
   </div>
 </header>
@@ -355,7 +355,7 @@ SCENES.push({
   lands:"Frontcache sits in front of your app and answers most requests <em>before your app runs</em>.",
   sources:[
     ["The 41.3 ms → 1.6 ms A/B, and how it was measured", "../value.md"],
-    ["What is in the request path, lane by lane", "../concept.md"],
+    ["What is in the request path, lane by lane", "../cache-concept.md"],
     ["The request lifecycle as a diagram", "../diagrams/02-request-lifecycle.svg"]
   ],
   build(root){
@@ -462,7 +462,7 @@ SCENES.push({
   num:2, name:"A page is fragments", dur:50, interactive:true,
   lands:"One dynamic fragment does not make the page uncacheable. It makes <em>one tile amber</em>.",
   sources:[
-    ["Fragments and includes — the attribute table", "../concept.md"],
+    ["Fragments and includes — the attribute table", "../cache-concept.md"],
     ["The header contract, in any language", "../http-headers.md"],
     ["fc:include and fc:component as JSP tags", "../jsp-tags.md"]
   ],
@@ -616,7 +616,7 @@ SCENES.push({
   lands:"The second request is a <em>different physical event</em> from the first — and the thousandth is a third one.",
   sources:[
     ["The request lifecycle, decision by decision", "../diagrams/02-request-lifecycle.svg"],
-    ["Cache levels and soft refresh (x-frontcache-component-*)", "../concept.md"],
+    ["Cache levels and soft refresh (x-frontcache-component-*)", "../cache-concept.md"],
     ["Where the 41.3 → 1.6 ms median comes from", "../value.md"]
   ],
   build(root){
@@ -822,7 +822,7 @@ SCENES.push({
   num:4, name:"Invalidation", dur:40, interactive:true,
   lands:"A content change clears exactly what it touched — <em>everywhere it appears</em>, in one call.",
   sources:[
-    ["Invalidation by URL and by tag", "../concept.md"],
+    ["Invalidation by URL and by tag", "../cache-concept.md"],
     ["Invalidating one node and a whole cluster", "../deployment-usecases.md"],
     ["The site key, and the blast radius of filter=*", "../security.md"]
   ],

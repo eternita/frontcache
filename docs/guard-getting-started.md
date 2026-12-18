@@ -999,7 +999,7 @@ but properties are read at startup, so it needs a restart.
 
 ## 7. See what your rules are doing
 
-**Console** — *Configs → Guard Rules* (`http://<console>:7080/guard-rules`). One tab
+**Console** — *Guard* in the top menu (`http://<console>:7080/guard-rules`). One tab
 per edge, rules in evaluation order, with a **Hits** column and an `active` / `dry-run`
 badge. A rule with no hits is doing nothing; a rule you did not expect at the top
 explains why a later one never fires.

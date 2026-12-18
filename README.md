@@ -2,17 +2,16 @@
 
 #### Get started
 
-|                       |                                                                                                                                                         |
-|-----------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **See it on YouTube** | [Concept Intro (5min)](https://www.youtube.com/watch?v=Kjyeih0d9qY),  [Demo with www.hobbyray.com (13min)](https://www.youtube.com/watch?v=5RcZPcZgwFI) |
-| **See the payoff**    | [Value proposition](docs/value.md) — measured A/B on 100k real requests                                                                                 |
-| **Bot Management**    | [Guard rules](docs/guard-getting-started.md) — reject junk traffic and rate-limit one loud client before either costs anything                               |
-| **Understand it**     | [Concepts](docs/concept.md) — fragment caching, request lifecycle, ...                                                                                  |
-| **Install it**        | [Downloads](docs/downloads.md) — [Install guide](docs/install-guide.md) — library, archive, installer script, or container                              |
-| **Choose a topology** | [Deployment use cases](docs/deployment-usecases.md) — filter, standalone proxy, or multi-region                                                         |
+|                       |                                                                                                                                                                                                             |
+|-----------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **See it on YouTube** | [Concept Intro (5min)](https://www.youtube.com/watch?v=Kjyeih0d9qY),  [Demo with www.hobbyray.com (13min)](https://www.youtube.com/watch?v=5RcZPcZgwFI)                                                     |
+| **Understand security** | [Security concepts](docs/security-concept.md) — classification, guard rules, verdicts, unforgeable evidence                                                                                                 |
+| **Understand cache**  | [Cache concepts](docs/cache-concept.md) — fragment caching, request lifecycle, ...                                                                                                                          |
+| **Bot Management**    | [Guard rules](docs/guard-getting-started.md) — reject junk traffic and rate-limit one loud client before either costs anything                                                                              |
+| **Install it**        | [Downloads](docs/downloads.md) — [Install guide](docs/install-guide.md) — library, archive, installer script, or container                                                                                  |
+| **Choose a topology** | [Deployment use cases](docs/deployment-usecases.md) — filter, standalone proxy, or multi-region                                                                                                             |
 | **See it work**       | [Edge Supply](https://github.com/eternita/edge-examples/tree/main/shop) — a demo store and a tutorial for caching and the guard: one `docker compose up`, the origin in Node, Python, Go, Rust, PHP or Java |
-| **See what changed**  | [Release notes](docs/release-notes/) — 2.7.0, 2.8.0, 2.9.0, 2.10.0, 2.11.0, 2.12.0, 2.13.0, 2.14.0, 2.15.0, 2.16.0                                                                   |
-| **Read more**         | [Documentation index](docs/doc-index.md)                                                                                                                |
+| **Read more**         | [Documentation index](docs/doc-index.md) , [Release notes](docs/release-notes/)                                                                                                                             |
 
 
 #### Features

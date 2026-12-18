@@ -456,6 +456,6 @@ Elasticsearch + Kibana with ready-made dashboards.
 ---
 
 Downloads: [downloads.md](downloads.md) ·
-Concepts: [concept.md](concept.md) ·
+Concepts: [cache-concept.md](cache-concept.md) ·
 Topologies: [deployment-usecases.md](deployment-usecases.md) ·
 Licensing: <https://www.eternita.co/frontcache.html>
