@@ -8,6 +8,7 @@
 | **See the payoff**    | [Value proposition](docs/value.md) — measured A/B on 100k real requests                                                                                 |
 | **Bot Management**    | [Guard rules](docs/guard-getting-started.md) — reject junk traffic and rate-limit one loud client before either costs anything                               |
 | **Understand cache**  | [Cache concepts](docs/cache-concept.md) — fragment caching, request lifecycle, ...                                                                        |
+| **Understand security** | [Security concepts](docs/security-concept.md) — classification, guard rules, verdicts, unforgeable evidence                                             |
 | **Install it**        | [Downloads](docs/downloads.md) — [Install guide](docs/install-guide.md) — library, archive, installer script, or container                              |
 | **Choose a topology** | [Deployment use cases](docs/deployment-usecases.md) — filter, standalone proxy, or multi-region                                                         |
 | **See it work**       | [Edge Supply](https://github.com/eternita/edge-examples/tree/main/shop) — a demo store and a tutorial for caching and the guard: one `docker compose up`, the origin in Node, Python, Go, Rust, PHP or Java |
