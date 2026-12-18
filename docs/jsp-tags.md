@@ -1,6 +1,6 @@
 # Frontcache — JSP Tags
 
-Concepts: [concept.md](concept.md) · Header equivalents: [http-headers.md](http-headers.md) · Batching includes: [include-combining.md](include-combining.md)
+Concepts: [cache-concept.md](cache-concept.md) · Header equivalents: [http-headers.md](http-headers.md) · Batching includes: [include-combining.md](include-combining.md)
 
 These tags manage Frontcache's behaviour from a Java app: a convenient way to set its HTTP
 headers from a JSP rather than writing them by hand.

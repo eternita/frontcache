@@ -217,7 +217,7 @@ they drive redirect rewriting.
 
 **The origin is in charge of caching**, through the `x-frontcache-component-*` response headers (and the
 `http://frontcache.org/core` taglib for Java/JSP origins). The header contract is owned by
-`docs/concept.md` and echoed in `docs/install-guide.md` (troubleshooting) and edge-examples'
+`docs/cache-concept.md` and echoed in `docs/install-guide.md` (troubleshooting) and edge-examples'
 `shop/SPEC.md`; when it changes, all three change.
 
 ### The examples live in edge-examples
@@ -241,8 +241,8 @@ file and cross-link rather than duplicating.
 | [README.md](README.md)                                               | the "get started" table, the one-line Docker try-out, and building from source. Every new doc or example earns a row here or it is undiscoverable |
 | [docs/install-guide.md](docs/install-guide.md)                       | *installation only* — the five channels (library, archive, installer, container, console), downloads, upgrade/rollback, troubleshooting |
 | [docs/downloads.md](docs/downloads.md)                               | *the artifact link list* — per-version clickable URLs (the current and the previous release) for every archive, jar, script and image, plus the checksum idiom. `install-guide.md` keeps the install commands and points here; don't duplicate its steps |
-| [docs/concept.md](docs/concept.md)                                   | *how Frontcache works* — the two entry modes, engine subsystems, request lifecycle, the `x-frontcache-component-*` contract, `fc:include`, `FRONTCACHE_HOME` layout, ports, observability |
-| [docs/deployment-usecases.md](docs/deployment-usecases.md)           | *which topology to pick* — the three use cases and their setup steps, plus the IO API table. Concepts were extracted to `concept.md` on 2026-08-21; §0 is now only a pointer table into it |
+| [docs/cache-concept.md](docs/cache-concept.md)                                   | *how Frontcache works* — the two entry modes, engine subsystems, request lifecycle, the `x-frontcache-component-*` contract, `fc:include`, `FRONTCACHE_HOME` layout, ports, observability |
+| [docs/deployment-usecases.md](docs/deployment-usecases.md)           | *which topology to pick* — the three use cases and their setup steps, plus the IO API table. Concepts were extracted to `cache-concept.md` on 2026-08-21; §0 is now only a pointer table into it |
 | [docs/guard-getting-started.md](docs/guard-getting-started.md)       | `guard-rules.conf` — condition/action grammar, recipes, dry-run rollout, settings reference. §4.5's `bots.conf` impostor rules (a browser's name without a browser's headers) are parsed and run by `ImpostorRecipesTest` - edit the doc and the test fails, never the other way round |
 | [docs/rate-limit-howto.md](docs/rate-limit-howto.md)                 | `rate:` — the tutorial for the one predicate: window / `bucket=` / `scope=` / `key=` / `count-if=` / `cost=` semantics, thirteen scenarios with their per-request behaviour, sizing, and a five-minute laptop run. Shipped in 2.8.0. The grammar row for `rate:` and the `front-cache.client-ip.trusted-proxies` prerequisite stay in `guard-getting-started.md` |
 | [docs/search-cidr-howto.md](docs/search-cidr-howto.md)               | `log-analytics/search-cidr.sh` — aggregating a request log into CIDR blocks, and turning a block into a `client-ip:` line. Owns the script's flags, the leftmost-XFF vs `ClientIpResolver` caveat, and the widen-the-mask method; **not** the rule grammar (that is `guard-getting-started.md`) nor the log's parsed fields (that is the log-analytics README) |

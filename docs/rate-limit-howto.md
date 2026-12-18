@@ -854,7 +854,7 @@ prevent.
 ---
 
 Guard rules in general: [guard-getting-started.md](guard-getting-started.md) ·
-How a request flows: [concept.md](concept.md) ·
+How a request flows: [cache-concept.md](cache-concept.md) ·
 Topologies: [deployment-usecases.md](deployment-usecases.md) ·
 Metrics and dashboards: [console-dashboards.md](console-dashboards.md) ·
 Logs into Kibana: [log-analytics](../log-analytics)

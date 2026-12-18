@@ -158,6 +158,6 @@ out in [install-guide.md](install-guide.md#upgrade), and what changed underneath
 
 Install: [install-guide.md](install-guide.md) ·
 Containers: [docker.md](docker.md) ·
-Concepts: [concept.md](concept.md) ·
+Concepts: [cache-concept.md](cache-concept.md) ·
 Topologies: [deployment-usecases.md](deployment-usecases.md) ·
 Licensing: <https://www.eternita.co/frontcache.html>

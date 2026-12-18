@@ -1,6 +1,6 @@
 # Frontcache — Value Proposition
 
-Concepts: [concept.md](concept.md) · Topologies: [deployment-usecases.md](deployment-usecases.md)
+Concepts: [cache-concept.md](cache-concept.md) · Topologies: [deployment-usecases.md](deployment-usecases.md)
 
 ## 1. The claim, in one paragraph
 
@@ -96,7 +96,7 @@ the headroom you stop having to buy ahead of.
 ## 5. Where the speedup comes from
 
 Nothing here is generic HTTP caching — it is the four mechanisms described in
-[concept.md](concept.md), doing what they are for:
+[cache-concept.md](cache-concept.md), doing what they are for:
 
 - **L1 + L2 (`L1L2CacheProcessor`)** — hot fragments answered from Ehcache in memory, the long
   tail from the on-disk Lucene index. The 1.6 ms p50 is L1; the tail below p90 is L2.

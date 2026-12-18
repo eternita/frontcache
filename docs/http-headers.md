@@ -1,6 +1,6 @@
 # Frontcache — HTTP Headers
 
-Concepts: [concept.md](concept.md) · JSP tag equivalents: [jsp-tags.md](jsp-tags.md)
+Concepts: [cache-concept.md](cache-concept.md) · JSP tag equivalents: [jsp-tags.md](jsp-tags.md)
 
 HTTP Header | Set by | Where | Description
 --- | --- | --- | ---
