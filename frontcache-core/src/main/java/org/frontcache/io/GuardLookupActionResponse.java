@@ -20,6 +20,7 @@ import java.util.List;
 
 import org.frontcache.guard.GuardJournal;
 import org.frontcache.guard.GuardJournalEntry;
+import org.frontcache.guard.GuardLogSearch;
 import org.frontcache.guard.GuardLookup;
 
 /**
@@ -29,6 +30,10 @@ import org.frontcache.guard.GuardLookup;
  * <p><b>Read {@link #getCoverage()} and {@link #getSince()} before reading an empty {@link #getEntries()}</b>: the
  * journal is bounded and in memory, so "nothing found" for a request older than a ring's oldest entry, or from before
  * the node started, says nothing - the failed-requests log is the record for those.
+ *
+ * <p>{@code day=<yyyy-MM-dd>} with a request id also searches that day's failed-requests log on the node
+ * ({@link #getLog()}) - for a ticket older than the journal reaches. Its own answer says whether it could search and
+ * how far it read.
  *
  * <p>A node older than 2.17.0 answers the action with a ping ({@code FrontCacheClient.isPing}), which parses into this
  * class with {@code responseStatus=OK} and nothing in it - never read one as "nothing found".
@@ -48,6 +53,7 @@ public class GuardLookupActionResponse extends ActionResponse {
 	private List<GuardJournal.Coverage> coverage = new ArrayList<>();
 	private List<GuardJournalEntry> entries = new ArrayList<>();
 	private List<GuardLookup.AddressFacts> addresses = new ArrayList<>();
+	private GuardLogSearch.Result log;
 
 	public GuardLookupActionResponse() { // for JSON mapper
 		setAction(FrontcacheAction.GUARD_LOOKUP);
@@ -117,12 +123,27 @@ public class GuardLookupActionResponse extends ActionResponse {
 		this.entries = (null == entries) ? new ArrayList<>() : entries;
 	}
 
-	/** @return what the node holds now against the address asked - or each address the request id's entries name */
+	/**
+	 * @return what the node holds now against the address asked - or each address the request id's entries name, the
+	 *         journal's and the log's
+	 */
 	public List<GuardLookup.AddressFacts> getAddresses() {
 		return addresses;
 	}
 
 	public void setAddresses(List<GuardLookup.AddressFacts> addresses) {
 		this.addresses = (null == addresses) ? new ArrayList<>() : addresses;
+	}
+
+	/**
+	 * @return the failed-requests log search {@code day=} asked for - whether it searched, the files and how far it read,
+	 *         the lines of the request id; null when no day was asked
+	 */
+	public GuardLogSearch.Result getLog() {
+		return log;
+	}
+
+	public void setLog(GuardLogSearch.Result log) {
+		this.log = log;
 	}
 }

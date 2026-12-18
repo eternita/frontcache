@@ -173,7 +173,7 @@ public abstract class FrontcacheAction {
 		actionsDescriptionMap.put(FrontcacheAction.GET_DYNAMIC_URLS_CONFIG, "get raw dynamic URL configuration from ./conf/dynamic-urls.conf");
 		actionsDescriptionMap.put(FrontcacheAction.GET_RESILIENCE_CONFIGS, "get raw resilience configuration from ./conf/resilience.properties");
 		actionsDescriptionMap.put(FrontcacheAction.GET_HYSTRIX_CONFIGS, "deprecated alias of " + FrontcacheAction.GET_RESILIENCE_CONFIGS);
-		actionsDescriptionMap.put(FrontcacheAction.GUARD_LOOKUP, "what this node did to a request (request-id=) or an address (address=) - its recent guard answers and challenge results - and what holds the address now: live lists, client-ip rules, rate/pace buckets");
+		actionsDescriptionMap.put(FrontcacheAction.GUARD_LOOKUP, "what this node did to a request (request-id=) or an address (address=) - its recent guard answers and challenge results - and what holds the address now: live lists, client-ip rules, rate/pace buckets; with request-id, day=yyyy-MM-dd also searches that day's failed-requests log on the node");
 		actionsDescriptionMap.put(FrontcacheAction.GET_GUARD_RULES, "get guard rules (checks running before cache & origin) in evaluation order, with hit counts - built-ins plus ./conf/guard-rules.conf");
 		actionsDescriptionMap.put(FrontcacheAction.GET_GUARD_CONFIG, "get raw guard rules configuration from ./conf/guard-rules.conf");
 		actionsDescriptionMap.put(FrontcacheAction.RELOAD_GUARD_RULES, "reload guard rules from ./conf/guard-rules.conf (resets hit counters)");

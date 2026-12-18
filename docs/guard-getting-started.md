@@ -1132,6 +1132,45 @@ Each entry is a few hundred bytes (path and user agent are cut at 256 and 200 ch
 MiB. Read at start. The lookup is a read of the management API like `get-guard-rules`, and its answer holds client
 addresses, paths and user agents - keep the management path behind the API key.
 
+**Older than the journal: `day=`.** With a request id, `day=<yyyy-MM-dd>` also searches that day's failed-requests log
+on the node - the ticket's date, in the time zone the archives are named in (the node's, unless `%d{…, <zone>}` says
+otherwise):
+
+```bash
+curl -H "Authorization: Bearer <your-api-key>" "http://<edge>/frontcache-io?action=guard-lookup&request-id=8e1c4b0a-…&day=2026-12-18"
+```
+
+The answer's **`log`** says what was read and what was found:
+
+- `state` - `searched`; `busy` (another search was running on the node - ask again); `not-searchable`, with a `reason`.
+- `files` - the day's files, oldest first: each rolled archive of the day (`.zip` and `.gz` are read; `.xz` is named
+  and not read) and the active file when its first line is not after the day - after a quiet midnight it still holds
+  the day before's last lines. Per file: its name, size, `scanned` (bytes, uncompressed), `complete`. No file at all is
+  "the node has no log of that day" - `maxHistory` deleted it, or the node did not run.
+- `scanned` / `limit` / `stopped` - a search stops at the read budget (`limit`), at 10 seconds (`time`) or at 50 lines
+  (`matches`); **nothing found in a search that stopped is not "never refused"**.
+- `entries` - the lines whose second column is the id, newest first, in the journal's shape: path without its query,
+  user agent cut at 200. `kind` is `answer` for a guard answer, `dry-run` for a dry-run match, `failed` for a fallback
+  or a failed plugin-served answer (`outcome` is its reason: `timeout`, `plugin:<id>`). The log does not say whether
+  the block page was shown (`page` is false). A line's `address` is its client-IP column, or the address its reason
+  names (`<rule>#<address>`, below) - the one the rules used.
+
+Each address the lines name is explained in `addresses`, as for the journal's. **Where the files are comes from the
+node's logging config, never from a parameter**: the logback appender of the logger `frontcache.failed-requests`
+(looked up through an `AsyncAppender`), its `File` and its rolling policy's `FileNamePattern`. The shipped
+`conf/fc-logback.xml` is searchable as it is. `not-searchable` means the config gives no day to go by: another
+logging backend, no file appender on that logger, a `FixedWindowRollingPolicy`, archives rolled weekly or monthly (or
+more often than hourly - daily, half-daily and hourly are read), a date in the archives' directory rather than their
+name.
+
+| property | default | |
+|---|---|---|
+| `front-cache.guard-rules.journal.log-scan-mib` | `512` | MiB one search may read, uncompressed; `0` - `day=` off |
+
+One search runs at a time per node, on the management request's thread. A day of a busy site's failed-requests log
+can be hundreds of MiB - the reason for the budget - and the call can take up to 10 seconds: `FrontCacheClient`'s
+`guardLookup(id, null, day)` waits that long, where every other call gives up after 5 seconds.
+
 For a **rate rule** the reason field carries the address that was counted, as
 `<rule>#<address>` — `"ip-flood#203.0.113.7"` — because the limiter's resolved address
 (§5.1) and the log's own client-IP column can legitimately differ, and telling them apart

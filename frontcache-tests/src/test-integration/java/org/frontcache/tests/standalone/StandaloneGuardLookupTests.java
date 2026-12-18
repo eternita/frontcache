@@ -18,11 +18,13 @@ package org.frontcache.tests.standalone;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
@@ -34,6 +36,7 @@ import org.apache.hc.core5.http.io.entity.EntityUtils;
 import org.frontcache.client.FrontCacheClient;
 import org.frontcache.guard.GuardJournal;
 import org.frontcache.guard.GuardJournalEntry;
+import org.frontcache.guard.GuardLogSearch;
 import org.frontcache.guard.GuardLookup;
 import org.frontcache.io.ActionResponse;
 import org.frontcache.io.GuardLookupActionResponse;
@@ -47,7 +50,8 @@ import org.junit.Test;
  * {@code guard-lookup} (2.17.0) on the standalone node: the id on the block page finds its answer, an
  * address finds what holds it - a rate bucket, a list with the comment above its entry. The arithmetic is
  * {@code GuardJournalTest}'s and {@code GuardLookupTest}'s; this pins the action, its wire form and the node's own
- * wiring (the answer is journaled where it is sent, the lists are the home's).
+ * wiring (the answer is journaled where it is sent, the lists are the home's, {@code day=} reads the failed-requests
+ * log the home's {@code fc-logback.xml} writes).
  */
 public class StandaloneGuardLookupTests {
 
@@ -188,5 +192,66 @@ public class StandaloneGuardLookupTests {
 		assertTrue(none.getEntries().isEmpty());
 		assertEquals("both rings say how far back they reach", 2, none.getCoverage().size());
 		assertTrue(none.getSince() > 0);
+	}
+
+	/**
+	 * {@code day=} (L4): the day's failed-requests log on the node - the files the home's {@code fc-logback.xml} names,
+	 * the active one today - holds the block page's line, parsed back as the journal has it, its address explained.
+	 */
+	@Test
+	public void theDaysFailedRequestsLogHoldsTheBlockPagesLine() throws Exception {
+		String marker = UUID.randomUUID().toString();
+		String id = get("common/page/" + marker + ".jsp?token=s3cret", HTML, 403);
+		String today = LocalDate.now().toString();
+
+		// the failed-requests appender is asynchronous: the line reaches the file a moment after the answer
+		GuardLookupActionResponse answer = null;
+		for (int i = 0; i < 50; i++) {
+			answer = node.guardLookup(id, null, today);
+			assertNotNull(answer);
+			assertEquals(ActionResponse.RESPONSE_STATUS_OK, answer.getResponseStatus());
+			if (null != answer.getLog() && !answer.getLog().entries().isEmpty())
+				break;
+			Thread.sleep(100);
+		}
+		GuardLogSearch.Result log = answer.getLog();
+		assertNotNull("a 2.17.0 node answers day=", log);
+		assertEquals(log.reason(), GuardLogSearch.SEARCHED, log.state());
+		assertEquals(today, log.day());
+		assertNull("read to the end: " + log, log.stopped());
+		assertTrue("today's active file was read: " + log.files(), log.files().stream()
+				.anyMatch(f -> f.active() && "frontcache-failed-requests.log".equals(f.name()) && f.complete()));
+		assertEquals(1, log.entries().size());
+
+		GuardJournalEntry line = log.entries().get(0);
+		GuardJournalEntry journaled = answer.getEntries().get(0);
+		assertEquals(GuardJournalEntry.ANSWER, line.kind());
+		assertEquals(id, line.requestId());
+		assertEquals("page-e2e", line.rule());
+		assertEquals("rejected", line.disposition());
+		assertEquals(403, line.status());
+		assertEquals("/common/page/" + marker + ".jsp", line.path());
+		assertEquals(journaled.address(), line.address());
+		assertTrue("the log line and the journal agree on when (" + line.time() + " / " + journaled.time() + ")",
+				Math.abs(line.time() - journaled.time()) < 5000);
+		assertFalse("the query never leaves the node: " + log, log.toString().contains("s3cret"));
+		assertEquals(1, answer.getAddresses().size());
+	}
+
+	@Test
+	public void aDayWithNoLogIsSearchedAndEmptyAndABadDayIsRefused() {
+		GuardLookupActionResponse old = node.guardLookup(UUID.randomUUID().toString(), null, "2001-01-01");
+		assertEquals(ActionResponse.RESPONSE_STATUS_OK, old.getResponseStatus());
+		assertEquals(GuardLogSearch.SEARCHED, old.getLog().state());
+		assertTrue("no file of that day: " + old.getLog().files(), old.getLog().files().isEmpty());
+		assertTrue(old.getLog().entries().isEmpty());
+
+		assertNull("no day, no log search", byId(UUID.randomUUID().toString()).getLog());
+		assertEquals(ActionResponse.RESPONSE_STATUS_ERROR,
+				node.guardLookup(UUID.randomUUID().toString(), null, "18.12.2026").getResponseStatus());
+		assertEquals(ActionResponse.RESPONSE_STATUS_ERROR,
+				node.guardLookup(UUID.randomUUID().toString(), null, "2026-02-30").getResponseStatus());
+		assertEquals("a day is for a request id", ActionResponse.RESPONSE_STATUS_ERROR,
+				node.guardLookup(null, "127.0.0.1", "2026-12-18").getResponseStatus());
 	}
 }

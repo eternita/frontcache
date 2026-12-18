@@ -841,13 +841,39 @@ public class FrontCacheClient {
 	 */
 	public GuardLookupActionResponse guardLookup(String requestId, String address)
 	{
+		return guardLookup(requestId, address, null);
+	}
+
+	/**
+	 * {@code guard-lookup} with {@code day=}: a request id's answer and that day's failed-requests log searched on the
+	 * edge ({@code GuardLookupActionResponse.getLog()}) - for a ticket older than the journal reaches. The edge may read
+	 * for up to {@link org.frontcache.guard.GuardLogSearch#TIME_LIMIT_MILLIS} before it answers, so this call waits
+	 * that long and {@link #CONNECTION_TIMEOUT} more, where every other call gives up after {@link #CONNECTION_TIMEOUT}.
+	 *
+	 * @param day {@code yyyy-MM-dd}, or null - no log search, as {@link #guardLookup(String, String)}
+	 * @return as {@link #guardLookup(String, String)}; a 2.17.0 node that predates the log search answers without
+	 *         {@code log} - null there means "not searched", never "nothing found"
+	 */
+	public GuardLookupActionResponse guardLookup(String requestId, String address, String day)
+	{
 		Map<String, String> params = new java.util.LinkedHashMap<String, String>();
 		params.put("action", FrontcacheAction.GUARD_LOOKUP);
 		if (null != requestId)
 			params.put("request-id", requestId);
 		if (null != address)
 			params.put("address", address);
-		return call(params, GuardLookupActionResponse.class);
+		if (null == day)
+			return call(params, GuardLookupActionResponse.class);
+		params.put("day", day);
+		String responseStr = null;
+		try {
+			responseStr = requestFrontCache(toPairs(params),
+					Timeout.ofMilliseconds(org.frontcache.guard.GuardLogSearch.TIME_LIMIT_MILLIS + CONNECTION_TIMEOUT));
+			return jsonMapper.readValue(responseStr.getBytes(), GuardLookupActionResponse.class);
+		} catch (Exception e) {
+			logger.error("Can't parse response. JSON format is expected for " + responseStr, e);
+		}
+		return null;
 	}
 
 	public List<GuardRuleEntry> getGuardRules()
@@ -1350,7 +1376,22 @@ public class FrontCacheClient {
 	 */
 	private String requestFrontCache(List<NameValuePair> urlParameters) throws IOException
 	{
+		return requestFrontCache(urlParameters, null);
+	}
+
+	/**
+	 * @param responseTimeout how long to wait for the answer, in place of the socket's {@link #CONNECTION_TIMEOUT}
+	 *                        (classic HttpClient 5 makes a request's response timeout the socket timeout of its
+	 *                        exchange), or null
+	 */
+	private String requestFrontCache(List<NameValuePair> urlParameters, Timeout responseTimeout) throws IOException
+	{
 		HttpPost post = new HttpPost(frontCacheURI);
+		if (null != responseTimeout)
+			post.setConfig(RequestConfig.custom()
+					.setCookieSpec(StandardCookieSpec.IGNORE)
+					.setResponseTimeout(responseTimeout)
+					.build());
 
 //    	post.addHeader("Accept-Encoding", "gzip");
 
