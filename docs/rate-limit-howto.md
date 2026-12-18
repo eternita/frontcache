@@ -735,7 +735,7 @@ inside the network that was counted. A dry-run match writes the same line shape 
 `search-flood:dry-run`, disposition `dry-run` and status `0`; there the address to read is the
 log's client-IP column.
 
-**The console** — *Configs → Guard Rules* (`http://<console>:7080/guard-rules`) lists the rules
+**The console** — *Guard* in the top menu (`http://<console>:7080/guard-rules`) lists the rules
 in evaluation order with the condition as written and a **Hits** column. For a rate rule, hits
 are requests refused (or, for a dry-run rule, requests that would have been).
 

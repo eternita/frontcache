@@ -4,11 +4,11 @@
 | |                                                                                                                         |
 | --- |-------------------------------------------------------------------------------------------------------------------------|
 | **See it** | [Interactive walkthrough](demo/) — the request path, fragments, hits, invalidation, guard, topologies, cost |
+| **Understand security** | [Security concepts](security-concept.md) — classification, guard rules, verdicts, evidence a client cannot forge |
+| **Understand cache** | [Cache concepts](cache-concept.md) — fragment caching, request lifecycle, ...                                  |
 | **Bot Management** | [Guard rules](guard-getting-started.md) — reject junk traffic and rate-limit one loud client before either costs anything |
 | **See the payoff** | [Value proposition](value.md) — measured A/B: 6.1x throughput, 98.7% less origin load |
 | **Measure it yourself** | [Benchmark harness](../benchmark) — replay your own request log against your own node |
-| **Understand cache** | [Cache concepts](cache-concept.md) — fragment caching, request lifecycle, ...                                  |
-| **Understand security** | [Security concepts](security-concept.md) — classification, guard rules, verdicts, evidence a client cannot forge |
 | **Install it** | [Install guide](install-guide.md) — library, archive, installer script, or container                                    |
 | **Download it** | [Downloads](downloads.md) — direct links to every artifact for 2.16.0 and 2.15.0, and their checksums |
 | **See what changed** | [Release notes](release-notes/) — 2.7.0, 2.8.0, 2.9.0, 2.10.0, 2.11.0, 2.12.0, 2.13.0, 2.14.0, 2.15.0 and 2.16.0: what breaks, what to do, what kept its old name |
