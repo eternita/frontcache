@@ -330,8 +330,10 @@ public final class GuardLookup {
 			return new Bucket(spec.getBucket(), type, List.of(rule), rateKey.toString(), spec.countsKind(),
 					spec.getLimit(), windowSeconds, false, false, 0, false, 0);
 		long count = limiter.count(WindowLimiter.hash(spec.getBucket(), key), nowMillis);
-		// the predicate's own comparisons: a deferred rule refuses at the limit, an arrival rule above it
-		boolean over = spec.isDeferred() ? count >= spec.getLimit() : count > spec.getLimit();
+		// whether the NEXT request is refused, by the predicate's own comparisons: a deferred rule peeks (refused at the
+		// limit), an arrival rule counts it first (count + 1 above the limit - so refused at the limit too), and a score
+		// window reads a request that scored nothing with WindowLimiter.over (refused only above it)
+		boolean over = (null != spec.getScore()) ? count > spec.getLimit() : count >= spec.getLimit();
 		long secondsLeft = over ? (limiter.millisLeft(nowMillis) + 999) / 1000 : 0;
 		return new Bucket(spec.getBucket(), type, List.of(rule), rateKey.toString(), spec.countsKind(), spec.getLimit(),
 				windowSeconds, true, rateKey.isAddressFallback(), count, over, secondsLeft);

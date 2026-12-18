@@ -169,6 +169,14 @@ public class IncludeMarkerTest {
 	}
 
 	@Test
+	public void aClientsMarkerIsNeverRelayedInAnySpelling() {
+		// the node puts its own under the lower-case name; a client's, kept in its own spelling, would ride beside it
+		for (String name : new String[] { FCHeaders.X_FRONTCACHE_REQUEST_ID, "X-Frontcache-Request-Id",
+				FCHeaders.X_FRONTCACHE_INCLUDE_LEVEL, "X-FRONTCACHE-INCLUDE-LEVEL" })
+			assertFalse(name, FCUtils.isIncludedHeader(name));
+	}
+
+	@Test
 	public void aForgeryIsCounted() {
 		long before = IncludeMarker.forgedCount();
 		IncludeMarker.forged();

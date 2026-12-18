@@ -240,7 +240,11 @@ public class GuardLookupTest {
 				bucket(facts(engine, List.of(), "198.51.100.9"), "burst").count());
 
 		engine.evaluate(request(ADDRESS, Map.of()));
-		engine.evaluate(request(ADDRESS, Map.of()));
+		GuardLookup.Bucket atLimit = bucket(facts(engine, List.of(), ADDRESS), "burst");
+		assertEquals(3, atLimit.count());
+		assertTrue("at the limit the next request is refused", atLimit.over());
+		assertTrue(0 < atLimit.secondsLeft() && atLimit.secondsLeft() <= 60);
+		assertTrue("and the engine does refuse it", engine.evaluate(request(ADDRESS, Map.of())).isTerminal());
 		GuardLookup.Bucket over = bucket(facts(engine, List.of(), ADDRESS), "burst");
 		assertEquals(4, over.count());
 		assertTrue(over.over());

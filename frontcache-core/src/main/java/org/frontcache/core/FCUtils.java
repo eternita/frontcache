@@ -1399,6 +1399,15 @@ public class FCUtils {
 			case "x-frontcache-include-proof":
 				return false;
 
+			// The include marker itself (2.17.0): every call that needs it puts the node's own (FCUtils.dynamicCall,
+			// includeDynamicCallHttpClient, IncludeProcessorBase), and the bypass deliberately sends none. Relayed, a
+			// client's copy keeps its own spelling beside the node's lower-case one - two headers - and the next node,
+			// believing the marker by the edge token or this node's self token (neither binds the id), may read the
+			// client's first: its id adopted, its include level taken.
+			case "x-frontcache-request-id":
+			case "x-frontcache-include-level":
+				return false;
+
 			default:
 				// The cache warmer's token and run parameters (FCHeaders.X_FRONTCACHE_WARM*). Dropped so
 				// the token never reaches the origin - in its access log it would let whoever reads the
