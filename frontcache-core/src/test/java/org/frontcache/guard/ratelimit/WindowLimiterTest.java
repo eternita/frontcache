@@ -309,6 +309,27 @@ public class WindowLimiterTest {
 
 	// ---- peek and add: a deferred (count-if=) bucket, 2.16.0 -------------------------------------------
 
+	// ---- count: the guard-lookup action's read, 2.17.0 -----------------------------------------------
+
+	@Test
+	public void countReadsItsOwnKeyThisWindowAndWritesNothing() {
+		WindowLimiter limiter = new WindowLimiter("test-bucket", 2, WINDOW, SLOTS);
+		long ip = key("203.0.113.7");
+
+		assertEquals("an empty slot", 0L, limiter.count(ip, 1000));
+		limiter.checkAndCount(ip, 1000);
+		limiter.checkAndCount(ip, 1000);
+		limiter.checkAndCount(ip, 1000);
+		for (int i = 0; i < 100; i++)
+			assertEquals(3L, limiter.count(ip, 1000));
+		assertEquals("another key", 0L, limiter.count(key("198.51.100.9"), 1000));
+		assertEquals("the next window", 0L, limiter.count(ip, 1000 + WINDOW));
+		assertEquals("a count wrote nothing: the fourth arrival is refused as the fourth", WINDOW - 1000,
+				limiter.checkAndCount(ip, 1000));
+		assertEquals(4L, limiter.count(ip, 1000));
+		assertEquals(WINDOW - 1000, limiter.millisLeft(1000));
+	}
+
 	@Test
 	public void peekNeverCounts() {
 		WindowLimiter limiter = new WindowLimiter("test-bucket", 2, WINDOW, SLOTS);

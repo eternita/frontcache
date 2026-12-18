@@ -1090,6 +1090,48 @@ The second field is the **request id** — what a block page shows (§4.10) and 
 carries in `x-frontcache-request-id`. A ticket quoting one is answered by `grep <id>
 frontcache-failed-requests.log` on each node; `${node}` on the page says which.
 
+### 7.1 "Why was this visitor refused?" — `guard-lookup`
+
+As of 2.17.0 a node remembers its own recent guard answers - every reject, redirect and challenge it sent, at once or
+held, and every challenge result - and answers for a request id or an address without a shell:
+
+```bash
+curl -H "Authorization: Bearer <your-api-key>" "http://<edge>/frontcache-io?action=guard-lookup&request-id=8e1c4b0a-…"
+curl -H "Authorization: Bearer <your-api-key>" "http://<edge>/frontcache-io?action=guard-lookup&address=203.0.113.7"
+```
+
+- **`entries`** - the answers: time, rule, disposition and status, host and **path without its query** (a query can
+  carry a token; the log keeps the whole URL), client and visitor type, user agent, whether the block page was shown.
+  By request id: the page's own answer, its includes' and its challenge results; by address: its newest 200.
+- **`addresses`** - for the address asked, or each address the id's entries name, what holds it **now**:
+  - `lists` - every list under `conf/lists/` holding it, with its owner (`plugin:<id>` from a plugin's first line,
+    else `operator`), the rules that read the list (none: the list refuses nobody), and each entry with the comment
+    line directly above it - which is where a plugin or a feeder writes why (`# until … - listed-ratelimit`);
+  - `namedBy` - every guard and `bots.conf` rule whose `client-ip:` predicate names it, as written. *Named by* is not
+    *matches*: the rule may need its other predicates too;
+  - `buckets` - every `rate:`, `cost=score:` and `pace:` bucket, with this window's count for the address, `over`, and
+    the seconds until it may pass. A bucket keyed `ip-ua` is `readable: false` (the user agent is part of the key); one
+    keyed `header:`, `cookie:` or `ja4` reads the count of the requests **without** that header, cookie or fingerprint
+    (`addressFallback`). Reading never counts;
+  - `trustedProxy` - the address is one of `front-cache.client-ip.trusted-proxies`: an answer to it refused everyone
+    behind it, and the fix is the proxy configuration (§5.1), not the rule.
+
+**An empty `entries` is not "never refused".** The journal is in memory and bounded: two rings, one for browser
+navigations (a top-level request whose `Accept` names `text/html` - the requests a person sees a block page for) and
+challenge results, one for everything else, so a flood of scripted requests cannot push a person's entry out. Each
+answer carries `coverage` - per ring its size, whether it has wrapped, and its oldest entry's time - and `since`, when
+the node started. A ticket older than that is answered by the failed-requests log. Not journaled: a dry-run match (it
+changed nothing for the visitor) and a `delay:` alone (served, only slower - the request log says `<rule>:delayed`).
+
+| property | default | |
+|---|---|---|
+| `front-cache.guard-rules.journal.navigations` | `4096` | entries of the navigations ring; `0` - off |
+| `front-cache.guard-rules.journal.other` | `4096` | entries of the other ring; `0` - off |
+
+Each entry is a few hundred bytes (path and user agent are cut at 256 and 200 characters); the defaults stay under a few
+MiB. Read at start. The lookup is a read of the management API like `get-guard-rules`, and its answer holds client
+addresses, paths and user agents - keep the management path behind the API key.
+
 For a **rate rule** the reason field carries the address that was counted, as
 `<rule>#<address>` — `"ip-flood#203.0.113.7"` — because the limiter's resolved address
 (§5.1) and the log's own client-IP column can legitimately differ, and telling them apart

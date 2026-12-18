@@ -83,6 +83,7 @@ import org.frontcache.io.GetFallbackConfigActionResponse;
 import org.frontcache.io.GetFallbacksConfigActionResponse;
 import org.frontcache.io.GetFromCacheActionResponse;
 import org.frontcache.io.GetGuardRulesActionResponse;
+import org.frontcache.io.GuardLookupActionResponse;
 import org.frontcache.io.GetGuardConfigActionResponse;
 import org.frontcache.io.GetResilienceConfigActionResponse;
 import org.frontcache.io.NodeStatsActionResponse;
@@ -828,6 +829,25 @@ public class FrontCacheClient {
 		}
 
 		return null;
+	}
+
+	/**
+	 * {@code guard-lookup} (2.17.0): what this edge did to a request id, or an address, and what holds the address now.
+	 *
+	 * @param requestId the request id, or null
+	 * @param address   the address, or null - exactly one of the two
+	 * @return the answer; {@link #isPing} when the edge predates the action (never "nothing found"); null when the edge
+	 *         could not be reached
+	 */
+	public GuardLookupActionResponse guardLookup(String requestId, String address)
+	{
+		Map<String, String> params = new java.util.LinkedHashMap<String, String>();
+		params.put("action", FrontcacheAction.GUARD_LOOKUP);
+		if (null != requestId)
+			params.put("request-id", requestId);
+		if (null != address)
+			params.put("address", address);
+		return call(params, GuardLookupActionResponse.class);
 	}
 
 	public List<GuardRuleEntry> getGuardRules()

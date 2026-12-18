@@ -121,6 +121,23 @@ public class ClientIpResolver {
 	}
 
 	/**
+	 * Whether an address is one of the configured trusted proxies - the {@code guard-lookup} management action's
+	 * (2.17.0): a guard answer to a trusted proxy's own address refused everyone behind it.
+	 *
+	 * @param addressLiteral an address literal - never a host name
+	 */
+	public boolean isTrustedProxy(String addressLiteral)
+	{
+		InetAddress address = parseAddress(addressLiteral);
+		if (null == address)
+			return false;
+		for (Cidr cidr : trustedProxies)
+			if (cidr.contains(address))
+				return true;
+		return false;
+	}
+
+	/**
 	 * Whether the socket peer of this request is a configured trusted proxy - i.e. whether the
 	 * forwarding headers it carries were written by something we control.
 	 *

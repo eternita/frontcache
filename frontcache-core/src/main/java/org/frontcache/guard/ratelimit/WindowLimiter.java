@@ -255,6 +255,32 @@ public class WindowLimiter {
 	}
 
 	/**
+	 * Reads {@code keyHash}'s count in the current window without counting - the {@code guard-lookup} management action's
+	 * answer to "how far is this address into the bucket" (2.17.0). Tag- and window-checked like {@link #peek}
+	 * and, like it, <b>never writes</b>: a lookup that took a slot would reset another client's count by looking at it.
+	 *
+	 * @return the count this window (saturated at {@link #MAX_LIMIT} + 1); 0 for an empty slot, another key's slot or an
+	 *         older window
+	 */
+	public long count(long keyHash, long nowMillis)
+	{
+		long window = (nowMillis / windowMillis) & WINDOW_MASK;
+		long current = slots.get((int) (keyHash & indexMask));
+		if (0 == current)
+			return 0L;
+
+		if (((current >>> TAG_SHIFT) & TAG_MASK) != tagOf(keyHash) || ((current >>> WINDOW_SHIFT) & WINDOW_MASK) != window)
+			return 0L;
+
+		return current & COUNT_MASK;
+	}
+
+	/** @return the millis until the current window rolls over - a count read by {@link #count} lasts that long */
+	public long millisLeft(long nowMillis) {
+		return millisToWindowEnd(nowMillis);
+	}
+
+	/**
 	 * Adds {@code amount} to {@code keyHash}'s count - a deferred rule's count of a served request's answer (2.16.0). The
 	 * same slot, takeover and saturation rules as {@link #checkAndCountFlagged}; under contention past the retries the
 	 * amount is dropped (under-counting, never refusing).

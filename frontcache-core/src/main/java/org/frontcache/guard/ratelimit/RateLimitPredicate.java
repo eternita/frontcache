@@ -107,6 +107,11 @@ public class RateLimitPredicate implements GuardPredicate {
 		return spec.getBucket();
 	}
 
+	/** @return the bucket's limiter once bound ({@link #bindLimiter}), else null - read by the {@code guard-lookup} action */
+	public WindowLimiter getLimiter() {
+		return limiter;
+	}
+
 	public RateLimitSpec getSpec() {
 		return spec;
 	}

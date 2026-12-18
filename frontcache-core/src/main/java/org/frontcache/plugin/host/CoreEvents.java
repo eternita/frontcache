@@ -118,6 +118,8 @@ public final class CoreEvents {
 
 	/** A plugin's evidence signer signed a pass ({@code pass}) or was told a challenge was not passed. */
 	static void challengeResult(RequestContext context, String provider, String plugin, String outcome) {
+		// journaled whether or not a plugin wants the event (2.17.0): guard-lookup's "its challenge results"
+		org.frontcache.guard.GuardJournal.challengeResult(context, provider, outcome);
 		if (!FcEventBus.wants(FcEventBus.CHALLENGE_RESULT))
 			return;
 		try {

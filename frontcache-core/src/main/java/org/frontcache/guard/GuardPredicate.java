@@ -70,6 +70,18 @@ public interface GuardPredicate {
 	}
 
 	/**
+	 * Whether this is a {@code client-ip:} predicate whose blocks hold {@code address} - negated or not, so a
+	 * {@code !client-ip:} names it too (2.17.0, the {@code guard-lookup} management action). Only this predicate
+	 * is asked: the rule may need others to match, so a caller says <i>named by</i>, never <i>matches</i>. Never reads a
+	 * request; false for every other predicate.
+	 *
+	 * @param address a canonical address
+	 */
+	default boolean namesAddress(String address) {
+		return false;
+	}
+
+	/**
 	 * The score this predicate reads ({@code score:<name>>=<n>}, negated or not - ideas O3), or null. The parser checks
 	 * that every score read is added to by a rule above the reader, and the request log names its contributors when the
 	 * reader matched.

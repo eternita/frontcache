@@ -44,6 +44,22 @@ public class PaceScheduleTest {
 	}
 
 	@Test
+	public void waitOfReadsTheNextTurnWithoutTakingIt() {
+		// the guard-lookup action's read (2.17.0)
+		PaceSchedule pace = schedule();
+		long t = 1_000_000L;
+
+		assertEquals("an idle client is served now", 0, pace.waitOf(KEY, t, 0));
+		pace.take(KEY, t, 0, MAX_WAIT);
+		for (int i = 0; i < 10; i++)
+			assertEquals(T, pace.waitOf(KEY, t, 0));
+		assertEquals("reading it took no turn", T, pace.take(KEY, t, 0, MAX_WAIT));
+		assertEquals("a burst's tolerance is taken off", T, pace.waitOf(KEY, t, T));
+		assertEquals("another key's slot is a first arrival", 0,
+				pace.waitOf(WindowLimiter.hash("bucket", "198.51.100.9"), t, 0));
+	}
+
+	@Test
 	public void aSequentialClientIsServedAtExactlyTheRate() {
 		// each request arrives as the previous one is answered: every one after the first waits one interval
 		PaceSchedule pace = schedule();

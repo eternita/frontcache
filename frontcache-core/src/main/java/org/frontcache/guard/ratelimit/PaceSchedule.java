@@ -141,6 +141,24 @@ public final class PaceSchedule {
 		return 0L;
 	}
 
+	/**
+	 * The wait a request of {@code keyHash} arriving now would get - {@link #take}'s arithmetic, <b>without taking the
+	 * turn</b>: the {@code guard-lookup} management action's read (2.17.0). Another key's slot is this key's
+	 * first arrival (0), as {@link #take} treats it.
+	 *
+	 * @return microseconds: {@code <= 0} served now, else the wait (refused when it is past the rule's max-wait)
+	 */
+	public long waitOf(long keyHash, long nowMicros, long toleranceMicros)
+	{
+		long tag = (keyHash >>> DUE_BITS) & TAG_MASK;
+		if (0 == tag)
+			tag = 1;
+		long current = slots.get((int) (keyHash & indexMask));
+		if (0 == current || ((current >>> DUE_BITS) & TAG_MASK) != tag)
+			return -toleranceMicros;
+		return Math.max(current & DUE_MASK, nowMicros) - toleranceMicros - nowMicros;
+	}
+
 	public String getBucket() {
 		return bucket;
 	}

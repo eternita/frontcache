@@ -74,6 +74,7 @@ import org.frontcache.core.FCHeaders;
 import org.frontcache.core.IncludeMarker;
 import org.frontcache.guard.GuardAction;
 import org.frontcache.guard.GuardHold;
+import org.frontcache.guard.GuardJournal;
 import org.frontcache.guard.GuardMarks;
 import org.frontcache.guard.GuardOutcome;
 import org.frontcache.guard.GuardPage;
@@ -1429,6 +1430,7 @@ public class FrontCacheEngine {
 		GuardAction action = outcome.getAction();
 		HttpServletResponse servletResponse = context.getResponse();
 		int status = action.getStatus();
+		boolean pageShown = false;
 
 		try {
 			servletResponse.setStatus(status);
@@ -1459,6 +1461,7 @@ public class FrontCacheEngine {
 				String rendered = (null != page) ? page.render(context, status) : null;
 				if (null != rendered)
 				{
+					pageShown = true;
 					servletResponse.setContentType(page.getKind().contentType());
 					servletResponse.setHeader("X-Content-Type-Options", "nosniff");
 					servletResponse.setContentLength(rendered.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
@@ -1474,6 +1477,8 @@ public class FrontCacheEngine {
 
 		// the request ends here, so this is its request-log line too
 		logGuardAction(context, rule.logReason(context, false), status, action.getDisposition(), true, heldMillis);
+		// what guard-lookup reads (2.17.0): the node's own memory of its recent answers - never part of this one
+		GuardJournal.answer(context, rule, action, status, heldMillis, pageShown);
 		// after the response is written (after the hold, too): an observing plugin learns of it, it never takes part in it
 		CoreEvents.guardMatched(context, rule, action.getDisposition(), status, heldMillis);
 		if (GuardAction.Type.CHALLENGE == action.getType())
