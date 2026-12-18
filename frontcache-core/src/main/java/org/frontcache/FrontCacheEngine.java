@@ -71,6 +71,7 @@ import org.frontcache.cache.CacheProcessor;
 import org.frontcache.core.ClientIpResolver;
 import org.frontcache.core.EdgeToken;
 import org.frontcache.core.FCHeaders;
+import org.frontcache.core.IncludeMarker;
 import org.frontcache.guard.GuardAction;
 import org.frontcache.guard.GuardHold;
 import org.frontcache.guard.GuardMarks;
@@ -569,6 +570,8 @@ public class FrontCacheEngine {
 		loadPublicIdentityConfig();
 
 		EdgeToken.logConfiguration(logger);
+		IncludeMarker.logConfiguration(logger, org.frontcache.include.IncludeProcessorBase.INCLUDE_FETCH_TARGET_EDGE
+				.equalsIgnoreCase(FCConfig.getProperty(org.frontcache.include.IncludeProcessorBase.INCLUDE_FETCH_TARGET_PROPERTY, "").trim()));
 
 		return;
 	}
@@ -1176,10 +1179,30 @@ public class FrontCacheEngine {
             context.setLogToHTTPHeaders();
         }
 
+        // Did this come from a Frontcache of the same chain? Before the request is classified - the edge token is one of
+        // the proofs an include marker needs - and before the guard rules, whose edge-token predicate reads it, on the
+        // request thread, while the header is still readable.
+        boolean edgeTokenValid = EdgeToken.isValid(servletRequest);
+        context.setEdgeTokenValid(edgeTokenValid);
+
         String requestId = servletRequest.getHeader(FCHeaders.X_FRONTCACHE_REQUEST_ID);
         String requestType = FCHeaders.COMPONENT_INCLUDE;
 
         String includeLevelStr = servletRequest.getHeader(FCHeaders.X_FRONTCACHE_INCLUDE_LEVEL);
+
+        // 2.17.0: the marker makes a request an include, which the guard does not challenge, count, hold, score, mark or
+        // trap - so it is believed only with proof a Frontcache sent it (IncludeMarker). A client's copy is a top-level
+        // request with an id of ours: its own is never adopted, so it is never echoed as if a node had made it.
+        if ((null != requestId || null != includeLevelStr) && !IncludeMarker.isBelieved(servletRequest, edgeTokenValid))
+        {
+            IncludeMarker.forged();
+            if (logger.isDebugEnabled())
+                logger.debug("Not believed: " + FCHeaders.X_FRONTCACHE_REQUEST_ID + " / " + FCHeaders.X_FRONTCACHE_INCLUDE_LEVEL
+                        + " from " + servletRequest.getRemoteAddr() + " with no edge token, node token or include proof"
+                        + " - served as a client's request (" + IncludeMarker.MODE_PROPERTY + ")");
+            requestId = null;
+            includeLevelStr = null;
+        }
 
         if (null == requestId)
         {
@@ -1210,10 +1233,6 @@ public class FrontCacheEngine {
 
         context.setRequestId(requestId);
         context.setRequestType(requestType);
-
-        // Did this come from a Frontcache of the same chain? Before the guard rules, whose edge-token
-        // predicate reads it, and on the request thread, while the header is still readable.
-        context.setEdgeTokenValid(EdgeToken.isValid(servletRequest));
 
         // Resolved here, on the request thread, for two reasons: it is a 13-header scan that every log
         // line and the origin call would otherwise repeat, and it is the only point at which the answer

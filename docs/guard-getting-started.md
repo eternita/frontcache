@@ -1026,6 +1026,12 @@ rejection long after its window ended.
   budgets on every request, which is not what anyone means by it. Both are refused at load
   with an explanatory error — write the rule around the over-limit case, and use `allow`
   rules above it for exemptions.
+- **An include is a Frontcache's, never a client's** (since 2.17.0). A rule's `rate:` counts a
+  client's own requests (`scope=toplevel`, the default) - and challenges, holds, paces, scores,
+  marks and traps skip an `<fc:include>` too. A client can no longer claim to be one by sending
+  `x-frontcache-request-id`: the node believes it only from a node of its chain (the edge token, its
+  own token, an include proof), and otherwise serves the request as the client's. In a chain of
+  nodes, set `front-cache.edge-token` on every one (security.md §5).
 
 ### 5.5 What this is not
 

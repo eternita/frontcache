@@ -1347,7 +1347,7 @@ public class FCUtils {
 		return;
 	}
 
-	private static boolean isIncludedHeader(String headerName) {
+	static boolean isIncludedHeader(String headerName) {
 		String name = headerName.toLowerCase(Locale.ROOT);
 
 		switch (name) {
@@ -1391,6 +1391,12 @@ public class FCUtils {
 			// A node sends its own value - EdgeToken.stamp, on the outgoing request - or none, so a
 			// client's copy goes no further than the first Frontcache it reaches.
 			case "x-frontcache-edge-token":
+				return false;
+
+			// The include marker's proofs (IncludeMarker, 2.17.0): a node stamps its own on each call, so a client's
+			// copy - or one that came with a request we are relaying - never rides along.
+			case "x-frontcache-self":
+			case "x-frontcache-include-proof":
 				return false;
 
 			default:

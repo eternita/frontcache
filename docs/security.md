@@ -122,6 +122,16 @@ your origin, which makes it the cheapest place to shed abuse. Two security-relev
   a pace never lets the excess through. Its schedules are fixed slot arrays keyed by the resolved
   address; two addresses sharing a slot never share a schedule, so no address can push another's
   turns back.
+- **Only a Frontcache makes a request an include** (2.17.0). An `<fc:include>` fetch carries
+  `x-frontcache-request-id`, and the guard does not challenge, count (default `rate:`), hold, pace,
+  score, mark or trap an include - a fragment of a page a rule already decided. Before 2.17.0 any
+  client sending that header got all of that; now the header is believed only with the chain's edge
+  token (`front-cache.edge-token`), the node's own per-process token (a filter-mode node's include
+  fetch, no setting needed) or, with `include-fetch-target=edge`, an include proof signed with the
+  edge token. Anything else is a client's request with an id of the node's own; the attempts are
+  `frontcache_forged_include_total`. **A chain of nodes needs the edge token on every node**, or its
+  include fetches are served as client requests; `front-cache.include-marker=trusted-peer` believes
+  a trusted proxy too, for the rollout - never behind a proxy that forwards client headers.
 
 ## 6. Transport and headers
 

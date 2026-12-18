@@ -184,7 +184,7 @@ public class EdgeToken {
 	}
 
 	/** The same property, and the same default, {@code FrontCacheEngine} builds the origin URLs from. */
-	private static String originHost()
+	static String originHost()
 	{
 		String host = property(ORIGIN_HOST_PROPERTY);
 		return (0 == host.length()) ? DEFAULT_ORIGIN_HOST : host;

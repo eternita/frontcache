@@ -309,6 +309,7 @@ public class FC_BypassCache extends FcCommand<Object> {
 			// The one origin call that carries no x-frontcache-request-id, so without the token a
 			// bypassed POST from the edge looks exactly like a direct client to the next node.
 			EdgeToken.stamp(httpRequest, httpHost.getHostName());
+			org.frontcache.core.IncludeMarker.stamp(httpRequest, httpHost.getHostName());
 
 			if (passthroughEncoding)
 			{
