@@ -40,7 +40,7 @@ import org.frontcache.guard.ratelimit.RateLimitSpec;
  *
  * Actions:
  *   allow
- *   reject:&lt;status&gt; [body]
+ *   reject:&lt;status&gt; [body | @pages/&lt;file&gt;]               (2.17.0: a page of the operator's own - {@link GuardPage})
  *   redirect:&lt;301|302|303|307|308&gt; &lt;target&gt;
  *   challenge &lt;provider&gt; [else &lt;reject:...|redirect:...&gt;]
  *   delay:&lt;d&gt;[..&lt;d&gt;] =&gt; &lt;reject:...|redirect:...&gt;   (2.15.0: the answer, held - see {@link #parseDelay})
@@ -518,6 +518,11 @@ public class GuardRuleParser {
 		{
 			if (400 > status || 599 < status)
 				throw new GuardConfigException("reject status must be 4xx/5xx, got " + status + " in '" + line + "'");
+
+			// @pages/<file> (2.17.0): a page of the operator's own; the default body stays the answer to every request
+			// the page is not for, and to every request while it cannot be read (GuardPage)
+			if (argument.startsWith("@"))
+				return GuardAction.reject(status, status + " Rejected", GuardPage.reference(argument.substring(1).trim()));
 
 			String body = (0 < argument.length()) ? argument : status + " Rejected";
 			return GuardAction.reject(status, body);

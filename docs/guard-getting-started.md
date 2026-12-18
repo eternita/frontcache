@@ -88,6 +88,7 @@ same behaviour as `dynamic-urls.conf`. Anchor with `^` when you mean "starts wit
 | --- | --- |
 | `allow` | stop checking, let the request through — this is how you write exemptions |
 | `reject:<status> [message]` | send the status and a short plain-text body (default body: `"<status> Rejected"`) |
+| `reject:<status> @pages/<file>` | send the status and a page of your own from `conf/pages/`, carrying the request id — to a person's request; everyone else gets `"<status> Rejected"` (§4.10, since 2.17.0) |
 | `redirect:<301\|302\|303\|307\|308> <target>` | send a `Location` header, plus `Cache-Control: no-store` so nobody caches the decision |
 | `challenge <provider> [else <reject:…\|redirect:…>]` | send the visitor to a challenge provider's page, served by a plugin under `/fc-x/` — and, when no plugin offers the provider, act as a dry run or as the `else` action (§4.2, since 2.13.0) |
 | `delay:<d> => <reject:…\|redirect:…>` | the same answer, held for `<d>` first (`5s`, `500ms`, or a range `2s..8s`, at most `20s`) — a brake on a client that waits for each answer (§4.6, since 2.15.0) |
@@ -752,6 +753,67 @@ admin-outside | uri~^/admin ; !client-ip:198.51.100.0/24 | mark
   `dry-run`. `trap`, a held mark (`delay:<d> => mark`) and a mark as a challenge's or pace's `else`
   are refused: there is nothing to answer, hold or fall back to.
 
+### 4.10 A page of your own, carrying the request id: `reject:<status> @pages/<file>`
+
+A refused person sees `403 Rejected` and your support has nothing to search for. A page of your own
+can say *show this code to support* — and the code is the request id every log line of the request
+starts with (§7), so the ticket can be answered (since 2.17.0):
+
+```
+# guard-rules.conf
+listed     | client-ip:@lists/banned.txt   | reject:403 @pages/blocked.html
+api-burst  | uri~^/api/ ; rate:60/1m       | reject:429 @pages/slow-down.json
+honeypot   | uri~^/no-crawl/               | reject:404 Not Found | trap      # a trap stays plain
+```
+
+```html
+<!-- conf/pages/blocked.html -->
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Access denied</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:36em;margin:4em auto;padding:0 1em;color:#222}
+code{background:#f3f3f3;padding:.1em .3em}</style></head>
+<body><h1>We could not serve this page</h1>
+<p>Our protection refused this request. If you think that is a mistake, contact support and quote:</p>
+<p><code>${request-id}</code> &middot; ${time}</p>
+</body></html>
+```
+
+| Placeholder | Becomes |
+| --- | --- |
+| `${request-id}` | the request id — empty when the id is not of a safe shape (letters, digits, `.`, `_`, `-`, at most 64); every id a node makes is |
+| `${time}` | the answer's time, UTC, to the second: `2026-12-18T14:03:07Z` |
+| `${status}` | the rule's status |
+| `${retry-after}` | the seconds `Retry-After` carries (a `rate:` rule's); empty without one |
+| `${node}` | the node's `front-cache.id` — which node's log to search |
+
+- **The file**: under `conf/pages/`, ending in `.html` / `.htm`, `.txt` or `.json` (the extension is the
+  content type), UTF-8, at most **32 KiB** — keep it under 8: the page goes to everyone the rule refuses,
+  floods included. Every value is escaped for the page's type. Anything else in `${…}` is left as written,
+  with a WARN at load naming it.
+- **Who gets it**: a person's request — a top-level request, not `HEAD`, and for an `.html` page one whose
+  `Accept` names `text/html` (a browser's navigation). An `<fc:include>`, `fetch()`, `curl` and most
+  scanners get `"<status> Rejected"`. A `.txt` or `.json` page goes to every top-level request: it is
+  written for code. Every guard answer, page or not, carries the request id in `x-frontcache-request-id`.
+- **Self-contained**: every asset the page loads is the refused client's next request, which the same rule
+  refuses. Inline the CSS, use `data:` images; the load WARNs on a `src=`, `<link href=` or CSS `url(…)`
+  that points at your own site. An image on another host works, and tells that host who was refused.
+- **Read at load**: an edited page is served after `reload-guard-rules` (or the console's reload). The load
+  logs each page — `Guard rule 'listed': page conf/pages/blocked.html: 412 bytes, placeholders request-id,
+  time` — so you can see which version is live.
+- **A page that cannot be read never lifts the block**: missing, empty, over 32 KiB or not UTF-8, the rule
+  still refuses and answers `"<status> Rejected"`, with an ERROR at every load; `get-guard-rules` (the
+  console's Guard tab) shows it in the action, `(page unreadable: … - answering in text)`. Saving a rules
+  file through the console refuses a page the node cannot read.
+- Anywhere a reject is written: a rule's action, a held answer (`delay:2s => reject:403 @pages/blocked.html`),
+  a challenge's or a pace's `else`.
+- **Not on a trap**: a honeypot's answer should look like nothing is there — a page says the scanner was
+  caught. It is accepted, with a WARN.
+- **Not offered**: the rule's name (the request id gives it to whoever reads the log; on the page it would
+  tell the client which signal to change) and the client's address.
+- **An older node** reads `@pages/blocked.html` as the text of the body and sends it as it is — upgrade the
+  node before the rules file.
+
 ---
 
 ## 5. Rate limiting: how often, not what
@@ -1017,6 +1079,10 @@ status sent:
 ```
 2026-08-18T10:49:14,638-0600 5606c79f … direct redirected 0 -1 "127.0.0.1/whatever.htm" "160.202.254.65" fc-us-1 guest "curl/8.7.1" "ip-access" 301
 ```
+
+The second field is the **request id** — what a block page shows (§4.10) and what every guard answer
+carries in `x-frontcache-request-id`. A ticket quoting one is answered by `grep <id>
+frontcache-failed-requests.log` on each node; `${node}` on the page says which.
 
 For a **rate rule** the reason field carries the address that was counted, as
 `<rule>#<address>` — `"ip-flood#203.0.113.7"` — because the limiter's resolved address

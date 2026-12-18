@@ -75,6 +75,7 @@ import org.frontcache.guard.GuardAction;
 import org.frontcache.guard.GuardHold;
 import org.frontcache.guard.GuardMarks;
 import org.frontcache.guard.GuardOutcome;
+import org.frontcache.guard.GuardPage;
 import org.frontcache.guard.GuardRule;
 import org.frontcache.guard.GuardRuleEngine;
 import org.frontcache.guard.GuardScores;
@@ -1425,12 +1426,28 @@ public class FrontCacheEngine {
 			if (0 < retryAfterSeconds)
 				servletResponse.setHeader(FCHeaders.RETRY_AFTER, Integer.toString(retryAfterSeconds));
 
+			// Every response this node serves names its request id - the guard's own answers too, which until 2.17.0 were
+			// the one response without it, and the one support asks about (ideas O9)
+			servletResponse.setHeader(FCHeaders.X_FRONTCACHE_REQUEST_ID, context.getRequestId());
+
 			if (GuardAction.Type.REDIRECT == action.getType() || GuardAction.Type.CHALLENGE == action.getType())
 			{
 				servletResponse.setHeader("Location", outcome.getResolvedTarget());
 			} else {
-				servletResponse.setContentType("text/plain; charset=UTF-8");
-				servletResponse.getWriter().write(action.getBody());
+				// reject:<status> @pages/<file>: the page for a person's request, read at load; null - the text body, as
+				// for an include, a request not asking for HTML, or a page that cannot be read (GuardPage)
+				GuardPage page = action.getPage();
+				String rendered = (null != page) ? page.render(context, status) : null;
+				if (null != rendered)
+				{
+					servletResponse.setContentType(page.getKind().contentType());
+					servletResponse.setHeader("X-Content-Type-Options", "nosniff");
+					servletResponse.setContentLength(rendered.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
+					servletResponse.getWriter().write(rendered);
+				} else {
+					servletResponse.setContentType("text/plain; charset=UTF-8");
+					servletResponse.getWriter().write(action.getBody());
+				}
 			}
 		} catch (Exception e) {
 			logger.debug("Error writing guard rule '" + rule.getName() + "' response (" + status + "): " + e);
