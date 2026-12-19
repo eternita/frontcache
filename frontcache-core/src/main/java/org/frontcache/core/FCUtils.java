@@ -512,13 +512,17 @@ public class FCUtils {
 		for (String headerName : originWrappedResponse.getHeaderNames())
 		if (isIncludedHeaderToResponse(headerName))
 		{
+			String value = originWrappedResponse.getHeader(headerName);
+			if (!isIncludedOriginHeaderValue(headerName, value))
+				continue;
+
 			List<String> hValues = headers.get(headerName);
 			if(null == hValues)
 			{
 				hValues = new ArrayList<String>();
 				headers.put(headerName, hValues);
 			}
-			hValues.add(originWrappedResponse.getHeader(headerName));
+			hValues.add(value);
 		}
 		webResponse.setHeaders(headers);
 
@@ -847,7 +851,7 @@ public class FCUtils {
 		for (Header header : headers) {
 			String name = header.getName();
 
-			if (isIncludedHeaderToResponse(name))
+			if (isIncludedHeaderToResponse(name) && isIncludedOriginHeaderValue(name, header.getValue()))
 			{
 				List<String> hValues = map.get(name);
 				if(null == hValues)
@@ -866,7 +870,8 @@ public class FCUtils {
     	Map<String, List<String>> map = new TreeMap<String, List<String>>(String.CASE_INSENSITIVE_ORDER);
 		for (String name : response.getHeaderNames())
 		{
-			if (isIncludedHeaderToResponse(name))
+			String value = response.getHeader(name);
+			if (isIncludedHeaderToResponse(name) && isIncludedOriginHeaderValue(name, value))
 			{
 				List<String> hValues = map.get(name);
 				if(null == hValues)
@@ -874,16 +879,27 @@ public class FCUtils {
 					hValues = new ArrayList<String>();
 					map.put(name, hValues);
 				}
-				hValues.add(response.getHeader(name));
+				hValues.add(value);
 			}
 		}
 		return map;
 	}
 
 	/**
+	 * Whether one value of an origin response header is kept, where the origin's headers are read - after
+	 * {@link #isIncludedHeaderToResponse(String)} has kept the name. A {@code Set-Cookie} line setting a cookie listed in
+	 * {@link OriginCookieStrip#PROPERTY} is dropped (a CDN's own cookie in front of the origin); every other value is
+	 * kept. Not applied on write-out: a {@code Set-Cookie} is never cached, so there is no stored one to replay.
+	 */
+	public static boolean isIncludedOriginHeaderValue(String headerName, String value) {
+		return !("set-cookie".equalsIgnoreCase(headerName) && OriginCookieStrip.current().matchesSetCookie(value));
+	}
+
+	/**
 	 * Whether an origin response header is kept - in the response this node sends and in the cache entry it stores.
 	 * Also applied where an entry's headers are written to a client ({@code FrontCacheEngine}), so an entry cached
-	 * before 2.13.0, which may still hold a hop-by-hop header, does not replay it.
+	 * before 2.13.0, which may still hold a hop-by-hop header, does not replay it - and an entry cached before a
+	 * header was added to {@link OriginHeaderStrip#PROPERTY} does not replay that one.
 	 */
 	public static boolean isIncludedHeaderToResponse(String headerName) {
 		String name = headerName.toLowerCase(Locale.ROOT);
@@ -909,7 +925,10 @@ public class FCUtils {
 				return false;
 
 			default:
-				return true;
+				// what the operator asked to drop (front-cache.origin.strip-response-headers) - a CDN's own
+				// headers in front of the origin, say. Here, so a header cached before the list was set is not
+				// replayed either.
+				return !OriginHeaderStrip.current().matches(name);
 		}
 	}
 

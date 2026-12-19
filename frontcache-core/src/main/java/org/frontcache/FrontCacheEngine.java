@@ -84,6 +84,8 @@ import org.frontcache.guard.GuardScores;
 import org.frontcache.guard.GuardStep;
 import org.frontcache.guard.ratelimit.OutcomeCounts;
 import org.frontcache.core.FCUtils;
+import org.frontcache.core.OriginCookieStrip;
+import org.frontcache.core.OriginHeaderStrip;
 import org.frontcache.core.ApacheFcHttpClient;
 import org.frontcache.core.FcHttpClient;
 import org.frontcache.core.FrontCacheException;
@@ -541,6 +543,48 @@ public class FrontCacheEngine {
 		throw new IllegalStateException(message);
 	}
 
+	// The engine is rebuilt on every getFrontCache() until construction succeeds - log a refused list once.
+	private static final AtomicBoolean originHeaderStripRefusalLogged = new AtomicBoolean(false);
+
+	/**
+	 * Installs {@link OriginHeaderStrip#PROPERTY} and {@link OriginCookieStrip#PROPERTY}. A header list that would strip
+	 * a header this node needs from the origin (its own directives, Content-Type, Content-Encoding, Location, Set-Cookie,
+	 * or every header) refuses the start, as the retired multi-domain keys do: skipping the entry would leave an
+	 * operator believing it strips something. So does a cookie list with an entry that is no cookie name, or {@code *}.
+	 *
+	 * @throws IllegalStateException when a list is refused
+	 */
+	private void loadOriginHeaderStrip()
+	{
+		OriginHeaderStrip strip;
+		try {
+			strip = OriginHeaderStrip.parse(FCConfig.getProperty(OriginHeaderStrip.PROPERTY, ""));
+		} catch (IllegalArgumentException e) {
+			if (originHeaderStripRefusalLogged.compareAndSet(false, true))
+				logger.error(e.getMessage() + " - this node does not start until the list is fixed");
+			throw new IllegalStateException(e.getMessage(), e);
+		}
+
+		OriginHeaderStrip.install(strip);
+		if (!strip.isEmpty())
+			logger.info("Origin response headers stripped before they are served or cached: " + strip
+					+ " (" + OriginHeaderStrip.PROPERTY + ")");
+
+		OriginCookieStrip cookies;
+		try {
+			cookies = OriginCookieStrip.parse(FCConfig.getProperty(OriginCookieStrip.PROPERTY, ""));
+		} catch (IllegalArgumentException e) {
+			if (originHeaderStripRefusalLogged.compareAndSet(false, true))
+				logger.error(e.getMessage() + " - this node does not start until the list is fixed");
+			throw new IllegalStateException(e.getMessage(), e);
+		}
+
+		OriginCookieStrip.install(cookies);
+		if (!cookies.isEmpty())
+			logger.info("Origin cookies dropped from the Set-Cookie of a response: " + cookies
+					+ " (" + OriginCookieStrip.PROPERTY + ")");
+	}
+
 	private void loadOriginConfig()
 	{
 		rejectRetiredDomainConfig();
@@ -661,6 +705,8 @@ public class FrontCacheEngine {
                 logger.info("Origin calls will carry X-Forwarded-Host: " + getPublicDomain()
                         + " (" + FORWARD_PUBLIC_HOST_KEY + "=true)");
         }
+
+        loadOriginHeaderStrip();
 
         bypassPassthroughEncoding = "true".equalsIgnoreCase(
                 FCConfig.getProperty(BYPASS_PASSTHROUGH_ENCODING_KEY, "false"));
