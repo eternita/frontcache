@@ -60,6 +60,9 @@ and `#` comments are ignored.
 
 ### Conditions you can use
 
+Every condition `guard-rules.conf` takes. [guard-grammar.md](guard-grammar.md) has them all on one page with
+`bots.conf`'s, the `rate:` and `pace:` attributes, the release each appeared in and what the parser refuses.
+
 | Condition | True when |
 | --- | --- |
 | `host:ip` | the request came to an IP address instead of a hostname |
@@ -68,6 +71,7 @@ and `#` comments are ignored.
 | `query~<regex>` | the query string matches (`?` included) |
 | `url~<regex>` | the whole URL matches |
 | `method:GET` | the HTTP method is GET (POST, HEAD, …) |
+| `ua~<regex>` or `ua-contains:<text>` | the User-Agent matches / contains the text, any case — the same checks `bots.conf` uses to classify; a rule here usually reads the result instead, through `client-type:` |
 | `client-type:bot` \| `client-type:guest` \| `client-type:<declared type>` | how Frontcache classified the visitor, using `bots.conf`. A type declared there (`@type customer like guest`) is also its base, so `client-type:guest` matches customers too; "guests who are not customers" is `client-type:guest ; !client-type:customer`. A name `bots.conf` does not declare is refused at load |
 | `cookie:<name>` | that cookie is present (presence only — values are never read) |
 | `cookie-hmac:<name>` | that cookie carries a value signed with this node's secret, not yet expired — evidence a client cannot forge (§4.1, since 2.13.0) |
@@ -76,6 +80,7 @@ and `#` comments are ignored.
 | `header:<name>` or `header:<name>~<regex>` | the header is present / matches. Refused on the header the node reads the TLS fingerprint from — write `ja4:` there (§4.5) |
 | `ja4:<pattern>[,…]`, `ja4:@<file>` or `ja4~<regex>` | the visitor's TLS fingerprint (JA4), as the TLS terminator forwarded it from a trusted proxy, matches — `t13d1516h2_8daaf6152771_02713d6af862`, `t12*`, `*_8daaf6152771_*`; `@lists/<file>` may change while the node runs. **With no fingerprint the rule does not match, negated or not** (§4.5, since 2.16.0) |
 | `request-type:<toplevel\|include\|include-async>` | `toplevel` is a request from a client; the others are `<fc:include>` fragments re-entering the engine |
+| `edge-token` | the request carries this node's `front-cache.edge-token` — it came through your own edge; `!edge-token` is "reached this node directly", on a second-layer node. Refused on a node without a token ([security.md](security.md) §5, since 2.11.0) |
 | `rate:<limit>/<window>` | one client IP — or, with `key=`, its network, one API key, one session — has already sent `<limit>` requests in the current `<window>` (or, with `cost=score:<name>`, a score total — §4.8) — **§5**, and it needs one property set first |
 | `score:<name>>=<n>` | the request's score `<name>` — the weights of the `score` rules above that matched it — is at least `<n>`; `!score:<name>>=<n>` is "below" (§4.8, since 2.16.0) |
 

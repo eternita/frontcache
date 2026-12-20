@@ -393,15 +393,20 @@ Java/JSP origins can use the taglib instead:
 From Java:
 
 ```java
-new FrontCacheAgent("http://fc-host:9080", apiKey).removeFromCache("/store/product/42.*");
+new FrontCacheAgent("http://fc-host:9080", apiKey).removeFromCache("/store/product/42"); // one URL
+new FrontCacheAgent("http://fc-host:9080", apiKey).removeFromCache("product-42");        // or a tag
 ```
+
+The filter is a path or a tag, matched as text, not a pattern - every page and fragment about one product is
+cleared by the tag the origin gave them (`x-frontcache-component-tags`), and `*` empties the node
+([cache-concept.md](cache-concept.md) §9).
 
 `FrontCacheAgentCluster` fans the same call out to every node in a multi-region deployment. From
 anything else, the management API is plain HTTP:
 
 ```sh
 curl -s -H "Authorization: Bearer YOUR_API_KEY" \
-  "http://fc-host:9080/frontcache-io?action=invalidate&filter=/store/product/42.*"
+  "http://fc-host:9080/frontcache-io?action=invalidate&filter=product-42"
 ```
 
 ---

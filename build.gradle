@@ -457,6 +457,20 @@ project(':frontcache-core') {
         // because Gradle does not pass -D through to the test JVM; default false so the normal build
         // can only compare, never regenerate.
         systemProperty 'fc.dashboard.keys.regenerate', System.getProperty('fc.dashboard.keys.regenerate', 'false')
+
+        // Tests that parse the public docs (GuardGrammarDocTest, ImpostorRecipesTest, DocsForAgentsTest) read them from
+        // outside the module - declared, or editing a doc leaves the test task up to date and the doc unchecked.
+        inputs.dir(rootProject.file('docs'))
+            .withPropertyName('publicDocs')
+            .withPathSensitivity(PathSensitivity.RELATIVE)
+        inputs.files(rootProject.file('llms.txt'), rootProject.file('CLAUDE.md'),
+                rootProject.file('frontcache-server/FRONTCACHE_HOME/conf/bots.conf'))
+            .withPropertyName('agentIndex')
+            .withPathSensitivity(PathSensitivity.RELATIVE)
+        // the operator skill, which DocsForAgentsTest holds to the actions and the parsers
+        inputs.dir(rootProject.file('skills'))
+            .withPropertyName('agentSkills')
+            .withPathSensitivity(PathSensitivity.RELATIVE)
     }
 }
 

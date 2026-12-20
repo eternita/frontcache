@@ -1,0 +1,61 @@
+# Frontcache
+
+> Frontcache is an open-source (Apache-2.0) edge server for web sites: a bot defense (guard rules that reject,
+> challenge, slow down or rate-limit a request before it costs anything) and a page-fragment cache in front of, or
+> inside, the application. It runs as a standalone reverse proxy in front of an origin in any language, or as a servlet
+> filter inside a Java application. It is self-hosted, configured with plain text files under `FRONTCACHE_HOME/conf/`,
+> and operated through a management API (`/frontcache-io?action=<name>`, with an API key).
+
+Every link below is the raw markdown of a document on `main`. A feature is marked with the release it appeared in
+("since <version>"); ask a node its release with `action=get-node-stats` (the `version` field, as of 2.17.0) before
+relying on one.
+
+## Start here
+
+- [Guard and bots grammar](https://raw.githubusercontent.com/eternita/frontcache/main/docs/guard-grammar.md): every condition, action, flag and attribute of `guard-rules.conf` and `bots.conf` on one page, with an example each and the release it appeared in - read it whole before writing a rule
+- [Cache concepts](https://raw.githubusercontent.com/eternita/frontcache/main/docs/cache-concept.md): how Frontcache works - the two entry modes, the request lifecycle, the response headers an origin drives caching with, fragments and includes, `FRONTCACHE_HOME`, ports
+- [Operator skill](https://raw.githubusercontent.com/eternita/frontcache/main/skills/frontcache-operator/SKILL.md): how an AI agent operates a node - reaching the management API, the rules it keeps (read first, write only on a yes, every new refusing rule in dry-run), and which playbook answers which question
+- [Security concepts](https://raw.githubusercontent.com/eternita/frontcache/main/docs/security-concept.md): how the guard works - `bots.conf` versus `guard-rules.conf`, verdicts versus signals, whose address a rule sees, evidence a client cannot forge
+
+## Operate
+
+- [Install guide](https://raw.githubusercontent.com/eternita/frontcache/main/docs/install-guide.md): the five ways to install, upgrade and roll back, and troubleshooting
+- [Security](https://raw.githubusercontent.com/eternita/frontcache/main/docs/security.md): the API key, what the management API exposes, and hardening a node
+- [Guard rules, getting started](https://raw.githubusercontent.com/eternita/frontcache/main/docs/guard-getting-started.md): recipes for `guard-rules.conf`, rolling a rule out in dry-run, finding out why a visitor was refused (`guard-lookup`), settings
+- [Rate limiting how-to](https://raw.githubusercontent.com/eternita/frontcache/main/docs/rate-limit-howto.md): `rate:` in depth - windows, buckets, keys, outcomes, costs, sizing, and thirteen scenarios
+- [search-cidr how-to](https://raw.githubusercontent.com/eternita/frontcache/main/docs/search-cidr-howto.md): aggregating a request log into CIDR blocks and turning one into a `client-ip:` rule
+- [Console and dashboards](https://raw.githubusercontent.com/eternita/frontcache/main/docs/console-dashboards.md): the console, and getting metrics into Prometheus, Grafana or OTLP (`/fc-metrics`, the hit-ratio query)
+- [Resilience command flow](https://raw.githubusercontent.com/eternita/frontcache/main/docs/resilience-command-flow.md): how every origin call is circuit-broken, and what serves a fallback
+- [Log analytics](https://raw.githubusercontent.com/eternita/frontcache/main/log-analytics/README.md): the request and failed-requests logs into Elasticsearch and Kibana, and their parsed fields
+
+## Operate with an agent
+
+- [Management actions](https://raw.githubusercontent.com/eternita/frontcache/main/skills/frontcache-operator/actions.md): every action of `/frontcache-io` - whether it reads or changes the node, its parameters, what its answer means, and that an unknown name answers a ping
+- [Reading the logs](https://raw.githubusercontent.com/eternita/frontcache/main/skills/frontcache-operator/logs.md): the request and failed-requests logs column by column, and the `awk` that aggregates them
+- [Why was this visitor refused?](https://raw.githubusercontent.com/eternita/frontcache/main/skills/frontcache-operator/playbooks/why-refused.md): from a request id or an address to the rule, list or limit that decided, with `guard-lookup`
+- [The hit ratio dropped](https://raw.githubusercontent.com/eternita/frontcache/main/skills/frontcache-operator/playbooks/hit-ratio-dropped.md): the cache's ratio by tier and by path, and the cause - a cold cache, an invalidation, the origin's headers, a new uncached path
+- [Size a rate limit from the log](https://raw.githubusercontent.com/eternita/frontcache/main/skills/frontcache-operator/playbooks/size-a-rate-limit.md): each address's busiest window, its distribution, and what a limit would have refused
+- [A crawler is hammering the origin](https://raw.githubusercontent.com/eternita/frontcache/main/skills/frontcache-operator/playbooks/crawler-on-the-origin.md): who causes the origin calls, whether a crawler is who it says, then classify, pace or refuse it
+- [Prepare an upgrade](https://raw.githubusercontent.com/eternita/frontcache/main/skills/frontcache-operator/playbooks/prepare-an-upgrade.md): each node's release, the notes in between, the lines a node skips today, and the checklist
+- [Operator skill README](https://raw.githubusercontent.com/eternita/frontcache/main/skills/frontcache-operator/README.md): installing the skill, and trying it against the demo shop
+
+## Origin integration
+
+- [HTTP headers](https://raw.githubusercontent.com/eternita/frontcache/main/docs/http-headers.md): the `x-frontcache-component-*` headers an origin in any language sets to say what to cache
+- [JSP tags](https://raw.githubusercontent.com/eternita/frontcache/main/docs/jsp-tags.md): the same contract as tags, for a Java origin
+- [Include combining](https://raw.githubusercontent.com/eternita/frontcache/main/docs/include-combining.md): batching the fragments a page is missing into one origin call
+
+## Releases
+
+- [Release notes index](https://raw.githubusercontent.com/eternita/frontcache/main/docs/release-notes/README.md): one note per release - what breaks, what to do before upgrading, and what kept its old name
+- [Downloads](https://raw.githubusercontent.com/eternita/frontcache/main/docs/downloads.md): direct links to every artifact of the current and previous release, with checksums
+
+## Optional
+
+- [README](https://raw.githubusercontent.com/eternita/frontcache/main/README.md): the project's front page
+- [Doc index](https://raw.githubusercontent.com/eternita/frontcache/main/docs/doc-index.md): the same documents as a table for people, with the demo walkthrough
+- [Deployment use cases](https://raw.githubusercontent.com/eternita/frontcache/main/docs/deployment-usecases.md): the three topologies - filter, standalone proxy, multi-region - and their setup
+- [Docker options](https://raw.githubusercontent.com/eternita/frontcache/main/docs/docker.md): the server, the console, an nginx front door or the ELK stack in containers
+- [Value](https://raw.githubusercontent.com/eternita/frontcache/main/docs/value.md): a measured cache-on / cache-off comparison and what it buys
+- [Benchmark harness](https://raw.githubusercontent.com/eternita/frontcache/main/benchmark/README.md): replaying a request log against a node, and the request log to CSV
+- [Examples](https://raw.githubusercontent.com/eternita/edge-examples/main/README.md): a demo store behind Frontcache in six origin languages, and an nginx front door

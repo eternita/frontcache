@@ -201,9 +201,13 @@ public class FrontCacheCluster {
 //	}
 
 	/**
+	 * Invalidates cached entries - the {@code invalidate} action. The filter is text, never a pattern: on disk (L2, the
+	 * default tier) it removes the entry of exactly that path (scheme and host ignored) and every entry the origin tagged
+	 * with it ({@code x-frontcache-component-tags}); in memory (entries stored with cache-level L1) every key containing
+	 * it. {@code "*"} empties the node. A product's pages and fragments are cleared by the tag they share.
 	 *
-	 * @param filter
-	 * @return
+	 * @param filter a path, a tag, or {@code "*"}
+	 * @return each node's answer, by node
 	 */
 	public Map<String, String> removeFromCache(String filter)
 	{

@@ -28,7 +28,7 @@ Callers send it as a header:
 
 ```sh
 curl -H "Authorization: Bearer YOUR_API_KEY" \
-  "http://<edge>/frontcache-io?action=get-cache-status"
+  "http://<edge>/frontcache-io?action=get-cache-state"
 ```
 
 - **It ships as the literal `CHANGE_ME`.** So does `front-cache.default-domain`. Editing both is
@@ -85,8 +85,8 @@ rules, allow it (Frontcache warns at startup when a rule would block it).
 Anything holding the api key can empty the cache. That is the point of the key.
 
 ```java
-new FrontCacheAgent("http://fc-host:9080", apiKey).removeFromCache("/store/product/42.*");
-cluster.removeFromCache("/store/product/42.*");   // fans out to every node
+new FrontCacheAgent("http://fc-host:9080", apiKey).removeFromCache("product-42");
+cluster.removeFromCache("product-42");   // fans out to every node
 ```
 
 - **`filter=*` empties the whole node**, replicated entries included. There is no confirmation

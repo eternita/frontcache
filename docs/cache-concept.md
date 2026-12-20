@@ -172,9 +172,12 @@ The embedded-Jetty launcher defaults:
 
 Two ways an entry leaves the cache: its `maxage` expires, or something invalidates it.
 
-Invalidation is by **regexp over URLs** or by **tag** — the `x-frontcache-component-tags` value a
+Invalidation is by **one URL** or by **tag** — the `x-frontcache-component-tags` value a
 fragment was stored with — so one product update can clear every fragment carrying
-`product-42`, across every page that includes it.
+`product-42`, across every page that includes it. The filter is text, never a pattern: on disk
+(L2, the default) it removes the entry of exactly that path (scheme and host ignored) and every
+entry tagged with it; in memory (entries the origin marked `cache-level` L1) every key that
+contains it. `/store/product/42.*` removes nothing; `*` alone empties the node.
 
 It is requested through the management API at **`/frontcache-io`**
 (`FrontCacheIOServlet`, `action=<name>`), guarded by the api key
