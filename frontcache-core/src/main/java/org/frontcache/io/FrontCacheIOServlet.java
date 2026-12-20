@@ -67,6 +67,7 @@ import org.frontcache.guard.GuardLookup;
 import org.frontcache.guard.GuardRule;
 import org.frontcache.guard.GuardRuleEntry;
 import org.frontcache.guard.LiveLists;
+import org.frontcache.license.BuildInfo;
 import org.frontcache.plugin.ManagementAction;
 import org.frontcache.plugin.ManagementRequest;
 import org.frontcache.plugin.event.CacheInvalidated;
@@ -362,6 +363,9 @@ public class FrontCacheIOServlet extends HttpServlet {
 		stats.setModules(FrontcachePlugins.ids());
 		stats.setPlugins(FrontcachePlugins.stats());
 		stats.setTlsFingerprint(TlsFingerprintStats.current());
+		BuildInfo build = BuildInfo.current();
+		stats.setVersion(build.getVersion());
+		stats.setReleaseDate((null == build.getReleaseDate()) ? null : build.getReleaseDate().toString());
 		return stats;
 	}
 

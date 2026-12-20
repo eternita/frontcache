@@ -64,6 +64,9 @@ public class NodeStatsActionResponse extends ActionResponse {
 
 	private TlsFingerprintStats tlsFingerprint;
 
+	private String version;
+	private String releaseDate;
+
 	public NodeStatsActionResponse() { // for JSON mapper
 
 	}
@@ -234,6 +237,31 @@ public class NodeStatsActionResponse extends ActionResponse {
 
 	public void setTlsFingerprint(TlsFingerprintStats tlsFingerprint) {
 		this.tlsFingerprint = tlsFingerprint;
+	}
+
+	/**
+	 * The Frontcache release this node runs ({@code BuildInfo}'s version, as of 2.17.0) - what a reader compares a
+	 * feature's "since" with before writing a rule that names it. {@code unknown} from a build that carries no
+	 * build-info; null from a node that predates the field - "not reported", never a version.
+	 */
+	public String getVersion() {
+		return version;
+	}
+
+	public void setVersion(String version) {
+		this.version = version;
+	}
+
+	/**
+	 * The day that release was cut, {@code yyyy-MM-dd} (2.17.0) - a release candidate carries the day it was built.
+	 * Null when the build carries none, and from a node that predates the field.
+	 */
+	public String getReleaseDate() {
+		return releaseDate;
+	}
+
+	public void setReleaseDate(String releaseDate) {
+		this.releaseDate = releaseDate;
 	}
 
 }

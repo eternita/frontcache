@@ -18,6 +18,7 @@ package org.frontcache.tests.base;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import java.net.URL;
@@ -35,6 +36,8 @@ import org.frontcache.cache.CacheProcessor;
 import org.frontcache.client.FrontCacheClient;
 import org.frontcache.core.FCHeaders;
 import org.frontcache.core.FCUtils;
+import org.frontcache.io.NodeStatsActionResponse;
+import org.frontcache.license.BuildInfo;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Ignore;
@@ -70,6 +73,20 @@ public abstract class CommonTests extends TestsBase {
 		super.tearDown();
 	}
 
+
+	/**
+	 * {@code get-node-stats} names the release the node runs (2.17.0) - what an agent or a console compares a feature's
+	 * "since" with. The node and this test JVM are built from one checkout, so they carry the same build-info.
+	 */
+	@Test
+	public void nodeStatsNameTheNodesRelease() throws Exception {
+		NodeStatsActionResponse stats = frontcacheClient.getNodeStatsActionResponse();
+		assertNotNull(getFrontCacheBaseURLLocalhost(), stats);
+
+		BuildInfo build = BuildInfo.current();
+		assertEquals(build.getVersion(), stats.getVersion());
+		assertEquals((null == build.getReleaseDate()) ? null : build.getReleaseDate().toString(), stats.getReleaseDate());
+	}
 
 	@Test
 	public void jsp() throws Exception {

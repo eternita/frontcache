@@ -16,6 +16,7 @@
 package org.frontcache.io;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import org.frontcache.cache.CacheStats;
@@ -192,6 +193,36 @@ public class NodeStatsActionResponseTest {
 		assertEquals("a field nobody sent is unknown", CacheStats.UNKNOWN, received.getL1ContentBytes());
 		assertEquals(FcNodeStats.UNKNOWN, received.getHeapUsedBytes());
 		assertEquals(FcNodeStats.UNKNOWN_LOAD, received.getCpuProcessLoad(), 0.0);
+	}
+
+	// ---- the node's release (2.17.0) ---------------------------------------------------------
+
+	@Test
+	public void theReleaseRoundTrips() throws Exception
+	{
+		NodeStatsActionResponse sent = new NodeStatsActionResponse(CacheStats.NOT_TRACKED, FcNodeStats.NOT_TRACKED);
+		sent.setVersion("2.17.0");
+		sent.setReleaseDate("2027-01-15");
+
+		JsonNode json = jsonMapper.readTree(jsonMapper.writeValueAsString(sent));
+		assertEquals("2.17.0", json.get("version").asText());
+		assertEquals("2027-01-15", json.get("releaseDate").asText());
+
+		NodeStatsActionResponse received = jsonMapper.readValue(jsonMapper.writeValueAsBytes(sent), NodeStatsActionResponse.class);
+		assertEquals("2.17.0", received.getVersion());
+		assertEquals("2027-01-15", received.getReleaseDate());
+	}
+
+	/** An older node sends no release: "not reported", never a version a reader could compare a "since" with. */
+	@Test
+	public void anOlderNodesReleaseIsNullNotAVersion() throws Exception
+	{
+		NodeStatsActionResponse received = jsonMapper.readValue(
+				"{\"action\":\"get-node-stats\",\"responseStatus\":\"OK\",\"l1Entries\":4}",
+				NodeStatsActionResponse.class);
+
+		assertNull(received.getVersion());
+		assertNull(received.getReleaseDate());
 	}
 
 	// ---- the action is discoverable ----------------------------------------------------------

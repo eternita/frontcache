@@ -163,7 +163,8 @@ a configured origin.
 
    ```java
    FrontCacheAgent agent = new FrontCacheAgent("https://fc-host.example.com", apiKey);
-   agent.removeFromCache("/store/product-details-42.*"); // regexp filter
+   agent.removeFromCache("/store/product-details-42");   // one URL's path - text, not a pattern
+   agent.removeFromCache("product-42");                  // or a tag the origin set
    ```
 
    Or call the IO API directly (see §4).
@@ -224,7 +225,7 @@ Two caching tiers:
                "https://edge-apac-1.example.com",
                "https://origin.example.com"),  // include the origin filter node
        apiKey);
-   cluster.removeFromCache("/store/product/42.*");
+   cluster.removeFromCache("product-42");   // a tag: every fragment the origin tagged with it
    ```
 
    This fans the `invalidate` action (with the api key) to every node so a content

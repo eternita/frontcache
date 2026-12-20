@@ -867,16 +867,16 @@ SCENES.push({
     add(changed,"text",{x:1200,y:186,class:"sm",fill:"var(--amber)"},"your application just committed it");
 
     const codeUrl = codePanel(root, 1180, 224, 360, [
-      "// by URL pattern",
-      "agent.removeFromCache(siteKey,",
-      '  "/store/product-details-42.*");'
+      "// by URL - its path, exactly",
+      "agent.removeFromCache(",
+      '  "/store/product-details-42.htm");'
     ], {fs:11.5});
     const codeTag = codePanel(root, 1180, 320, 360, [
       "// by tag - the origin stored it",
       "x-frontcache-component-tags:",
       "  product-42",
       "",
-      "agent.removeFromCache(siteKey,",
+      "agent.removeFromCache(",
       '  "product-42");'
     ], {fs:11.5});
 
@@ -904,14 +904,14 @@ SCENES.push({
         t.tagsText.setAttribute("fill", st === "gone" ? "var(--red)" : "var(--ink-4)");
       });
     }
-    const byUrl  = t => /^\/store\/product-details-42/.test(t.own) ? "gone" : "cached";
+    const byUrl  = t => t.own === "/store/product-details-42.htm" ? "gone" : "cached";
     const byTag  = t => t.tags.indexOf("product-42") >= 0 ? "gone" : "cached";
     const byStar = () => "empty";
 
     return {
       controls(host, refresh){
         const u = document.createElement("button");
-        u.textContent = "Invalidate by URL pattern";
+        u.textContent = "Invalidate by URL";
         u.onclick = () => { live.mode = "url"; live.calls++; refresh(); };
         const g2 = document.createElement("button");
         g2.textContent = "Invalidate by tag product-42";
@@ -948,7 +948,7 @@ SCENES.push({
           fade(cluster, 1); fade(warn, live.mode==="star" ? 1 : .3);
           fanDots.forEach(d => d.setAttribute("opacity",0));
           cap.textContent = "You are driving.";
-          cap2.textContent = "URL patterns cut down the site. Tags cut across it. Both are one call from your application.";
+          cap2.textContent = "A URL removes its own entry. A tag cuts across the site. Both are one call from your application.";
           return;
         }
         pages.forEach((pg,i) => fade(pg.g, seg(t,0+i*.4,1.2+i*.4)));
@@ -976,10 +976,10 @@ SCENES.push({
 
         if (t < 7){ cap.textContent = "The same fragment is on three pages, and the origin said so with a tag.";
                     cap2.textContent = ""; }
-        else if (t < 15){ cap.textContent = "By URL pattern — the entries whose own key matched, and only those.";
+        else if (t < 15){ cap.textContent = "By URL — the entry stored under that path, and only that one.";
                     cap2.textContent = "Exactly right for the product page itself. It leaves the same product stale in the category listing, in search, and in every recommendations rail."; }
         else if (t < 26){ cap.textContent = "By tag — every fragment carrying product-42, wherever it appears.";
-                    cap2.textContent = "URL patterns cut down the site. Tags cut across it. That is the whole difference, and it is why the origin sets tags."; }
+                    cap2.textContent = "A URL removes one entry. A tag cuts across the site. That is the whole difference, and it is why the origin sets tags."; }
         else if (t < 34){ cap.textContent = "One call reaches every node.";
                     cap2.textContent = "FrontCacheAgentCluster fans the same invalidation to every edge and to the origin's own filter — the topology of scene 7."; }
         else { cap.textContent = "And the honest bit.";
