@@ -64,6 +64,9 @@ import org.frontcache.resilience.fr.FallbackConfigEntry;
 import org.frontcache.bots.BotRuleEntry;
 import org.frontcache.cache.CacheProcessor;
 import org.frontcache.io.ActionResponse;
+import org.frontcache.io.GetKeyInfoActionResponse;
+import org.frontcache.io.GetManagementKeysActionResponse;
+import org.frontcache.io.ReloadManagementKeysActionResponse;
 import org.frontcache.io.ConfigFile;
 import org.frontcache.io.ConfigWriteAction;
 import org.frontcache.io.GetPluginConfigActionResponse;
@@ -1081,6 +1084,65 @@ public class FrontCacheClient {
 		return none;
 	}
 
+	/**
+	 * {@code get-key-info} (2.17.0): the name and scopes of the key this client sends.
+	 *
+	 * @return the answer; for a node that predates the action (a ping) one marked {@code legacy} - one key, scopes
+	 *         unknown, never "every scope confirmed"; null when the edge could not be reached. A refused key is an
+	 *         ERROR answer.
+	 */
+	public GetKeyInfoActionResponse getKeyInfo()
+	{
+		GetKeyInfoActionResponse response = call(Map.of("action", FrontcacheAction.GET_KEY_INFO),
+				GetKeyInfoActionResponse.class);
+		if (null == response || !isPing(response))
+			return response;
+
+		GetKeyInfoActionResponse legacy = new GetKeyInfoActionResponse();
+		legacy.setKeyed(true);
+		legacy.setLegacy(true);
+		return legacy;
+	}
+
+	/**
+	 * {@code get-management-keys} (2.17.0, {@code read}): every key's name, scopes, ends and last use, and the keys
+	 * file's state - never a key or a hash.
+	 *
+	 * @return the answer, an ERROR for a node that predates it (never an empty list read as "no keys"), or null when
+	 *         the edge could not be reached
+	 */
+	public GetManagementKeysActionResponse getManagementKeys()
+	{
+		GetManagementKeysActionResponse response = call(Map.of("action", FrontcacheAction.GET_MANAGEMENT_KEYS),
+				GetManagementKeysActionResponse.class);
+		if (null == response || !isPing(response))
+			return response;
+
+		GetManagementKeysActionResponse none = new GetManagementKeysActionResponse();
+		none.setResponseStatus(ActionResponse.RESPONSE_STATUS_ERROR);
+		none.setErrorDescription("this node predates management keys");
+		return none;
+	}
+
+	/**
+	 * {@code reload-management-keys} (2.17.0, {@code config}): re-reads {@code conf/management-keys.conf} now.
+	 *
+	 * @return the answer - {@code applied} false with the reasons when the file was refused - an ERROR for a node
+	 *         that predates it, or null when the edge could not be reached
+	 */
+	public ReloadManagementKeysActionResponse reloadManagementKeys()
+	{
+		ReloadManagementKeysActionResponse response = call(Map.of("action", FrontcacheAction.RELOAD_MANAGEMENT_KEYS),
+				ReloadManagementKeysActionResponse.class);
+		if (null == response || !isPing(response))
+			return response;
+
+		ReloadManagementKeysActionResponse none = new ReloadManagementKeysActionResponse();
+		none.setResponseStatus(ActionResponse.RESPONSE_STATUS_ERROR);
+		none.setErrorDescription("this node predates management keys");
+		return none;
+	}
+
 	private SetConfigActionResponse setConfig(String fileId, String fileName, String content, String baseHash, boolean apply)
 	{
 		List<NameValuePair> urlParameters = new ArrayList<NameValuePair>();
@@ -1419,6 +1481,22 @@ public class FrontCacheClient {
 		}
 
 		return result.toString();
+	}
+
+	/**
+	 * A fingerprint of the key this client sends - the start of its SHA-256, never the key (2.17.0): what a cache of an
+	 * edge's answers about "this key" is keyed by beside the URL, so a changed key is a new entry. "" for no key.
+	 */
+	public String keyFingerprint() {
+		if (null == apiKey || apiKey.isEmpty())
+			return "";
+		try {
+			byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+					.digest(apiKey.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+			return java.util.HexFormat.of().formatHex(digest, 0, 8);
+		} catch (java.security.NoSuchAlgorithmException e) {
+			throw new IllegalStateException("SHA-256 is required of every JDK", e);
+		}
 	}
 
 	public String getFrontCacheURL() {

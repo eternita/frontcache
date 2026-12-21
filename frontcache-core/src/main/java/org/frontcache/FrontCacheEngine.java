@@ -111,7 +111,6 @@ public class FrontCacheEngine {
 
 	// This node's site. One node serves one site; multi-domain config is retired.
 	private String domain;          // front-cache.default-domain
-	private String apiKey;          // front-cache.api-key
 	private String originHost;      // front-cache.origin-host
 	private String originHttpPort;  // front-cache.origin-http-port
 	private String originHttpsPort; // front-cache.origin-https-port
@@ -348,14 +347,6 @@ public class FrontCacheEngine {
 		return trimmed;
 	}
 
-	/**
-	 * @return true when {@code apiKey} is this node's configured management API key
-	 */
-	public boolean isNodeApiKey(String apiKey)
-	{
-		return null != apiKey && 0 < apiKey.length() && apiKey.equals(this.apiKey);
-	}
-
 	// synchronized on the same monitor as getFrontCache() so a shutdown/reload can't interleave with
 	// a lazy init and leave two engines (and two Lucene writers) alive.
 	public static void destroy() {
@@ -590,7 +581,6 @@ public class FrontCacheEngine {
 		rejectRetiredDomainConfig();
 
 		domain          = FCConfig.getProperty("front-cache.default-domain", FCConfig.DEFAULT_DOMAIN);
-		apiKey          = FCConfig.getProperty("front-cache.api-key", "");
 		originHost      = FCConfig.getProperty("front-cache.origin-host", "localhost");
 		originHttpPort  = FCConfig.getProperty("front-cache.origin-http-port", "80");
 		originHttpsPort = FCConfig.getProperty("front-cache.origin-https-port", "443");
@@ -615,6 +605,7 @@ public class FrontCacheEngine {
 		loadPublicIdentityConfig();
 
 		EdgeToken.logConfiguration(logger);
+		org.frontcache.management.ManagementKeys.logStartup(logger);
 		IncludeMarker.logConfiguration(logger, org.frontcache.include.IncludeProcessorBase.INCLUDE_FETCH_TARGET_EDGE
 				.equalsIgnoreCase(FCConfig.getProperty(org.frontcache.include.IncludeProcessorBase.INCLUDE_FETCH_TARGET_PROPERTY, "").trim()));
 

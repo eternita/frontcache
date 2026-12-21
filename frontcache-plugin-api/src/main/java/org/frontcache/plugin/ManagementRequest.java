@@ -44,9 +44,33 @@ public interface ManagementRequest {
 
 	/**
 	 * The write gate: stricter than the read gate - it refuses on a node with no API key configured. A plugin's
-	 * state-changing action must check it.
+	 * state-changing action must check it. On a node with named management keys (2.17.0) it is "keyed, and this
+	 * call's key holds the {@code plugins} scope" - a {@code read} key reaches a plugin's action and is refused here.
+	 *
+	 * <p><b>Ask it on the write path only.</b> As of 2.17.0 a call that asks and passes is a state-changing call to the
+	 * node: one line on its {@code org.frontcache.management} log and a {@code management.called} event. A read that
+	 * merely tells its caller what it could do asks {@link #hasScope hasScope("plugins")} instead, which answers the
+	 * same and records nothing.
 	 */
 	boolean isAuthorizedToWrite();
+
+	/**
+	 * The name of the key this call authenticated with (2.17.0) - {@code master} for {@code front-cache.api-key}, a
+	 * {@code conf/management-keys.conf} name, or null on a node with no key. Never the key itself: a plugin may name
+	 * it in its own record ("lifted by key {@code console}").
+	 */
+	default String keyName() {
+		return null;
+	}
+
+	/**
+	 * Whether this call's key holds a management scope (2.17.0): {@code metrics}, {@code read}, {@code invalidate},
+	 * {@code cache}, {@code config} or {@code plugins}; a key with {@code all} holds every one. False on a node with no
+	 * key - nobody holds a key there - and for a scope this node does not know.
+	 */
+	default boolean hasScope(String scope) {
+		return false;
+	}
 
 	/**
 	 * Answers with a raw body instead of JSON; the action must then return null.

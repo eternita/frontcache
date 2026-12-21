@@ -215,6 +215,7 @@ public class FcMetricsExport {
 		bindVisitorTypeMetrics();
 		bindTlsFingerprintMetrics();
 		bindIncludeMarkerMetrics();
+		bindManagementMetrics();
 		bindJvmMetrics();
 
 		bindPluginMetrics();
@@ -459,6 +460,8 @@ public class FcMetricsExport {
 	private boolean boundGuardTraffic;
 	private boolean boundTlsFingerprint;
 	private final Map<String, Boolean> boundVisitorTypes = new HashMap<String, Boolean>();
+
+	private final Map<String, Boolean> boundManagementSeries = new HashMap<String, Boolean>();
 
 	private boolean combineBound = false;
 
@@ -825,6 +828,33 @@ public class FcMetricsExport {
 	}
 
 	/**
+	 * {@code frontcache_management_requests_total{key, result}} (2.17.0): management calls - {@code /frontcache-io},
+	 * {@code /fc-metrics}, the dashboard stream - by the key that made them and what the gate concluded
+	 * ({@code allowed}, {@code denied-credential}, {@code denied-scope}). {@code key} is a keys file's name,
+	 * {@code master} or {@code none}: at most {@code ManagementKeysFile.MAX_KEYS} + 2 at a time and
+	 * {@code ManagementGate.MAX_SERIES} series ever - never the credential, never a caller-sent value. Bound as
+	 * each series is first counted, so a node nobody manages exports none.
+	 */
+	private synchronized void bindManagementMetrics()
+	{
+		for (String series : org.frontcache.management.ManagementGate.series())
+		{
+			if (Boolean.TRUE.equals(boundManagementSeries.get(series)))
+				continue;
+			boundManagementSeries.put(series, Boolean.TRUE);
+
+			int split = series.indexOf('\u0000');
+			String key = series.substring(0, split);
+			String result = series.substring(split + 1);
+			FunctionCounter.builder("management.requests", series,
+					s -> org.frontcache.management.ManagementGate.count(s))
+					.description("Management calls by the key that made them and the gate's answer")
+					.tags(Tags.of("key", key, "result", result))
+					.register(registry);
+		}
+	}
+
+	/**
 	 * {@code frontcache_visitor_requests_total{type}}: top-level requests by visitor type (the leaf). One series per
 	 * root and declared type the node runs - bound before its first request, so a type reads 0 rather than missing -
 	 * and per type ever counted, so a type a reload removed keeps its monotonic series. Bounded by
@@ -986,6 +1016,7 @@ public class FcMetricsExport {
 		local.bindGuardMetrics();
 		local.bindVisitorTypeMetrics();
 		local.bindTlsFingerprintMetrics();
+		local.bindManagementMetrics();
 	}
 
 	// ---- config -------------------------------------------------------------

@@ -27,6 +27,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.frontcache.core.FCUtils;
+import org.frontcache.management.ManagementGate;
+import org.frontcache.management.ScopeTable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -176,12 +178,19 @@ public abstract class FcSampleSseServlet extends HttpServlet {
 	private void handleRequest(HttpServletRequest request, HttpServletResponse response)
 			throws ServletException, IOException {
 
-		if (!FCUtils.isAuthorizedApiKeyHeader(request)) {
+		// read (2.17.0), and - unlike /frontcache-io - refused on an un-keyed node (see ApiKey's javadoc)
+		ManagementGate.Decision decision = ManagementGate.check(request, ScopeTable.STREAM_ENDPOINT, false);
+		if (ManagementGate.Outcome.DENIED_CREDENTIAL == decision.outcome()) {
 			// Refused, not answered with an empty stream - see the class javadoc. Logged at info because
 			// this is either a misconfigured console or someone probing.
 			logger.info("Rejecting " + request.getRequestURI() + ": missing or wrong API key from " + FCUtils.getClientIP(request));
 			response.setHeader("WWW-Authenticate", "Bearer realm=\"frontcache\"");
 			response.sendError(401, "Missing or invalid API key - send 'Authorization: Bearer <api-key>'");
+			return;
+		}
+		if (ManagementGate.Outcome.DENIED_SCOPE == decision.outcome()) {
+			response.sendError(403, "Management key '" + decision.grant().name() + "' does not have the 'read' scope"
+					+ " the dashboard stream needs");
 			return;
 		}
 

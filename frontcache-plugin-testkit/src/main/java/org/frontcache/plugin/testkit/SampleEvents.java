@@ -31,6 +31,8 @@ import org.frontcache.plugin.event.FallbackServed;
 import org.frontcache.plugin.event.FcEvent;
 import org.frontcache.plugin.event.GuardMatched;
 import org.frontcache.plugin.event.GuardSummary;
+import org.frontcache.plugin.event.ManagementCalled;
+import org.frontcache.plugin.event.ManagementDenied;
 import org.frontcache.plugin.event.OriginError;
 import org.frontcache.plugin.event.PluginStateChanged;
 import org.frontcache.plugin.event.RateLimitExceeded;
@@ -54,7 +56,8 @@ public final class SampleEvents {
 	public static List<Class<? extends FcEvent>> types() {
 		return List.of(GuardMatched.class, RateLimitExceeded.class, GuardSummary.class, CircuitStateChanged.class,
 				ConfigReloaded.class, PluginStateChanged.class, FallbackServed.class, OriginError.class,
-				CacheInvalidated.class, RequestCompleted.class, ChallengeIssued.class, ChallengeResult.class);
+				CacheInvalidated.class, RequestCompleted.class, ChallengeIssued.class, ChallengeResult.class,
+				ManagementCalled.class, ManagementDenied.class);
 	}
 
 	/** A few events of the type - more than one, varied, a null where the event allows one. */
@@ -123,6 +126,20 @@ public final class SampleEvents {
 		else if (ChallengeIssued.class == type)
 		{
 			events.add(new ChallengeIssued(t, NODE, SITE, "r-9", "prove-it", "pow", "challenge", SITE + "/search?q=a", "guest", CLIENT));
+		}
+		else if (ManagementCalled.class == type)
+		{
+			events.add(new ManagementCalled(t, NODE, SITE, "set-config", "console", "config", "10.0.0.5", "OK"));
+			events.add(new ManagementCalled(t, NODE, null, "invalidate", "master", "invalidate", "127.0.0.1", "ERROR"));
+		}
+		else if (ManagementDenied.class == type)
+		{
+			events.add(new ManagementDenied(t, NODE, SITE, "set-config", "cms", "config", "10.0.0.6",
+					ManagementDenied.SCOPE));
+			events.add(new ManagementDenied(t, NODE, SITE, "fc-metrics", "none", "metrics", CLIENT,
+					ManagementDenied.CREDENTIAL));
+			events.add(new ManagementDenied(t, NODE, null, "invalidate", "contractor", "invalidate", null,
+					ManagementDenied.EXPIRED));
 		}
 		else if (ChallengeResult.class == type)
 		{

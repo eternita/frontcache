@@ -30,6 +30,15 @@
 					<span class="text-muted" style="font-size: 14px;">(<c:out value="${keyedEdges[edge.url]}"/>)</span>
 					</c:if>
 				</td>
+				<td align="left" style="padding-left: 20px; font-size: 14px;" class="fc-edge-key">
+					<%-- the management key this console sends the edge: its name and scopes, never the key (2.17.0) --%>
+					<c:set var="edgeKey" value="${edgeKeys[edge.url]}"/>
+					<c:if test="${not empty edgeKey}">
+					<span class="${edgeKey.state == 'named' ? '' : 'text-muted'}" title="what this console may ask the node to do">
+						<c:out value="${edgeKey.summary}"/>
+					</span>
+					</c:if>
+				</td>
 				<td align="left" style="padding-left: 20px;">
 					<span data-field="cachedEntries">&mdash;</span> items cached
 					<span class="fc-edge-offline" data-field="offline" style="display: none">not reachable</span>

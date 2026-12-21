@@ -31,6 +31,8 @@ import org.frontcache.plugin.event.ConfigReloaded;
 import org.frontcache.plugin.event.FallbackServed;
 import org.frontcache.plugin.event.FcEvent;
 import org.frontcache.plugin.event.GuardMatched;
+import org.frontcache.plugin.event.ManagementCalled;
+import org.frontcache.plugin.event.ManagementDenied;
 import org.frontcache.plugin.event.OriginError;
 import org.frontcache.plugin.event.PluginStateChanged;
 import org.frontcache.plugin.event.RateLimitExceeded;
@@ -213,6 +215,22 @@ public final class CoreEvents {
 		if (!FcEventBus.wants(FcEventBus.CACHE_INVALIDATED))
 			return;
 		FcEventBus.publish(new CacheInvalidated(System.currentTimeMillis(), node(), site, scope, filter));
+	}
+
+	/** A state-changing management call was made - see {@code ManagementGate}. Never carries a credential. */
+	public static void managementCalled(String action, String key, String scope, String peer, String outcome) {
+		if (!FcEventBus.wants(FcEventBus.MANAGEMENT_CALLED))
+			return;
+		FcEventBus.publish(new ManagementCalled(System.currentTimeMillis(), node(), site, action, key, scope, peer,
+				outcome));
+	}
+
+	/** A management call was refused - see {@code ManagementGate}. Never carries a credential. */
+	public static void managementDenied(String action, String key, String scope, String peer, String reason) {
+		if (!FcEventBus.wants(FcEventBus.MANAGEMENT_DENIED))
+			return;
+		FcEventBus.publish(new ManagementDenied(System.currentTimeMillis(), node(), site, action, key, scope, peer,
+				reason));
 	}
 
 	/**

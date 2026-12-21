@@ -60,6 +60,8 @@ public class EdgesController {
 		model.put("edgeEditingEnabled", consoleSecurity.edgeEditing());
 		// the edges entries (configured URL -> label): shown, never removable here - they are the config's
 		model.put("keyedEdges", frontcacheService.keyedEdgeLabels());
+		// the key this console sends each edge, as the edge names it, and what it may do there (2.17.0)
+		model.put("edgeKeys", frontcacheService.edgeKeys(scope));
 
 		return "edges";
 	}

@@ -58,6 +58,13 @@ import org.frontcache.cache.CacheStats;
 import org.frontcache.core.FCHeaders;
 import org.frontcache.core.FcNodeStats;
 import org.frontcache.core.ApiKey;
+import org.frontcache.management.ManagementGate;
+import org.frontcache.management.ManagementGate.Decision;
+import org.frontcache.management.ManagementGate.Outcome;
+import org.frontcache.management.ManagementKeysReport;
+import org.frontcache.management.ManagementScope;
+import org.frontcache.management.ScopeTable;
+import org.frontcache.management.ScopeTable.Requirement;
 import org.frontcache.core.ClientIpResolver;
 import org.frontcache.core.WebResponse;
 import org.frontcache.guard.GuardJournal;
@@ -140,19 +147,32 @@ public class FrontCacheIOServlet extends HttpServlet {
 	private void process(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException
 	{
 
-		// API-key validation is active only when an API key is configured, and is THE access control
-		// here - restricting which connector answers management traffic is the reverse proxy's job.
-		// Shared with /fc-metrics via ApiKey rather than reimplemented, and read per request so that
-		// reloading a node's configuration changes the key actually enforced.
-		if (!ApiKey.isAuthorized(request))
+		String action = request.getParameter("action");
+		if (null == action)
+			action = "";
+
+		// THE access control here - restricting which connector answers management traffic is the reverse
+		// proxy's job. Who the caller is (front-cache.api-key = master, or a named key of
+		// conf/management-keys.conf) and whether that key holds the scope this action needs are one decision,
+		// shared with /fc-metrics and the dashboard stream (ManagementGate), read per request so a reloaded
+		// key is the one enforced. An un-keyed node lets every call through here, as it always has; the
+		// writes refuse it themselves (set-config, put-to-cache, a plugin's write gate).
+		ManagementAction pluginAction = FrontcachePlugins.managementAction(action);
+		Requirement requirement = ScopeTable.required(action,
+				FrontcacheAction.INVALIDATE.equals(action) ? request.getParameter("filter") : null,
+				null != pluginAction);
+		Decision decision = ManagementGate.check(request, requirement, true);
+		if (Outcome.DENIED_CREDENTIAL == decision.outcome())
 		{
 			response.getOutputStream().write(jsonMapper.writeValueAsBytes(new AccessDeniedActionResponse()));
 			return;
 		}
-
-		String action = request.getParameter("action");
-		if (null == action)
-			action = "";
+		if (Outcome.DENIED_SCOPE == decision.outcome())
+		{
+			response.getOutputStream().write(jsonMapper.writeValueAsBytes(new ScopeDeniedActionResponse(
+					ManagementGate.sanitizedAction(action), decision.grant().name(), requirement.requiredScope())));
+			return;
+		}
 
 		ActionResponse aResponse = null;
 		switch (action)
@@ -185,8 +205,20 @@ public class FrontCacheIOServlet extends HttpServlet {
 			aResponse = startDumpKeys(request);
 			break;
 
-		case "reload":
+		case FrontcacheAction.RELOAD:
 			aResponse = reload(request);
+			break;
+
+		case FrontcacheAction.GET_KEY_INFO:
+			aResponse = ManagementKeysReport.keyInfo(decision);
+			break;
+
+		case FrontcacheAction.GET_MANAGEMENT_KEYS:
+			aResponse = ManagementKeysReport.managementKeys();
+			break;
+
+		case FrontcacheAction.RELOAD_MANAGEMENT_KEYS:
+			aResponse = ManagementKeysReport.reload();
 			break;
 
 		case FrontcacheAction.RELOAD_FALLBACKS:
@@ -283,16 +315,24 @@ public class FrontCacheIOServlet extends HttpServlet {
 			// name the core owns, so a plugin can never shadow one. No plugin answering it means the
 			// ping below: the "unknown action" contract, which a console already reads as "this node
 			// does not have it".
-			ManagementAction moduleAction = FrontcachePlugins.managementAction(action);
-			if (null != moduleAction)
+			if (null != pluginAction)
 			{
-				aResponse = moduleAction.handle(new ServletManagementRequest(action, request, response));
+				ServletManagementRequest pluginRequest = new ServletManagementRequest(action, request, response, decision);
+				aResponse = pluginAction.handle(pluginRequest);
+				// a plugin declares no writes: its call is state-changing when it asked the write gate and passed
+				if (pluginRequest.wroteAuthorized)
+					ManagementGate.called(decision, ManagementGate.sanitizedAction(action), ManagementScope.PLUGINS.id(),
+							null == aResponse ? "streamed" : aResponse.getResponseStatus());
 				if (null == aResponse)
 					return; // streamed
 				break;
 			}
 			aResponse = new PingActionResponse();
 		}
+
+		if (requirement.changesState())
+			ManagementGate.called(decision, action, requirement.requiredScope(), aResponse.getResponseStatus());
+
 		response.getOutputStream().write(jsonMapper.writeValueAsBytes(aResponse));
 	}
 
@@ -311,7 +351,7 @@ public class FrontCacheIOServlet extends HttpServlet {
 			return aResponse;
 		}
 
-		if ("*".equals(filter))
+		if (ScopeTable.isWholeNode(filter))
 		{
 			// "*" empties this node - including entries pushed in by index replication, which used to
 			// survive it because they carry the SOURCE edge's domain and the delete was domain-scoped.
@@ -495,6 +535,19 @@ public class FrontCacheIOServlet extends HttpServlet {
 	 */
 	private ActionResponse putToCache(HttpServletRequest req)
 	{
+		// Under the write rule (2.17.0), as set-config is: it stores a response the node then SERVES to
+		// visitors, and an un-keyed node is usually un-keyed by accident - which must not be what lets
+		// anyone who reaches /frontcache-io plant a page. On a keyed node the gate already asked for 'cache'.
+		if (!ApiKey.isAuthorizedToWrite(req))
+		{
+			PutToCacheActionResponse refused = new PutToCacheActionResponse(req.getParameter("key"));
+			refused.setResponseStatus(ActionResponse.RESPONSE_STATUS_ERROR);
+			refused.setErrorDescription("put-to-cache requires a configured API key (" + ApiKey.API_KEY_PROPERTY
+					+ " or conf/management-keys.conf) - it stores what visitors are served, which an un-keyed node"
+					+ " does not accept");
+			return refused;
+		}
+
 		String key = req.getParameter("key");
 		String webResponseJson = req.getParameter("webResponse");
 
@@ -1230,12 +1283,17 @@ public class FrontCacheIOServlet extends HttpServlet {
 		private final String action;
 		private final HttpServletRequest req;
 		private final HttpServletResponse resp;
+		private final Decision decision;
 
-		ServletManagementRequest(String action, HttpServletRequest req, HttpServletResponse resp)
+		/** Whether the plugin asked the write gate and was let through - its call then changed state. */
+		boolean wroteAuthorized;
+
+		ServletManagementRequest(String action, HttpServletRequest req, HttpServletResponse resp, Decision decision)
 		{
 			this.action = action;
 			this.req = req;
 			this.resp = resp;
+			this.decision = decision;
 		}
 
 		@Override
@@ -1263,9 +1321,27 @@ public class FrontCacheIOServlet extends HttpServlet {
 			return req.getLocalPort();
 		}
 
+		/**
+		 * Keyed, and this call's key holds {@code plugins} (2.17.0) - on a node with no keys file that is the
+		 * api-key, as it always was. A {@code read} key reaches a plugin's action and is refused here.
+		 */
 		@Override
 		public boolean isAuthorizedToWrite() {
-			return ApiKey.isAuthorizedToWrite(req);
+			boolean authorized = Outcome.ALLOWED == decision.outcome() && decision.has(ManagementScope.PLUGINS);
+			if (authorized)
+				wroteAuthorized = true;
+			return authorized;
+		}
+
+		@Override
+		public String keyName() {
+			return null == decision.grant() ? null : decision.grant().name();
+		}
+
+		@Override
+		public boolean hasScope(String scope) {
+			ManagementScope wanted = ManagementScope.of(scope);
+			return null != wanted && decision.has(wanted);
 		}
 
 		@Override

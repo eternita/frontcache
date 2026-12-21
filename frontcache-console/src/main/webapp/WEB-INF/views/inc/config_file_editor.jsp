@@ -128,7 +128,14 @@
           <textarea class="form-control fc-config-textarea" name="content" readonly="readonly" rows="30"
                     style="width: 100%; font-family: monospace; white-space: pre; overflow: auto;"><c:out value="${edge.content}"/></textarea>
 
-          <c:if test="${configEditingEnabled}">
+          <%-- this console's key lacks config on this edge (2.17.0): no Save here, and the reason --%>
+          <c:set var="edgeKey" value="${edgeKeys[edge.url]}"/>
+          <c:if test="${configEditingEnabled and not empty edgeKey and edgeKey.lacks('config')}">
+            <div class="text-muted fc-config-key-refusal" style="margin-top: 10px; font-size: 13px;">
+              Saving to this node is off - <c:out value="${edgeKey.reasonFor('config')}"/>.
+            </div>
+          </c:if>
+          <c:if test="${configEditingEnabled and (empty edgeKey or not edgeKey.lacks('config'))}">
             <div class="fc-config-buttons" style="display: none; margin-top: 10px;">
               <button type="submit" class="btn btn-success btn-sm fc-config-save">
                 Save to <c:out value="${edge.name}"/>

@@ -30,6 +30,19 @@
   </c:if>
   </form:form>
 
+  <%-- what this console's key may not do, per edge (2.17.0): the node would refuse it, so the console says so first --%>
+  <c:forEach var="key" items="${edgeKeys}">
+    <c:if test="${key.value.lacks('invalidate') or key.value.lacks('cache')}">
+      <div class="text-muted" style="margin-top: 8px; font-size: 13px;">
+        <strong><c:out value="${key.value.label}"/></strong>:
+        <c:choose>
+          <c:when test="${key.value.lacks('invalidate')}">Invalidate and Purge are off - <c:out value="${key.value.reasonFor('invalidate')}"/></c:when>
+          <c:otherwise>invalidating <code>*</code> and Purge are off - <c:out value="${key.value.reasonFor('cache')}"/></c:otherwise>
+        </c:choose>
+      </div>
+    </c:if>
+  </c:forEach>
+
   <c:if test="${not empty edgeError}">
       <div class="alert alert-danger" style="margin-top: 15px;"><c:out value="${edgeError}"/></div>
   </c:if>

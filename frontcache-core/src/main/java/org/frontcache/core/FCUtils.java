@@ -1493,14 +1493,15 @@ public class FCUtils {
 	 * {@code Authorization: Bearer <api-key>} like everything else, and the deprecated
 	 * {@code x-frontcache-site-key} for as long as that is accepted anywhere.
 	 *
-	 * The DECISION stays here and stays stricter than {@link ApiKey#isAuthorized}: a node with no API
-	 * key configured refuses the stream, where it would allow a management call. That difference is
-	 * long-standing and deliberate - see the ApiKey javadoc - so unifying the header did not unify it.
+	 * The DECISION stays stricter than {@link ApiKey#isAuthorized}: a node with no API key configured
+	 * refuses the stream, where it would allow a management call. That difference is long-standing and
+	 * deliberate - see the ApiKey javadoc - so unifying the header did not unify it. As of 2.17.0 it is
+	 * {@code ManagementGate}'s, with the {@code read} scope, read per request - no longer a
+	 * {@code String.equals} against a copy of the key the engine took at init.
 	 */
 	public static boolean isAuthorizedApiKeyHeader(HttpServletRequest request) {
-		String apiKey = ApiKey.presented(request);
-
-		return FrontCacheEngine.getFrontCache().isNodeApiKey(apiKey);
+		return org.frontcache.management.ManagementGate.check(request,
+				org.frontcache.management.ScopeTable.STREAM_ENDPOINT, false).allowed();
 	}
 
 	/**

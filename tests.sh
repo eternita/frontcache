@@ -27,6 +27,9 @@ rm -f "$TESTS_DIR"/FRONTCACHE_HOME_FILTER/warmer/e2e-warm*.txt "$TESTS_DIR"/FRON
 # the licensing usage log (FRONTCACHE_HOME/usage/usage-*.log) - the instance id is kept, so a node stays one
 # instance across runs, which is what it is
 rm -f "$TESTS_DIR"/FRONTCACHE_HOME_FILTER/usage/usage-*.log "$TESTS_DIR"/FRONTCACHE_HOME_STANDALONE/usage/usage-*.log
+# the management keys ManagementKeyTests writes and removes (2.17.0) - a run stopped half-way must not leave a node
+# keyed by a file the next run does not expect
+rm -f "$TESTS_DIR"/FRONTCACHE_HOME_FILTER/conf/management-keys.conf "$TESTS_DIR"/FRONTCACHE_HOME_STANDALONE/conf/management-keys.conf
 # end cleanup cache dirs & logs
 
 # stop gradle daemons

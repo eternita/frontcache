@@ -1,13 +1,17 @@
 # Management actions
 
 Every action a node answers at `/frontcache-io?action=<name>`, GET or POST (`fc <edge> <name> '<params>'` in
-[SKILL.md](SKILL.md#calling-a-node)). With `front-cache.api-key` set, every call needs it as
-`Authorization: Bearer <key>`; a node without one answers everyone - and refuses `set-config`. `help` lists what a
-given node answers, its plugins' actions included (all but `reload` and `patch`, which it answers without listing).
+[SKILL.md](SKILL.md#calling-a-node)). With `front-cache.api-key` set (or a `conf/management-keys.conf`), every call
+needs a key as `Authorization: Bearer <key>`; a node with neither answers everyone - and refuses `set-config` and
+`put-to-cache`. `help` lists what a given node answers, its plugins' actions included (all but `reload` and `patch`,
+which it answers without listing).
 
 **Reads** change nothing on the node. **Changes** change what the node does or holds: each one needs the person's
-explicit yes in this conversation, naming the edge (SKILL.md, rule 2) - and the node checks nothing of the kind: the
-key that reads also writes.
+explicit yes in this conversation, naming the edge (SKILL.md, rule 2). As of 2.17.0 a node may hand out **named keys
+with scopes** (`metrics`, `read`, `invalidate`, `cache`, `config`, `plugins`, `all`): `get-key-info` says what the key
+you hold may do. A call the key has no scope for is answered `responseStatus=ERROR` with `denied=scope`, `keyName` and
+`requiredScope` - the key is valid and lacks that scope: say so to the person, never retry with another key. The
+`front-cache.api-key` itself is `master`, every scope. Without named keys the key that reads also writes.
 
 An answer is JSON with `responseStatus` (`OK` / `ERROR`), `errorDescription` and `action`, plus the fields below. An
 action name the node does not have is answered with `{"action":"ping","responseStatus":"OK"}` - check `action` first
@@ -123,6 +127,19 @@ The fallbacks the node serves when the origin fails and the cache has nothing (`
 A plugin's configuration file as written: `plugin=<id>` (an id from `get-node-stats`' `plugins`). Answer: `file` (the
 name its manifest gives), `pluginConfig`. `ERROR` when this node runs no such plugin with a config.
 
+### `get-key-info`
+
+The name and scopes of the key this call was made with (`name`, `scopes`, `keyed`; `viaPrevious` when the caller sent
+a secret being rotated out) - never the key. Any valid key may ask. `keyed` false: the node has no key at all. An older
+node answers a ping: one key, scopes unknown.
+
+### `get-management-keys`
+
+Every management key: `master` (the api-key) and each of `conf/management-keys.conf`, with `scopes`, `expires`,
+`previous` / `previousUntil` / `previousEnded`, `lastUsed` / `previousLastUsed` (since the node started) and an 8-hex
+`fingerprint` - never a key or a hash. Plus the file's state (`fileState`: `absent`, `loaded`, `refused` with
+`errors`) and its `sha256`. Needs `read`.
+
 ### `help`
 
 The actions this node answers, with a line each (`actionsDescription`) - the core's and its plugins', all but
@@ -176,6 +193,12 @@ Re-reads `conf/fallbacks.conf`.
 Re-reads a plugin's configuration file: `plugin=<id>`. Answer: `applied`, `state`, `errors` - a running plugin that
 refuses the new file keeps the old one.
 
+### `reload-management-keys`
+
+Re-reads `conf/management-keys.conf` now - the node also re-reads it by itself within 5 seconds of a change. Answer:
+`applied`, `fileState`, `keys`, `errors` - a refused file keeps the keys already loaded. The file itself is never
+written through the API: whoever writes the node's `conf/` writes it.
+
 ### `reload`
 
 Rebuilds the engine: re-reads `guard-rules.conf`, `bots.conf` and `fallbacks.conf` and the origin HTTP client. It does
@@ -188,7 +211,7 @@ Removes cached entries: `filter=<a path or a tag>` - **text, not a regex**: the 
 by default) drops the entry of exactly that path (scheme and host stripped) and every entry the origin tagged with it
 (`x-frontcache-component-tags`); the in-memory tier (L1, only the entries the origin marked `cache-level` L1) every key
 containing the text - a tag reaches it only when a key contains the tag. `filter=*` empties the node, replicated entries included,
-with no confirmation. Every removed page is then fetched from the origin as it is requested again - on a busy site, a
+with no confirmation (and needs the `cache` scope, not `invalidate`). Every removed page is then fetched from the origin as it is requested again - on a busy site, a
 load spike. Name the filter and the edges to the person before calling it; a fleet is invalidated edge by edge.
 
 ### `purge`
@@ -199,7 +222,8 @@ served; it frees space.
 ### `put-to-cache`
 
 Stores an entry in the node's cache (`key`, `webResponse` as JSON) - how one edge replicates to another. Not for an
-operator; never call it to "fix" a page.
+operator; never call it to "fix" a page. Refused on a node without an API key (2.17.0): what it stores is served to
+visitors.
 
 ### `dump-keys`
 

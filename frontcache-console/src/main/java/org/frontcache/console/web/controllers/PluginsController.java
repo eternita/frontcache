@@ -79,6 +79,9 @@ public class PluginsController {
 	private String screen(ModelMap model, EdgeScope scope) {
 		model.put("pluginEdges", frontcacheService.getEdgePlugins(scope));
 		model.put("configEditingEnabled", frontcacheService.isConfigEditingEnabled());
+		// what this console's key may do per edge (2.17.0): Reload config needs config there
+		if (frontcacheService.isConfigEditingEnabled())
+			model.put("edgeKeys", frontcacheService.edgeKeys(scope));
 		return "plugins";
 	}
 }

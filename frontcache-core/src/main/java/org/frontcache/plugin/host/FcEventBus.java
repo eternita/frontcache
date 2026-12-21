@@ -35,6 +35,8 @@ import org.frontcache.plugin.event.FallbackServed;
 import org.frontcache.plugin.event.FcEvent;
 import org.frontcache.plugin.event.GuardMatched;
 import org.frontcache.plugin.event.GuardSummary;
+import org.frontcache.plugin.event.ManagementCalled;
+import org.frontcache.plugin.event.ManagementDenied;
 import org.frontcache.plugin.event.OriginError;
 import org.frontcache.plugin.event.PluginStateChanged;
 import org.frontcache.plugin.event.RateLimitExceeded;
@@ -85,6 +87,8 @@ public final class FcEventBus {
 	public static final long REQUEST_COMPLETED = 1L << 9;
 	public static final long CHALLENGE_ISSUED = 1L << 10;
 	public static final long CHALLENGE_RESULT = 1L << 11;
+	public static final long MANAGEMENT_CALLED = 1L << 12;
+	public static final long MANAGEMENT_DENIED = 1L << 13;
 
 	/** Every event type this node emits, and its bit. A type a listener names that is not here is never emitted. */
 	static final Map<Class<? extends FcEvent>, Long> BITS = Map.ofEntries(
@@ -99,7 +103,9 @@ public final class FcEventBus {
 			Map.entry(CacheInvalidated.class, CACHE_INVALIDATED),
 			Map.entry(RequestCompleted.class, REQUEST_COMPLETED),
 			Map.entry(ChallengeIssued.class, CHALLENGE_ISSUED),
-			Map.entry(ChallengeResult.class, CHALLENGE_RESULT));
+			Map.entry(ChallengeResult.class, CHALLENGE_RESULT),
+			Map.entry(ManagementCalled.class, MANAGEMENT_CALLED),
+			Map.entry(ManagementDenied.class, MANAGEMENT_DENIED));
 
 	public static final int DEFAULT_QUEUE_CAPACITY = 10_000;
 

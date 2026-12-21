@@ -156,7 +156,11 @@
                           <c:otherwise><span class="text-muted">not read yet</span></c:otherwise>
                         </c:choose>
                         <c:if test="${not empty p.configLoadedText}"><small class="text-muted">accepted <c:out value="${p.configLoadedText}"/></small></c:if>
-                        <c:if test="${reloadEnabled and p.reloadable}">
+                        <c:set var="edgeKey" value="${edgeKeys[edge.url]}"/>
+                        <c:if test="${reloadEnabled and p.reloadable and not empty edgeKey and edgeKey.lacks('config')}">
+                          <small class="text-muted fc-reload-key-refusal">Reload config is off - <c:out value="${edgeKey.reasonFor('config')}"/></small>
+                        </c:if>
+                        <c:if test="${reloadEnabled and p.reloadable and (empty edgeKey or not edgeKey.lacks('config'))}">
                           <form method="POST" action="plugins-reload" class="fc-reload">
                             <input type="hidden" name="edge" value="<c:out value='${edge.url}'/>"/>
                             <input type="hidden" name="plugin" value="<c:out value='${s.id}'/>"/>
