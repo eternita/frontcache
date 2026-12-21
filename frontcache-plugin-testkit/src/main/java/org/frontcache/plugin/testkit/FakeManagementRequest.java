@@ -37,6 +37,8 @@ public final class FakeManagementRequest implements ManagementRequest {
 	private boolean secure;
 	private int localPort = 9080;
 	private boolean writeAuthorized;
+	private String keyName;
+	private java.util.Set<String> scopes;
 	private ByteArrayOutputStream raw;
 	private String rawContentType;
 	private String rawFileName;
@@ -73,6 +75,33 @@ public final class FakeManagementRequest implements ManagementRequest {
 	public FakeManagementRequest writeAuthorized(boolean authorized) {
 		this.writeAuthorized = authorized;
 		return this;
+	}
+
+	/** The key's name the call authenticated with - null by default, as on a node with no key. */
+	public FakeManagementRequest keyName(String keyName) {
+		this.keyName = keyName;
+		return this;
+	}
+
+	/**
+	 * The scopes the call's key holds; {@code all} holds every one. Unset, the call is as on a node with no keys file:
+	 * a write-authorized call is the api-key's (every scope) and any other holds none.
+	 */
+	public FakeManagementRequest scopes(String... scopes) {
+		this.scopes = new java.util.LinkedHashSet<>(java.util.List.of(scopes));
+		return this;
+	}
+
+	@Override
+	public String keyName() {
+		return keyName;
+	}
+
+	@Override
+	public boolean hasScope(String scope) {
+		if (null == scopes)
+			return writeAuthorized;
+		return scopes.contains("all") || scopes.contains(scope);
 	}
 
 	@Override

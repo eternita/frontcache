@@ -236,12 +236,27 @@ public final class BrokenPlugins {
 
 	// ---- a periodic task that survives its stop ---------------------------------------------------------------
 
+	/**
+	 * Schedules a task that throws on every run, and returns from {@code start} only once that task has begun its
+	 * second run. The contract stops the plugin right after starting it, so without the wait a stop can come before
+	 * the first run and nothing is counted. Runs at a fixed rate never overlap, so when the second run begins, the
+	 * scheduler has already counted the first run's error. That second run is also the task keeping its schedule.
+	 */
 	public static class Leaky implements FrontcachePlugin {
 		@Override
 		public void start(PluginContext context) {
+			java.util.concurrent.CountDownLatch runs = new java.util.concurrent.CountDownLatch(2);
 			context.scheduler().scheduleAtFixedRate(() -> {
+				runs.countDown();
 				throw new IllegalStateException("every time");
 			}, 0, 10, java.util.concurrent.TimeUnit.MILLISECONDS);
+			try {
+				if (!runs.await(10, java.util.concurrent.TimeUnit.SECONDS))
+					throw new IllegalStateException("the scheduled task did not run twice in 10 s");
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				throw new IllegalStateException(e);
+			}
 		}
 	}
 

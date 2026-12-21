@@ -307,12 +307,15 @@ public class FcMetricsExportTest {
 		//   area -> heap|nonheap        id -> JVM memory pool names   (JvmMemoryMetrics)
 		//   type -> the visitor types: bot, guest and those bots.conf declares - at most 16 + 2 at a time and
 		//           VisitorTypeRequests.MAX_NAMES ever, and only ever a classifier's verdict, never a request's value
+		//   key  -> the management key that made a call (2.17.0): a conf/management-keys.conf name, master or
+		//           none - at most ManagementKeysFile.MAX_KEYS + 2 at a time and ManagementGate.MAX_SERIES
+		//           series ever, never the credential and never a caller-sent value
 		// area and id come from the JVM, not from anything request-shaped: the memory pool set is fixed
 		// by the collector at startup and is under a dozen entries, so it cannot grow with traffic -
 		// which is the property this list exists to protect.
 		TreeSet<String> allowed = new TreeSet<String>(java.util.Arrays.asList(
 				"command", "event", "quantile", "pool", "name", "kind", "state", "result", "tier",
-				"area", "id", "type"));
+				"area", "id", "type", "key"));
 
 		TreeSet<String> seen = new TreeSet<String>();
 		for (Meter meter : FcMetricsExport.registry().getMeters())

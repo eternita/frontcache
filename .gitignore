@@ -33,6 +33,8 @@
 # dirs of both e2e homes ARE checked in, so without this a config-write test dirties the working tree.
 /frontcache-tests/FRONTCACHE_HOME_FILTER/conf/*.backup-*
 /frontcache-tests/FRONTCACHE_HOME_STANDALONE/conf/*.backup-*
+/frontcache-tests/FRONTCACHE_HOME_FILTER/conf/management-keys.conf
+/frontcache-tests/FRONTCACHE_HOME_STANDALONE/conf/management-keys.conf
 
 # The cache warmer's run state and failed-entry lists are written at runtime into the e2e homes'
 # warmer/ dirs, which are checked in (they hold warmer.sh)

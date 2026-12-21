@@ -171,6 +171,24 @@ front-cache.http-port=80
 front-cache.https-port=443
 ```
 
+The api key is the node's **master** key. Hand remote callers smaller ones (2.17.0): a
+`conf/management-keys.conf` names keys with scopes, each stored as the SHA-256 of a generated
+secret - the origin app's agent and a CMS get `invalidate`, Prometheus `metrics`, a console what it
+uses. Two commands make one:
+
+```bash
+KEY="fck_$(openssl rand -hex 32)"; echo "$KEY"; printf %s "$KEY" | sha256sum
+```
+
+```
+# conf/management-keys.conf - name | scopes | sha256:<hash>
+cms        | invalidate | sha256:<the hash printed above>
+prometheus | metrics    | sha256:<another key's hash>
+```
+
+The node re-reads the file within 5 seconds of a change - no restart. Its existence keys the node.
+The scopes, rotation and what a refusal looks like are in [security.md](security.md) §1.
+
 Then, as needed: `dynamic-urls.conf` (never-cache paths), `bots.conf`, `fallbacks.conf`,
 `guard-rules.conf`, `fc-l1-ehcache-config.xml`, `resilience.properties`, and `conf/frontcache.id`
 (give every node a distinct value — it comes back in the `x-frontcache-id` header).
@@ -400,6 +418,12 @@ new FrontCacheAgent("http://fc-host:9080", apiKey).removeFromCache("product-42")
 The filter is a path or a tag, matched as text, not a pattern - every page and fragment about one product is
 cleared by the tag the origin gave them (`x-frontcache-component-tags`), and `*` empties the node
 ([cache-concept.md](cache-concept.md) §9).
+
+**Give the agent an `invalidate` key**, not the node's api key (2.17.0): `apiKey` is whatever secret the
+agent sends, and a named key with the `invalidate` scope invalidates a path or a tag and nothing else -
+not `*` (that needs `cache`), not a config write. The application's config is then no longer the place
+that holds every node's whole management key. A call its key may not make answers `responseStatus=ERROR`
+with `denied=scope`.
 
 `FrontCacheAgentCluster` fans the same call out to every node in a multi-region deployment. From
 anything else, the management API is plain HTTP:

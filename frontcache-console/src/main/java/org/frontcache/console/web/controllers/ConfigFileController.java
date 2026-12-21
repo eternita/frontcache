@@ -115,6 +115,7 @@ public class ConfigFileController {
 		model.put("pluginConfigs", plugins);
 		model.put("activePlugin", pluginId);
 		model.put("configEditingEnabled", frontcacheService.isConfigEditingEnabled());
+		putEdgeKeys(model, scope);
 		if (null == pluginId)
 		{
 			model.put("configEdges", List.of());
@@ -138,8 +139,15 @@ public class ConfigFileController {
 		model.put("activeConfig", activeConfigFor(configFile));
 		model.put("configEdges", frontcacheService.getConfigFiles(scope, configFile));
 		model.put("configEditingEnabled", frontcacheService.isConfigEditingEnabled());
+		putEdgeKeys(model, scope);
 
 		return "config_file";
+	}
+
+	/** What this console's key may do per edge (2.17.0) - asked only when the screen can edit at all. */
+	private void putEdgeKeys(ModelMap model, EdgeScope scope) {
+		if (frontcacheService.isConfigEditingEnabled())
+			model.put("edgeKeys", frontcacheService.edgeKeys(scope));
 	}
 
 	/**

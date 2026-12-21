@@ -1,6 +1,6 @@
 # Frontcache — Security
 
-Notes on what protects what. Current as of **2.11.0**.
+Notes on what protects what. Current as of **2.17.0**.
 
 The model is small, and worth stating plainly because two of its three parts are weaker than
 their names suggest:
@@ -8,6 +8,7 @@ their names suggest:
 | | What it is | What it actually gives you |
 | --- | --- | --- |
 | `front-cache.api-key` | a shared secret on management requests | **the access control.** This is the one that decides *who may* |
+| `conf/management-keys.conf` (2.17.0) | named keys, each with scopes, stored as hashes | *what* each caller may do - the CMS invalidates, Prometheus scrapes, neither writes config |
 | `front-cache.management.port` | **removed in 2.9.0** | nothing — it was a routing hint, never a boundary; see below |
 | the console | the UI for all of it | **no authentication of its own** |
 
@@ -18,13 +19,13 @@ them — the management port that used to be described here is gone (§2).
 
 ---
 
-## 1. The api key
+## 1. The keys
 
 ```properties
-front-cache.api-key=CHANGE_ME        # guards the management API
+front-cache.api-key=CHANGE_ME        # guards the management API - the "master" key, every scope
 ```
 
-Callers send it as a header:
+Callers send a key as a header:
 
 ```sh
 curl -H "Authorization: Bearer YOUR_API_KEY" \
@@ -32,16 +33,83 @@ curl -H "Authorization: Bearer YOUR_API_KEY" \
 ```
 
 - **It ships as the literal `CHANGE_ME`.** So does `front-cache.default-domain`. Editing both is
-  step one of any install.
-- **A node with no api key configured is OPEN.** `ApiKey.isAuthorized` returns true when the
-  property is empty — the historical default, kept so an upgrade does not refuse traffic. The
-  node warns once at startup. This is the single most important line on this page: an unset key
-  is not "no management API", it is "an unauthenticated one".
-- Comparison is constant-time (`MessageDigest.isEqual`), so the key is not discoverable by
-  timing.
-- A wrong or missing key on the dashboard stream is a **401** (since 2.6.0). An edge the console
-  cannot reach is a **502** (new in 2.7) — previously an empty `200`, which looked like "no data"
-  rather than "not reachable".
+  step one of any install. A node whose key is a published sample (`CHANGE_ME`, the bundled
+  `your-key-1234-5678-90000`, the console's `default-api-key`) logs an **ERROR** at startup as of
+  2.17.0; a later release refuses it (as *keyed and matching nothing* - never as un-keyed).
+- **A node with no key at all is OPEN.** No `front-cache.api-key` and no `conf/management-keys.conf`
+  is the one state in which the management API, `/fc-metrics` (not the dashboard stream) answer
+  anyone - the historical default, kept so an upgrade does not refuse traffic. The node **WARNs at
+  startup** (2.17.0). This is the single most important line on this page: an unset key is not "no
+  management API", it is "an unauthenticated one". Even then it refuses `set-config`, `put-to-cache`
+  (2.17.0: it stores what visitors are served) and plugins' writes.
+- Comparison is constant-time, and **every comparison is made** - against the api key, its
+  previous value and every named key - before the answer is assembled, so which key matched is not
+  discoverable by timing.
+- A wrong or missing key on the dashboard stream or `/fc-metrics` is a **401**; on `/frontcache-io`
+  an `ERROR` answer ("Access denied") with HTTP 200. An edge the console cannot reach is a **502**.
+
+### Named, scoped keys (2.17.0)
+
+`conf/management-keys.conf` adds keys beside the api key, each with a **name**, **scopes** and the
+**SHA-256 of its secret** - never the secret:
+
+```
+# name     | scopes                                   | the secret's hash | options
+cms        | invalidate                               | sha256:9f2c…e1
+prometheus | metrics                                  | sha256:41aa…07
+console    | read, invalidate, cache, config, plugins | sha256:c3d0…5b    | previous=sha256:77e1…90 until=2027-01-05
+contractor | read                                     | sha256:0b6f…d2    | expires=2027-02-01
+```
+
+Make a key with no tool of ours, and put only the second line's hash in the file:
+
+```bash
+KEY="fck_$(openssl rand -hex 32)"; echo "$KEY"; printf %s "$KEY" | sha256sum
+```
+
+(`java -cp frontcache-core-<version>.jar org.frontcache.management.MakeManagementKey cms invalidate`
+does the same where there is no `openssl`.) **A named key's secret is generated, never chosen**:
+the file holds a plain SHA-256, and the hash of a guessable value is guessable.
+
+| scope | admits |
+| --- | --- |
+| *(any valid key)* | `ping`, an unknown action, `help`, `get-key-info` |
+| `metrics` | `/fc-metrics` |
+| `read` | `/fc-metrics`; the dashboard stream; every `get-*`, `guard-lookup`, the cache's content, `get-management-keys`; reaching a plugin's action |
+| `invalidate` | `invalidate` with a filter other than `*` |
+| `cache` | `invalidate` (any filter), `purge`, `put-to-cache`, `patch`, `dump-keys`, `backup-index` |
+| `config` | `set-config`, `reload` and every `reload-*` |
+| `plugins` | a plugin's writes (its `isAuthorizedToWrite`) |
+| `all` | everything the table names - `front-cache.api-key` is `master`, which also reaches an action no row names |
+
+- **A scope refusal** is `responseStatus=ERROR` with `denied=scope`, `keyName` and `requiredScope`
+  (HTTP 200) on `/frontcache-io`, and a **403** on `/fc-metrics` and the stream. A wrong or expired
+  key is a wrong key - the answer above, unchanged; the node's log names an expired key.
+- **The file's existence keys the node**, whatever it parses to: a typo in it cannot open a node
+  with no api key. It is **read whole or refused whole** (an unknown scope, a malformed hash, a
+  duplicate name or hash - one secret is one key, the api key's included - a `previous` without
+  `until`, a 33rd key). Refused at startup, no named key works; refused later, the keys already
+  loaded stay. No message or response quotes a hash or a secret.
+- **Revoking needs no call**: the node looks at the file (size and time) on the management path at
+  most every 5 seconds and applies a change; `reload-management-keys` reads it now and says what it
+  accepted or why it refused it.
+- **Rotation**: put the new hash in, the old one as `previous=<hash> until=<a week on>`, ship the
+  file, move the callers, and watch `get-management-keys`' `previousLastUsed` (the node also WARNs
+  once when a previous secret is used, naming the key and the caller). Remove `previous`, or let
+  `until` end it. A leaked key is the same edit without `previous`. `front-cache.api-key.previous`
+  does the same for the api key - accepted only beside a current one, and each step a rolling
+  restart, which is the reason to move remote callers onto named keys.
+- **The file is safe to read and never writable through the API** - not in `set-config`, and no
+  plugin may name it as its config. Whoever writes the node's `conf/` writes it.
+- What the node reports: `get-key-info` (the caller's own key), `get-management-keys` (every key's
+  name, scopes, ends, last use and an 8-hex fingerprint; the file's state and SHA-256), a line per
+  state-changing call and per refusal on the logger `org.frontcache.management`, the plugin events
+  `management.called` / `management.denied`, and `frontcache_management_requests_total{key, result}`.
+
+`front-cache.api-key` itself stays a cleartext property: the node's own scripts read it from the
+file they can already read, and whoever can read `conf/` can edit the rule files directly. What the
+hashed file protects is every other place a key travels. A node may drop the api key altogether
+once its keys file has a key with `all` - the file keeps it keyed.
 
 ## 2. There is no management port — removed in 2.9.0
 
@@ -82,7 +150,11 @@ rules, allow it (Frontcache warns at startup when a rule would block it).
 
 ## 4. Invalidation — the blast radius
 
-Anything holding the api key can empty the cache. That is the point of the key.
+Anything holding the api key can empty the cache. That is the point of the key - and, as of 2.17.0,
+the reason not to hand it out: **give the origin app and the CMS an `invalidate` key** (§1). It
+invalidates a path or a tag, and nothing more: not `filter=*` or `purge` (they need `cache`), not
+`put-to-cache`, not a config write. Its compromise is an invalidation storm, tag by tag, each one
+logged with the key's name - never a rewritten `guard-rules.conf` or a planted page.
 
 ```java
 new FrontCacheAgent("http://fc-host:9080", apiKey).removeFromCache("product-42");
@@ -92,7 +164,7 @@ cluster.removeFromCache("product-42");   // fans out to every node
 - **`filter=*` empties the whole node**, replicated entries included. There is no confirmation
   step; it is one HTTP call.
 - Cluster invalidation fans the `invalidate` action out to every node, so **one key is one
-  fleet-wide blast radius**. The cluster deliberately shares a key so invalidation lines up
+  fleet-wide blast radius** - make it the smallest key that does the job. The cluster deliberately shares a key so invalidation lines up
   everywhere — that convenience and the blast radius are the same property.
 - Origin apps embed `frontcache-agent`, so the key lives in application config wherever that runs.
   It is a deploy-time secret, not a build-time constant.
@@ -159,13 +231,16 @@ your origin, which makes it the cheapest place to shed abuse. Two security-relev
 
 ## Minimum checklist
 
-1. `front-cache.api-key` is not `CHANGE_ME`, and is set on **every** node.
-2. Management paths (`/frontcache-io`, `/fc-dashboard.stream`, `/fc-metrics`) are reachable only
+1. `front-cache.api-key` is not `CHANGE_ME`, and is set on **every** node (or a
+   `conf/management-keys.conf` is there - its existence keys the node).
+2. **No remote caller holds `master`**: the origin app and the CMS hold an `invalidate` key,
+   Prometheus a `metrics` key, a console the scopes it uses (§1). The api key stays on the host.
+3. Management paths (`/frontcache-io`, `/fc-dashboard.stream`, `/fc-metrics`) are reachable only
    from where you intend, enforced at your reverse proxy or firewall — not by any node property.
-3. The console is not publicly reachable, and its config file is treated as a secret.
-4. TLS terminates in front of Frontcache.
-5. The front door overwrites client-IP headers if any rule or report depends on them.
-6. Guard rules exempt `/fc-ping.jsp`, `/frontcache-io` and both stream paths.
-7. `conf/fc-logback.xml` filters stdout at `WARN`, so refusals are visible.
+4. The console is not publicly reachable, and its config file is treated as a secret.
+5. TLS terminates in front of Frontcache.
+6. The front door overwrites client-IP headers if any rule or report depends on them.
+7. Guard rules exempt `/fc-ping.jsp`, `/frontcache-io` and both stream paths.
+8. `conf/fc-logback.xml` filters stdout at `WARN`, so refusals are visible.
 
 ---

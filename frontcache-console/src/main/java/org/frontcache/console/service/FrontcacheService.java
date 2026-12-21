@@ -36,6 +36,7 @@ import java.util.function.Function;
 import org.frontcache.client.FrontCacheClient;
 import org.frontcache.console.auth.EdgeScope;
 import org.frontcache.console.model.EdgeConfigFile;
+import org.frontcache.console.model.EdgeKey;
 import org.frontcache.console.model.EdgePlugins;
 import org.frontcache.console.model.PluginView;
 import org.frontcache.console.model.VisitorTypesConfig;
@@ -864,7 +865,25 @@ public class FrontcacheService {
 			return refused;
 		}
 
+		String lacking = lacking(fcClient, "config");
+		if (null != lacking)
+		{
+			SetConfigActionResponse refused = new SetConfigActionResponse();
+			refused.setFile(fileName);
+			refused.refuse(lacking);
+			return refused;
+		}
+
 		SetConfigActionResponse response = write.apply(fcClient);
+
+		if (null != response && response.isScopeDenied())
+		{
+			// the node's own refusal, rendered as what it is - never as a failed save
+			SetConfigActionResponse refused = new SetConfigActionResponse();
+			refused.setFile(fileName);
+			refused.refuse(scopeRefusal(fcClient, response));
+			return refused;
+		}
 
 		if (null == response)
 		{
@@ -1038,9 +1057,15 @@ public class FrontcacheService {
 		if (null == pluginId || pluginId.isBlank())
 			return reloadRefused(pluginId, "no plugin selected");
 
+		String lacking = lacking(fcClient, "config");
+		if (null != lacking)
+			return reloadRefused(pluginId, lacking);
+
 		ReloadPluginConfigActionResponse response = fcClient.reloadPluginConfig(pluginId);
 		if (null == response)
 			return reloadRefused(pluginId, "edge " + edgeURL + " is not available");
+		if (response.isScopeDenied())
+			return reloadRefused(pluginId, scopeRefusal(fcClient, response));
 
 		return response;
 	}
@@ -1160,9 +1185,13 @@ public class FrontcacheService {
 	}
 
 	/** @throws UnknownEdgeException if the URL is not one of this console's edges */
-	public void invalidateEdge(EdgeScope scope, String edgeURL, String filter) {
+	public String invalidateEdge(EdgeScope scope, String edgeURL, String filter) {
 		FrontCacheClient fcClient = requireEdgeClient(scope, edgeURL);
-		fcClient.removeFromCache(filter);
+		// "*" empties the node, which a named key may do only with cache (2.17.0)
+		String lacking = lacking(fcClient, "*".equals(filter) ? "cache" : "invalidate");
+		if (null != lacking)
+			return lacking;
+		return refusalOf(fcClient, fcClient.removeFromCache(filter));
 	}
 
 	/**
@@ -1171,9 +1200,65 @@ public class FrontcacheService {
 	 * @param edgeURL
 	 * @throws UnknownEdgeException if the URL is not one of this console's edges
 	 */
-	public void purgeEdge(EdgeScope scope, String edgeURL) {
+	public String purgeEdge(EdgeScope scope, String edgeURL) {
 		FrontCacheClient fcClient = requireEdgeClient(scope, edgeURL);
-		fcClient.purge();
+		String lacking = lacking(fcClient, "cache");
+		if (null != lacking)
+			return lacking;
+		return refusalOf(fcClient, fcClient.purge());
+	}
+
+	// ---- management keys (2.17.0) ----------------------------------------------------------------------------
+
+	/**
+	 * What the key this console sends each edge of the scope may do there - {@code get-key-info}, kept a minute per
+	 * edge. In edge order, keyed by canonical URL.
+	 */
+	public Map<String, EdgeKey> edgeKeys(EdgeScope scope) {
+		List<FrontCacheClient> clients = scope.clients();
+		List<EdgeKey> keys = fanOut(clients, EdgeKeys::of);
+		Map<String, EdgeKey> byEdge = new LinkedHashMap<String, EdgeKey>();
+		for (int i = 0; i < clients.size(); i++)
+		{
+			String url = canonicalEdgeURL(clients.get(i).getFrontCacheURL());
+			EdgeKey key = keys.get(i);
+			byEdge.put(url, null != key ? key : EdgeKey.of(url, EdgeKeys.label(url), null));
+		}
+		return byEdge;
+	}
+
+	/**
+	 * What the key this console sends one edge may do there - {@code get-key-info}, kept a minute. For a console
+	 * plugin whose own writes need a scope ({@code plugins}): it checks before it sends. Never null.
+	 */
+	public static EdgeKey edgeKeyOf(FrontCacheClient fcClient) {
+		return EdgeKeys.of(fcClient);
+	}
+
+	/**
+	 * Why this console's key may not make a call needing {@code scope} on the edge, or null when it may (or the
+	 * console cannot tell - only a named key the edge listed without the scope is refused before the call).
+	 */
+	private static String lacking(FrontCacheClient fcClient, String scope) {
+		return EdgeKeys.of(fcClient).reasonFor(scope);
+	}
+
+	/** A node's scope refusal, reworded naming the console's key and the edge; null for any other answer. */
+	static String scopeRefusal(FrontCacheClient fcClient, ActionResponse response) {
+		return EdgeKey.scopeRefusal(response, EdgeKeys.label(canonicalEdgeURL(fcClient.getFrontCacheURL())));
+	}
+
+	/** The raw answer of a call the console otherwise ignores: its scope refusal, reworded, or null. */
+	private static String refusalOf(FrontCacheClient fcClient, String rawAnswer) {
+		if (null == rawAnswer)
+			return null;
+		try {
+			ActionResponse response = new com.fasterxml.jackson.databind.ObjectMapper().readValue(rawAnswer,
+					ActionResponse.class);
+			return scopeRefusal(fcClient, response);
+		} catch (Exception e) {
+			return null;
+		}
 	}
 
 	/**
@@ -1186,9 +1271,14 @@ public class FrontcacheService {
 	 */
 	public String dumpKeys(EdgeScope scope, String edgeURL) {
 		FrontCacheClient fcClient = requireEdgeClient(scope, edgeURL);
+		String lacking = lacking(fcClient, "cache");
+		if (null != lacking)
+			return "ERROR - " + lacking;
 		DumpKeysActionResponse response = fcClient.dumpKeys();
 		if (null == response)
 			return "ERROR - edge " + edgeURL + " is not available";
+		if (response.isScopeDenied())
+			return "ERROR - " + scopeRefusal(fcClient, response);
 
 		return response.getAction();
 	}
@@ -1203,9 +1293,14 @@ public class FrontcacheService {
 	 */
 	public String backupEdge(EdgeScope scope, String edgeURL) {
 		FrontCacheClient fcClient = requireEdgeClient(scope, edgeURL);
+		String lacking = lacking(fcClient, "cache");
+		if (null != lacking)
+			return "ERROR - " + lacking;
 		BackupActionResponse response = fcClient.backup();
 		if (null == response)
 			return "ERROR - edge " + edgeURL + " is not available";
+		if (response.isScopeDenied())
+			return "ERROR - " + scopeRefusal(fcClient, response);
 
 		return response.getAction();
 	}
@@ -1244,6 +1339,14 @@ public class FrontcacheService {
 		// and replicating an edge onto itself would skip every key while reporting success.
 		if (source.getFrontCacheURL().equals(target.getFrontCacheURL()))
 			throw new IllegalArgumentException("Source and target edge must be different");
+
+		// get-from-cache on the source needs read, put-to-cache on the target cache (2.17.0): said before a run
+		// that would otherwise count every key as an error
+		String lacking = lacking(source, "read");
+		if (null == lacking)
+			lacking = lacking(target, "cache");
+		if (null != lacking)
+			throw new IllegalArgumentException("Replication is off: " + lacking);
 
 		CacheReplicator replicator = new CacheReplicator(source, target);
 

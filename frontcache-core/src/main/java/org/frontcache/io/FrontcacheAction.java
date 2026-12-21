@@ -149,6 +149,21 @@ public abstract class FrontcacheAction {
 
 	public static final String BACKUP_INDEX = "backup-index";
 
+	/**
+	 * The engine's whole reload - the servlet's {@code reload} case, which was a literal before 2.17.0 and is a
+	 * constant so the scope table ({@code ScopeTable}) holds it to a row.
+	 */
+	public static final String RELOAD = "reload";
+
+	/** The name and scopes of the key that asked (2.17.0) - how a console learns what its key can do. Any valid key. */
+	public static final String GET_KEY_INFO = "get-key-info";
+
+	/** Every management key's name, scopes, ends and last use, and the keys file's state (2.17.0). {@code read}. */
+	public static final String GET_MANAGEMENT_KEYS = "get-management-keys";
+
+	/** Re-reads {@code conf/management-keys.conf} now and says what the read accepted or why it refused it (2.17.0). */
+	public static final String RELOAD_MANAGEMENT_KEYS = "reload-management-keys";
+
 	public static final String PING = "ping";
 
 	public static final String HELP = "help";
@@ -184,6 +199,9 @@ public abstract class FrontcacheAction {
 		actionsDescriptionMap.put(FrontcacheAction.RELOAD_PLUGIN_CONFIG, "reload a plugin's configuration from the ./conf file its manifest names - a running plugin keeps its old config when it refuses the new one, a plugin that failed on its config is started; accepts 'plugin' (its id)");
 		actionsDescriptionMap.put(FrontcacheAction.PURGE, "purge expired entries from the cache (keeps non-expired and cache-forever entries)");
 		actionsDescriptionMap.put(FrontcacheAction.BACKUP_INDEX, "backup the L2 (Lucene) index to a zip archive at the edge (l2-lucene-index.backup-{yyyyMMdd_HHmmss}.zip)");
+		actionsDescriptionMap.put(FrontcacheAction.GET_KEY_INFO, "the name and scopes of the management key this call was made with");
+		actionsDescriptionMap.put(FrontcacheAction.GET_MANAGEMENT_KEYS, "every management key - front-cache.api-key (master) and ./conf/management-keys.conf's - with scopes, ends, last use and fingerprint, and the keys file's state; never a key or a hash");
+		actionsDescriptionMap.put(FrontcacheAction.RELOAD_MANAGEMENT_KEYS, "re-read ./conf/management-keys.conf now (it is also re-read by itself within 5 s of a change) - a refused file keeps the keys loaded and says why");
 		actionsDescriptionMap.put(FrontcacheAction.PING, "ping for GSLB");
 		actionsDescriptionMap.put(FrontcacheAction.HELP, "help");
 	}

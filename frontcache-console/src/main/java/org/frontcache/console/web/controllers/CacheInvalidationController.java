@@ -62,7 +62,14 @@ public class CacheInvalidationController {
 		model.addAttribute("cacheInvalidation", cacheInvalidationForm);
 
 		try {
-			frontcacheService.invalidateEdge(scope, cacheInvalidationForm.getEdge(), cacheInvalidationForm.getFilter());
+			String refused = frontcacheService.invalidateEdge(scope, cacheInvalidationForm.getEdge(),
+					cacheInvalidationForm.getFilter());
+			if (null != refused)
+			{
+				// this console's key lacks the scope there (2.17.0) - said as that, never as an invalidation done
+				ConsoleAuditor.outcome(request, ConsoleAuditor.REFUSED);
+				model.addAttribute("edgeError", refused);
+			}
 		} catch (UnknownEdgeException e) {
 			ConsoleAuditor.outcome(request, ConsoleAuditor.REFUSED);
 			model.addAttribute("edgeError", e.getMessage());
@@ -84,8 +91,14 @@ public class CacheInvalidationController {
 		model.addAttribute("cacheInvalidation", cacheInvalidationForm);
 
 		try {
-			frontcacheService.purgeEdge(scope, cacheInvalidationForm.getEdge());
-			model.addAttribute("purgeResult", "Purge of expired entries started on " + cacheInvalidationForm.getEdge());
+			String refused = frontcacheService.purgeEdge(scope, cacheInvalidationForm.getEdge());
+			if (null != refused)
+			{
+				ConsoleAuditor.outcome(request, ConsoleAuditor.REFUSED);
+				model.addAttribute("edgeError", refused);
+			}
+			else
+				model.addAttribute("purgeResult", "Purge of expired entries started on " + cacheInvalidationForm.getEdge());
 		} catch (UnknownEdgeException e) {
 			ConsoleAuditor.outcome(request, ConsoleAuditor.REFUSED);
 			model.addAttribute("edgeError", e.getMessage());

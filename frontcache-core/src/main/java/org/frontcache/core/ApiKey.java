@@ -15,11 +15,10 @@
  */
 package org.frontcache.core;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.frontcache.FCConfig;
+import org.frontcache.management.ManagementKeys;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -66,21 +65,42 @@ import jakarta.servlet.http.HttpServletRequest;
  * <h2>The SSE stream's check is stricter, on purpose</h2>
  *
  * {@code FCUtils.isAuthorizedApiKeyHeader} - used by {@code FcSampleSseServlet} - is a third spelling
- * of this, and it is NOT the same rule: it goes through {@code FrontCacheEngine.isNodeApiKey}, which
- * refuses a request when the node has no API key at all, where this returns true. Folding them
- * together would have to pick one of those, and both directions are a behaviour change on somebody's
- * node - the stream would open where it is closed today, or the management API would close where it is
- * open. Left as it is, and written down here, because the difference is invisible at both call sites.
+ * of this, and it is NOT the same rule: it refuses a request when the node is not keyed at all, where
+ * this returns true. Folding them together would have to pick one of those, and both directions are a
+ * behaviour change on somebody's node - the stream would open where it is closed today, or the
+ * management API would close where it is open. Left as it is, and written down here, because the
+ * difference is invisible at both call sites. As of 2.17.0 both go through the same authentication
+ * ({@code ManagementGate}, the stream needing {@code read}), which ended the stream's
+ * {@code String.equals} against a copy of the key taken at engine init.
  *
  * <h2>Read per request</h2>
  *
  * Rather than cached at servlet init, so that reloading a node's configuration changes the key that is
  * actually enforced. A property read per management request costs nothing measurable.
+ *
+ * <h2>Named keys (2.17.0)</h2>
+ *
+ * {@code conf/management-keys.conf} adds named, scoped keys beside this one ({@link ManagementKeys}); this key is
+ * the {@code master} key, every scope. The three rules here keep their three answers on a node with no keys file -
+ * {@code ApiKeyTest} is the upgrade test - and become questions asked of {@link ManagementKeys} on a node with one:
+ *
+ * <ul>
+ * <li><b>The node is keyed when this property is set OR the keys file exists</b> ({@link #isConfigured()}) - the
+ * file's existence, never its parsing, so a typo in it cannot open a node with no master key.</li>
+ * <li>{@link #isAuthorized} and {@link #isAuthorizedToWrite} accept any valid key, master or named; WHICH call a key
+ * may make is the scope gate's ({@code ManagementGate}, {@code ScopeTable}).</li>
+ * <li>{@code front-cache.api-key.previous} is accepted beside a current key - the edge token's rotation - and
+ * ignored with a WARN without one.</li>
+ * <li>The deprecated {@code x-frontcache-site-key} header carries {@code master} and nothing else.</li>
+ * </ul>
  */
 public class ApiKey {
 
 	/** Public so a refusal message can name the property the operator has to set. */
 	public static final String API_KEY_PROPERTY = "front-cache.api-key";
+
+	/** Accepted beside {@link #API_KEY_PROPERTY}, never instead of it - a rolling rotation of {@code master}. */
+	public static final String PREVIOUS_API_KEY_PROPERTY = "front-cache.api-key.previous";
 
 	private static final String BEARER = "Bearer ";
 
@@ -98,28 +118,61 @@ public class ApiKey {
 		return (null == key) ? "" : key.trim();
 	}
 
+	/** @return {@code master}'s previous value, accepted during a rotation, or "" */
+	public static String previous()
+	{
+		String key = FCConfig.getProperty(PREVIOUS_API_KEY_PROPERTY, "");
+		return (null == key) ? "" : key.trim();
+	}
+
 	/**
-	 * @return true when this node has an API key at all. When it does not, the management API has no
-	 *         access control at all.
+	 * @return true when this node is keyed: it has an API key, or a {@code conf/management-keys.conf} (which
+	 *         keys it whatever it parses to). When it is neither, the management API has no access control
+	 *         at all.
 	 */
 	public static boolean isConfigured()
 	{
-		return configured().length() > 0;
+		return configured().length() > 0 || ManagementKeys.get().present();
 	}
 
 	/**
 	 * @param request the inbound request
-	 * @return true when the request carries this node's API key, or when the node has no API key
-	 *         configured (the historical default - an unconfigured node is open, and says so at
+	 * @return true when the request carries a valid key of this node - its API key or a named key - or when
+	 *         the node is not keyed (the historical default - an unconfigured node is open, and says so at
 	 *         startup rather than refusing traffic on upgrade)
 	 */
 	public static boolean isAuthorized(HttpServletRequest request)
 	{
-		String expected = configured();
-		if (0 == expected.length())
+		if (!isConfigured())
 			return true;
 
-		return matches(expected, presented(request));
+		return null != authenticate(request).grant();
+	}
+
+	/**
+	 * Who the request's credential is: a grant (master or a named key), or none.
+	 *
+	 * @param request the inbound request
+	 */
+	public static ManagementKeys.Authentication authenticate(HttpServletRequest request)
+	{
+		Presented presented = presentedCredential(request);
+		if (null == presented)
+			return ManagementKeys.get().authenticate(null, false, null);
+
+		return ManagementKeys.get().authenticate(presented.credential(), presented.legacy(), peer(request));
+	}
+
+	/** The caller's address as the node resolves it (trusted proxies honoured) - for reports and logs only. */
+	public static String peer(HttpServletRequest request)
+	{
+		if (null == request)
+			return null;
+		try {
+			return ClientIpResolver.getInstance().resolve(request);
+		} catch (RuntimeException e) {
+			return request.getRemoteAddr();
+		}
 	}
 
 	/**
@@ -140,7 +193,11 @@ public class ApiKey {
 	 * This is the third rule in the family, alongside {@code FCUtils.isAuthorizedApiKeyHeader} for the
 	 * SSE stream (see the class comment above), and it lives here so there is only one spelling of it.
 	 *
-	 * @return true when the node has an API key AND the request carries it
+	 * With named keys (2.17.0) "carries it" is "carries a valid key": which writes that key may make is the
+	 * scope gate's, which runs first - {@code set-config} needs {@code config}, and a plugin's write gate
+	 * ({@code ManagementRequest.isAuthorizedToWrite}) is asked of {@code plugins} instead of this.
+	 *
+	 * @return true when the node is keyed AND the request carries a valid key
 	 */
 	public static boolean isAuthorizedToWrite(HttpServletRequest request)
 	{
@@ -162,6 +219,20 @@ public class ApiKey {
 	 */
 	public static String presented(HttpServletRequest request)
 	{
+		Presented presented = presentedCredential(request);
+		return (null == presented) ? null : presented.credential();
+	}
+
+	/** A credential and the route it came by. */
+	public record Presented(String credential, boolean legacy) {
+	}
+
+	/**
+	 * @return the credential the caller sent and whether it came on the deprecated header (which carries
+	 *         {@code master} only), or null
+	 */
+	public static Presented presentedCredential(HttpServletRequest request)
+	{
 		if (null == request)
 			return null;
 
@@ -170,10 +241,11 @@ public class ApiKey {
 		{
 			String credentials = authorization.substring(BEARER.length()).trim();
 			if (credentials.length() > 0)
-				return credentials;
+				return new Presented(credentials, false);
 		}
 
-		return legacyHeader(request);
+		String legacy = legacyHeader(request);
+		return (null == legacy) ? null : new Presented(legacy, true);
 	}
 
 	/**
@@ -195,20 +267,6 @@ public class ApiKey {
 					+ " the old header is accepted for one more release.");
 
 		return header.trim();
-	}
-
-	/**
-	 * Constant-time comparison. The timing of a shared-secret check is not where anyone expects to lose
-	 * one, but {@code String.equals} returns on the first differing byte and the cost of not doing this
-	 * is a one-line import.
-	 */
-	private static boolean matches(String expected, String presented)
-	{
-		if (null == presented)
-			return false;
-
-		return MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8),
-				presented.getBytes(StandardCharsets.UTF_8));
 	}
 
 }

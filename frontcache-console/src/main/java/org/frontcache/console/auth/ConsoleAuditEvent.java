@@ -47,10 +47,12 @@ import jakarta.servlet.http.HttpServletRequest;
  * @param permission    the permission checked or refused, or null
  * @param details       what was acted on, never null
  * @param edges         per edge, what it answered - a fleet-wide action is one event with N outcomes; never null
+ * @param edgeKeys      per edge of {@code edges}, the NAME of the management key the console sent it (2.17.0) - never
+ *                      the key; an edge whose key name the console has not learned yet is left out; never null
  */
 public record ConsoleAuditEvent(Instant at, String type, String outcome, ConsolePrincipal principal, String scopeId,
 		String channel, String remoteAddress, String forwardedFor, String userAgent, String request, int status,
-		String permission, Map<String, Object> details, Map<String, String> edges) {
+		String permission, Map<String, Object> details, Map<String, String> edges, Map<String, String> edgeKeys) {
 
 	/** The request attribute {@code ConsoleAuthFilter} sets: how this request's principal is signed in. */
 	public static final String CHANNEL_ATTRIBUTE = "fc.audit.channel";
@@ -69,6 +71,15 @@ public record ConsoleAuditEvent(Instant at, String type, String outcome, Console
 		// in the order they were added, which is the order an operator reads them in
 		details = null == details ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<String, Object>(details));
 		edges = null == edges ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<String, String>(edges));
+		edgeKeys = null == edgeKeys ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<String, String>(edgeKeys));
+	}
+
+	/** The event before 2.17.0, with no key names - kept for whoever builds one by hand. */
+	public ConsoleAuditEvent(Instant at, String type, String outcome, ConsolePrincipal principal, String scopeId,
+			String channel, String remoteAddress, String forwardedFor, String userAgent, String request, int status,
+			String permission, Map<String, Object> details, Map<String, String> edges) {
+		this(at, type, outcome, principal, scopeId, channel, remoteAddress, forwardedFor, userAgent, request, status,
+				permission, details, edges, Map.of());
 	}
 
 	/**
@@ -214,8 +225,16 @@ public record ConsoleAuditEvent(Instant at, String type, String outcome, Console
 		}
 
 		public ConsoleAuditEvent build() {
+			// the key name per edge: what this console sends that edge, as the edge named it (EdgeKeyNames)
+			Map<String, String> edgeKeys = new LinkedHashMap<String, String>();
+			for (String edge : edges.keySet())
+			{
+				String keyName = EdgeKeyNames.of(edge);
+				if (null != keyName)
+					edgeKeys.put(edge, keyName);
+			}
 			return new ConsoleAuditEvent(Instant.now(), type, outcome, principal, scopeId, channel, remoteAddress,
-					forwardedFor, userAgent, request, status, permission, nonNull(details), edges);
+					forwardedFor, userAgent, request, status, permission, nonNull(details), edges, edgeKeys);
 		}
 
 		/** Map.copyOf refuses null values - a note may not be null, but a defensive copy costs nothing. */
