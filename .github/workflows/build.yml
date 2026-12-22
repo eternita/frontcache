@@ -32,7 +32,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       # compile, unit tests, license headers, third-party licenses
       - run: ./gradlew build
-      # the server and console bundles; verifyDist runs on each (complete, no leftovers, no Pro code)
+      # the server, console and MCP server bundles; verifyDist runs on each (complete, no leftovers, no Pro code)
       - run: ./gradlew dist
       - if: failure()
         uses: actions/upload-artifact@v4

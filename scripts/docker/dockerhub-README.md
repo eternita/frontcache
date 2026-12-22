@@ -75,11 +75,17 @@ It can invalidate cache across a fleet; keep it on loopback either way.
 A `HEALTHCHECK` GETs `/login` — the one path served without a credential, so it works whether or not
 a login is configured.
 
+## MCP server
+
+`pavlikovskiy/frontedge-mcp` (since 2.17.0) — the management API as tools for an AI agent. Your MCP client starts it;
+it opens no port and only reads unless you allow more:
+https://github.com/eternita/frontcache/blob/main/docs/mcp.md
+
 ## License
 
 Frontcache is licensed under the Apache License 2.0. Each image carries the distribution's `LICENSE`,
-`NOTICE` and `THIRD-PARTY-NOTICES.txt` under `/opt/frontcache-server/` (server) and
-`/opt/frontcache-console/` (console). The base image, `eclipse-temurin`, and the packages it installs
+`NOTICE` and `THIRD-PARTY-NOTICES.txt` under `/opt/frontcache-server/` (server),
+`/opt/frontcache-console/` (console) and `/opt/frontedge-mcp/` (MCP server). The base image, `eclipse-temurin`, and the packages it installs
 are under their own licenses.
 
 Frontcache Pro — the cache warmer, the cluster view, and (since 2.12.0) console users with roles,

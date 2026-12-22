@@ -9,6 +9,7 @@
 | **Understand cache**  | [Cache concepts](docs/cache-concept.md) — fragment caching, request lifecycle, ...                                                                                                                          |
 | **Bot Management**    | [Guard rules](docs/guard-getting-started.md) — reject junk traffic and rate-limit one loud client before either costs anything                                                                              |
 | **Operate it with an agent** | [Operator skill](skills/frontcache-operator/) — playbooks an AI agent follows: why a visitor was refused, a dropped hit ratio, sizing a rate limit, a crawler on the origin, an upgrade
+| **Connect an agent**  | [MCP server](docs/mcp.md) — ask Claude Code, Gemini CLI or any other MCP client about your nodes; read-only unless you allow more
 | **Install it**        | [Downloads](docs/downloads.md) — [Install guide](docs/install-guide.md) — library, archive, installer script, or container                                                                                  |
 | **Choose a topology** | [Deployment use cases](docs/deployment-usecases.md) — filter, standalone proxy, or multi-region                                                                                                             |
 | **See it work**       | [Edge Supply](https://github.com/eternita/edge-examples/tree/main/shop) — a demo store and a tutorial for caching and the guard: one `docker compose up`, the origin in Node, Python, Go, Rust, PHP or Java |
@@ -50,13 +51,13 @@ search-challenge | uri~^/search ; client-type:guest ; !cookie-hmac:fc_pass ; rat
 #### Build from source
 
 This repository is the product source as well as its documentation: `frontcache-core` (the engine),
-`frontcache-server` (the standalone proxy), `frontcache-console`, `frontcache-agent` and the end-to-end
-suite `frontcache-tests`. A JDK 25 is the only prerequisite (`node`, when present, also runs the
+`frontcache-server` (the standalone proxy), `frontcache-console`, `frontcache-agent`, `frontedge-mcp` (the MCP
+server) and the end-to-end suite `frontcache-tests`. A JDK 25 is the only prerequisite (`node`, when present, also runs the
 console's JavaScript tests).
 
 ```sh
 ./gradlew build      # compile, unit tests, license-header and third-party-license checks
-./gradlew dist       # the server and console bundles, under */build/distributions
+./gradlew dist       # the server, console and MCP server bundles, under */build/distributions
 ./tests.sh           # the end-to-end suite (starts two embedded Jetty nodes and a console)
 ```
 

@@ -32,8 +32,14 @@ Then give it the edges and the key in the environment it runs commands in - neve
 
 ```bash
 export FRONTCACHE_EDGES="http://10.0.1.5:9080 http://10.0.2.5:9080"   # each node's own address, not the load balancer's
-export FRONTCACHE_API_KEY=...                                          # front-cache.api-key
+export FRONTCACHE_API_KEY=...                                          # a key with the scope `read` (below)
 ```
+
+Give it a key of its own that can only read - a line in each node's `conf/management-keys.conf` (2.17.0) - and the node
+refuses every change whatever the agent does; [docs/mcp.md](https://raw.githubusercontent.com/eternita/frontcache/main/docs/mcp.md)
+shows how to make one. The node's `front-cache.api-key` can change everything.
+
+An agent without a shell uses the same management API through the MCP server described there.
 
 The skill describes the release in this repository's `main`. Each playbook starts by asking every node its release
 (`get-node-stats` answers `version` as of 2.17.0) and reads each grammar feature's "since" against the oldest.

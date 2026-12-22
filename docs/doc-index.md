@@ -9,6 +9,7 @@
 | **Bot Management** | [Guard rules](guard-getting-started.md) — reject junk traffic and rate-limit one loud client before either costs anything |
 | **Look up the grammar** | [Guard and bots grammar](guard-grammar.md) — every condition, action and flag on one page, with the release each appeared in |
 | **Operate it with an agent** | [Operator skill](../skills/frontcache-operator/) — an agent skill: the management actions, the logs, and five playbooks an AI agent follows against your nodes |
+| **Connect an agent** | [MCP server](mcp.md) — the management API as MCP tools for Claude Code, Gemini CLI or any other client, read-only unless you allow more |
 | **See the payoff** | [Value proposition](value.md) — measured A/B: 6.1x throughput, 98.7% less origin load |
 | **Measure it yourself** | [Benchmark harness](../benchmark) — replay your own request log against your own node |
 | **Install it** | [Install guide](install-guide.md) — library, archive, installer script, or container                                    |

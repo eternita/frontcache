@@ -13,7 +13,7 @@
 #   .\build-push-images.ps1 local -Only server           # just the two server images
 #   .\build-push-images.ps1 2.5.0 -Push -DryRun          # print the buildx commands and stop
 #
-# Env knobs: NS, IMAGE_SERVER, IMAGE_CONSOLE, PLATFORMS, NO_BUILD=1
+# Env knobs: NS, IMAGE_SERVER, IMAGE_CONSOLE, IMAGE_MCP, PLATFORMS, NO_BUILD=1
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
@@ -21,7 +21,7 @@ param(
     [switch]$Push,
     [switch]$Latest,
     [switch]$DryRun,
-    [ValidateSet('server', 'console', 'all')]
+    [ValidateSet('server', 'console', 'mcp', 'all')]
     [string]$Only = 'all'
 )
 
@@ -35,6 +35,7 @@ $RepoRoot  = (Resolve-Path (Join-Path $ScriptDir '..\..')).Path
 $Ns           = if ($env:NS)            { $env:NS }            else { 'pavlikovskiy' }
 $ImageServer  = if ($env:IMAGE_SERVER)  { $env:IMAGE_SERVER }  else { "$Ns/frontcache-server" }
 $ImageConsole = if ($env:IMAGE_CONSOLE) { $env:IMAGE_CONSOLE } else { "$Ns/frontcache-console" }
+$ImageMcp     = if ($env:IMAGE_MCP)     { $env:IMAGE_MCP }     else { "$Ns/frontedge-mcp" }
 $Platforms    = if ($env:PLATFORMS)     { $env:PLATFORMS }     else { 'linux/amd64,linux/arm64' }
 $Builder      = 'frontcache'
 
@@ -60,6 +61,7 @@ function Get-ExtraTags([string]$t, [string]$suffix = '') {
 # ---- 1. the archives ---------------------------------------------------------
 $ServerTgz  = Join-Path $RepoRoot "frontcache-server\build\distributions\frontcache-server-$FcVersion.tar.gz"
 $ConsoleTgz = Join-Path $RepoRoot "frontcache-console\build\distributions\frontcache-console-$FcVersion.tar.gz"
+$McpTgz     = Join-Path $RepoRoot "frontedge-mcp\build\distributions\frontedge-mcp-$FcVersion.tar.gz"
 
 if ($env:NO_BUILD -eq '1') {
     Write-Host ">>> NO_BUILD=1 - using the archives already on disk"
@@ -72,8 +74,9 @@ if ($env:NO_BUILD -eq '1') {
     } finally { Pop-Location }
 }
 
-if ($Only -ne 'console' -and -not (Test-Path $ServerTgz))  { Write-Error "ERROR: missing $ServerTgz";  exit 1 }
-if ($Only -ne 'server'  -and -not (Test-Path $ConsoleTgz)) { Write-Error "ERROR: missing $ConsoleTgz"; exit 1 }
+if ($Only -in 'all', 'server'  -and -not (Test-Path $ServerTgz))  { Write-Error "ERROR: missing $ServerTgz";  exit 1 }
+if ($Only -in 'all', 'console' -and -not (Test-Path $ConsoleTgz)) { Write-Error "ERROR: missing $ConsoleTgz"; exit 1 }
+if ($Only -in 'all', 'mcp'     -and -not (Test-Path $McpTgz))     { Write-Error "ERROR: missing $McpTgz";     exit 1 }
 
 # ---- 2. buildx builder -------------------------------------------------------
 $BuildxArgs = @()
@@ -136,6 +139,11 @@ try {
         Build-Image -Name 'console' -SrcDir (Join-Path $ScriptDir 'fc-console') `
             -Tarball $ConsoleTgz -Archive 'frontcache-console.tar.gz' `
             -Image $ImageConsole -ImageTag $Tag -Extras (Get-ExtraTags $Tag)
+    }
+    if ($Only -eq 'all' -or $Only -eq 'mcp') {
+        Build-Image -Name 'mcp' -SrcDir (Join-Path $ScriptDir 'fc-mcp') `
+            -Tarball $McpTgz -Archive 'frontedge-mcp.tar.gz' `
+            -Image $ImageMcp -ImageTag $Tag -Extras (Get-ExtraTags $Tag)
     }
 }
 finally {

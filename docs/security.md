@@ -59,6 +59,7 @@ cms        | invalidate                               | sha256:9f2c…e1
 prometheus | metrics                                  | sha256:41aa…07
 console    | read, invalidate, cache, config, plugins | sha256:c3d0…5b    | previous=sha256:77e1…90 until=2027-01-05
 contractor | read                                     | sha256:0b6f…d2    | expires=2027-02-01
+mcp-ops    | read                                     | sha256:5e17…c8
 ```
 
 Make a key with no tool of ours, and put only the second line's hash in the file:
@@ -82,6 +83,10 @@ the file holds a plain SHA-256, and the hash of a guessable value is guessable.
 | `plugins` | a plugin's writes (its `isAuthorizedToWrite`) |
 | `all` | everything the table names - `front-cache.api-key` is `master`, which also reaches an action no row names |
 
+- **An AI agent gets a key of its own, with the scope `read`** (`mcp-ops` above) - through the
+  [MCP server](mcp.md) or with a shell. Whoever can run commands can read the key it was given, so what holds an agent
+  back is the node refusing the key, not the program between them. Add `invalidate` or `config` when you want it to
+  change something; never `cache`, `all` or the api key.
 - **A scope refusal** is `responseStatus=ERROR` with `denied=scope`, `keyName` and `requiredScope`
   (HTTP 200) on `/frontcache-io`, and a **403** on `/fc-metrics` and the stream. A wrong or expired
   key is a wrong key - the answer above, unchanged; the node's log names an expired key.
@@ -234,7 +239,7 @@ your origin, which makes it the cheapest place to shed abuse. Two security-relev
 1. `front-cache.api-key` is not `CHANGE_ME`, and is set on **every** node (or a
    `conf/management-keys.conf` is there - its existence keys the node).
 2. **No remote caller holds `master`**: the origin app and the CMS hold an `invalidate` key,
-   Prometheus a `metrics` key, a console the scopes it uses (§1). The api key stays on the host.
+   Prometheus a `metrics` key, a console the scopes it uses, an AI agent a `read` key (§1). The api key stays on the host.
 3. Management paths (`/frontcache-io`, `/fc-dashboard.stream`, `/fc-metrics`) are reachable only
    from where you intend, enforced at your reverse proxy or firewall — not by any node property.
 4. The console is not publicly reachable, and its config file is treated as a secret.
