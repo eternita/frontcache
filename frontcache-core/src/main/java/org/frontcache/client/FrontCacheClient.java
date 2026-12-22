@@ -439,7 +439,8 @@ public class FrontCacheClient {
 	 *
 	 * @throws CachedKeysPage.PagingNotSupportedException when the node predates paging - it ignores
 	 *         {@code limit} and lists every key, which this method does not read
-	 * @throws IOException on any other failure: refused, an HTTP error, a truncated page
+	 * @throws CachedKeysPage.RefusedException when the node answered JSON instead of keys - a refused key
+	 * @throws IOException on any other failure: an HTTP error, a truncated page
 	 */
 	public CachedKeysPage getCachedKeysPage(String prefix, String after, int limit) throws IOException
 	{
@@ -474,8 +475,8 @@ public class FrontCacheClient {
 				String firstLine = reader.readLine();
 				post.cancel();
 				if (null != firstLine && firstLine.startsWith("{"))
-					throw new IOException("get-cached-keys page refused by " + frontCacheURI + ": "
-							+ (firstLine.length() > 200 ? firstLine.substring(0, 200) + "..." : firstLine));
+					throw new CachedKeysPage.RefusedException("get-cached-keys page refused by " + frontCacheURI + ": "
+							+ (firstLine.length() > 200 ? firstLine.substring(0, 200) + "..." : firstLine), firstLine);
 				throw new CachedKeysPage.PagingNotSupportedException(frontCacheURI
 						+ " answered without paging - it predates paged get-cached-keys");
 			}
@@ -1269,6 +1270,72 @@ public class FrontCacheClient {
 			}
 			response.getEntity().getContent().transferTo(os);
 			return null;
+		}
+	}
+
+	/**
+	 * What came back from a management call, before anybody read it as an answer.
+	 *
+	 * @param httpStatus a node answers 200, a refusal included; anything else is usually another server's
+	 * @param body       as it arrived
+	 */
+	public record RawAnswer(int httpStatus, String body) {
+	}
+
+	/** An answer longer than its caller takes - the edge did answer. */
+	public static final class AnswerTooLargeException extends IOException {
+		private static final long serialVersionUID = 1L;
+
+		public AnswerTooLargeException(int maxBytes) {
+			super("the answer is over " + maxBytes + " bytes");
+		}
+	}
+
+	/**
+	 * One management call, its answer as it arrived - for a caller that must tell silence from a refusal, or pass on
+	 * fields a newer node adds, which {@link #call} drops. Nothing is logged: the caller has the exception.
+	 *
+	 * @param responseTimeoutMillis how long to wait for the answer; {@link #CONNECTION_TIMEOUT} is every other call's
+	 * @param maxBytes              the longest body to read
+	 * @throws AnswerTooLargeException when the body is longer; the rest of it is not read
+	 * @throws IOException when the node could not be reached or did not answer in time
+	 */
+	public RawAnswer callRaw(Map<String, String> params, long responseTimeoutMillis, int maxBytes) throws IOException
+	{
+		HttpPost post = new HttpPost(frontCacheURI);
+		post.setEntity(new UrlEncodedFormEntity(toPairs(params), StandardCharsets.UTF_8));
+		return raw(post, responseTimeoutMillis, maxBytes);
+	}
+
+	/** The node's Prometheus scrape, {@code /fc-metrics}, as {@link #callRaw} answers. Its refusals are HTTP statuses. */
+	public RawAnswer metricsRaw(long responseTimeoutMillis, int maxBytes) throws IOException
+	{
+		return raw(new org.apache.hc.client5.http.classic.methods.HttpGet(
+				frontCacheURL + (frontCacheURL.endsWith("/") ? "" : "/") + "fc-metrics"), responseTimeoutMillis, maxBytes);
+	}
+
+	private RawAnswer raw(org.apache.hc.client5.http.classic.methods.HttpUriRequestBase request, long responseTimeoutMillis,
+			int maxBytes) throws IOException
+	{
+		request.setConfig(RequestConfig.custom()
+				.setCookieSpec(StandardCookieSpec.IGNORE)
+				.setResponseTimeout(Timeout.ofMilliseconds(responseTimeoutMillis))
+				.build());
+		if (null != apiKey)
+			request.addHeader("Authorization", "Bearer " + apiKey);
+
+		try (ClassicHttpResponse response = client.executeOpen(null, request, null))
+		{
+			// the bytes, not EntityUtils.toString: without a charset in the Content-Type - a node's JSON names none -
+			// that reads ISO-8859-1
+			byte[] body = (null == response.getEntity()) ? new byte[0]
+					: response.getEntity().getContent().readNBytes(maxBytes + 1);
+			if (maxBytes < body.length)
+			{
+				request.cancel();   // or closing the response reads the rest of it
+				throw new AnswerTooLargeException(maxBytes);
+			}
+			return new RawAnswer(response.getCode(), new String(body, StandardCharsets.UTF_8));
 		}
 	}
 

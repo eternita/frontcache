@@ -21,6 +21,7 @@ images and the bundled-runtime archives carry their own runtime, so those need n
 | The same, installed as a systemd service | [installer](#standalone-server) | [install-guide §C](install-guide.md#c-installer--a-systemd-service-on-a-vm) |
 | Containers, Kubernetes, quickest trial, **or Windows** | [image](#container-images) | [install-guide §D](install-guide.md#d-container-image) · [docker.md](docker.md) |
 | Realtime stats and cache invalidation | [console](#console) | [install-guide §E](install-guide.md#e-console--realtime-stats-and-cache-management) |
+| Asking an AI agent about your nodes | [MCP server](#mcp-server) | [mcp.md](mcp.md) |
 
 ---
 
@@ -62,6 +63,18 @@ its own** while being able to invalidate cache across your whole fleet. Keep it 
 internal network. See [security.md](security.md) and
 [console-dashboards.md](console-dashboards.md).
 
+## MCP server
+
+First released in 2.17.0. It runs on your own machine, beside the AI agent, not on a node.
+
+| Artifact | 2.17.0 | Size |
+| --- | --- | --- |
+| Bundle — needs a Java 25 | [.tar.gz](https://repo.eternita.co/maven2/org/frontcache/frontedge-mcp/2.17.0/frontedge-mcp-2.17.0.tar.gz) · [.zip](https://repo.eternita.co/maven2/org/frontcache/frontedge-mcp/2.17.0/frontedge-mcp-2.17.0.zip) | ~32 MB |
+| Container image — no Java needed | `pavlikovskiy/frontedge-mcp:2.17.0` ([Docker Hub](https://hub.docker.com/r/pavlikovskiy/frontedge-mcp/tags)) | |
+
+There is no build with a bundled runtime, and no Windows launcher: use the image there. Setting it up is in
+[mcp.md](mcp.md).
+
 ## Library — frontcache-core and frontcache-agent
 
 Add the repository and let your build tool fetch these; the direct links are here for offline
@@ -98,7 +111,8 @@ Directory browsing is off, so fetch a file by its exact name.
 
 ## Container images
 
-Multi-arch (amd64 + arm64), each with a `HEALTHCHECK`.
+Multi-arch (amd64 + arm64), each with a `HEALTHCHECK`. (The [MCP server's image](#mcp-server) is not a service: an
+MCP client starts it.)
 
 | Image | Pull | Tags |
 | --- | --- | --- |

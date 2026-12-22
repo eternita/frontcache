@@ -17,6 +17,9 @@ Container images for Frontcache.
 - **`fc-console/`** — the **Frontcache console** image (realtime stats and cache management,
   port 7080). It is a separate container because it is a separate process: the server's
   launcher deploys exactly one webapp at context `/`.
+- **`fc-mcp/`** — the **MCP server** image (`frontedge-mcp`, since 2.17.0). Not a service: an MCP client
+  starts it with `docker run -i --rm` and talks to it over stdin and stdout. No port, no healthcheck, and
+  not in the compose project. See [`docs/mcp.md`](../../docs/mcp.md).
 
 > **Log analytics moved out.** The ELK stack (Elasticsearch + Kibana + Logstash) that indexed
 > the request, error, fallback and rejected-request logs, and the `pull-logs` /
@@ -102,12 +105,13 @@ leaves nothing behind.
 ./build-push-images.sh 2.5.0 --push --dry-run   # print the buildx commands and stop
 ```
 
-Two images are produced:
+Three images are produced:
 
 | Image | Contents | Ports |
 | --- | --- | --- |
 | `pavlikovskiy/frontcache-server:<tag>` | Frontcache | 9080 |
 | `pavlikovskiy/frontcache-console:<tag>` | console | 7080 |
+| `pavlikovskiy/frontedge-mcp:<tag>` | MCP server | none |
 
 A semver tag also publishes its `X.Y` alias, so `2.5.0` pushes `2.5` as well and a customer
 can track patch releases without tracking `:latest`. Customer-facing docs always name the
@@ -118,7 +122,7 @@ store, so it goes straight to the registry (`docker login` first). It runs on a 
 `frontcache` buildx builder, created on demand. Without `--push` the build is
 single-platform (the host's) and is loaded locally.
 
-Override the namespace with `NS=` (or a whole name with `IMAGE_SERVER=` / `IMAGE_CONSOLE=`).
+Override the namespace with `NS=` (or a whole name with `IMAGE_SERVER=` / `IMAGE_CONSOLE=` / `IMAGE_MCP=`).
 The planned move from `pavlikovskiy/*` to `eternita/*` is a follow-up — a dual-push during the overlap
 is just two runs with different `NS`.
 
@@ -154,7 +158,7 @@ equivalent; the table lists the Bash names.
 | --- | --- |
 | `start-fc-server.sh` | Build the `:local` images and start the stack (`--with-console`, `--no-build`) |
 | `stop-fc-server.sh` | Stop/remove the stack (`-v` drops volumes) |
-| `build-push-images.sh "<tag>"` | Build both images from the release archives; `--push` to publish |
+| `build-push-images.sh "<tag>"` | Build the images from the release archives; `--push` to publish |
 
 ### Windows (PowerShell)
 
@@ -166,7 +170,7 @@ cd scripts\docker
 .\start-fc-server.ps1                       # gradle dist -> image build -> up -d
 .\start-fc-server.ps1 -WithConsole          # ... and the console
 .\stop-fc-server.ps1 -v                     # stop + drop volumes
-.\build-push-images.ps1 2.5.0 -Push -Latest # build both images, push 2.5.0 / 2.5 / latest
+.\build-push-images.ps1 2.5.0 -Push -Latest # build the images, push 2.5.0 / 2.5 / latest
 ```
 
 Windows is also the answer to "how do I run the server bundle on Windows": the launcher

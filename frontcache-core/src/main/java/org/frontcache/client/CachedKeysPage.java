@@ -60,4 +60,21 @@ public final class CachedKeysPage {
 			super(message);
 		}
 	}
+
+	/** The node answered a management response instead of keys: it refused the caller's key. */
+	public static final class RefusedException extends IOException {
+		private static final long serialVersionUID = 1L;
+
+		private final String answer;
+
+		public RefusedException(String message, String answer) {
+			super(message);
+			this.answer = answer;
+		}
+
+		/** The node's JSON, whole. */
+		public String getAnswer() {
+			return answer;
+		}
+	}
 }

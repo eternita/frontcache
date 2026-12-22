@@ -51,6 +51,24 @@ outcomes apart, and say which one you got:
 | `"action":"ping"` when you asked for another action | **the node does not have that action** (an older release, or a plugin it does not run) - see rule 4 |
 | `OK` with an empty list | **empty** - and still read what the action says about its own coverage (a journal is bounded, a log has a retention) |
 
+## With the MCP server
+
+When you have the tools of `frontedge-mcp` (`list-edges`, `guard-lookup`, `get-guard-rules`, … - your client may put a
+prefix before the names), use them instead of `fc`. You need no key and no address then: the server holds both. The
+rules below stay the same.
+
+- `fc <edge> <action>` is the tool of the action's name. Start with `list-edges`: it is rule 1 for every edge at once,
+  and its labels are what every other tool takes as `edge` - never a URL; `all` where the tool allows it.
+- Each edge's answer has an `outcome`, which is the table above done for you: `ok`, `unreachable`, `denied`,
+  `scope-denied`, `unsupported` (a ping), `refused`, `not-allowed`. With `complete` false, say which edges did not answer.
+- To change a rule file: `check-config` until it is ok, `propose-config`, show the person its result, and `set-config`
+  with its `baseHash` after their yes. Its answer holds `undo`, the call that puts the previous file back.
+- **A tool that is not there was not allowed.** Tell the person which switch it needs; do not go around the server with
+  `curl` and the key.
+- The logs are not behind a tool. Where a playbook reads one, you still need a shell on the node or a copy of the file.
+
+How a person sets it up: [the MCP server](https://raw.githubusercontent.com/eternita/frontcache/main/docs/mcp.md).
+
 ## The rules
 
 1. **Ask each edge its release first.** `get-node-stats` answers `version` (as of 2.17.0; absent from an older node -
@@ -61,8 +79,10 @@ outcomes apart, and say which one you got:
    for e in $FRONTCACHE_EDGES; do printf '%s ' "$e"; fc "$e" get-node-stats | jq -r '"\(.version // "before 2.17.0") \(.releaseDate // "-")"' || echo unreachable; done
    ```
 2. **Read before anything; write only on the person's explicit yes in this conversation**, after naming the edge, the
-   file and the diff. One API key guards reads and writes alike: the key you hold *can* write, so this rule is the
-   skill's and yours - nothing on the node enforces it. A change to every edge is a yes for every edge.
+   file and the diff. As of 2.17.0 a node may hold you to it: with a named key whose only scope is `read` it refuses
+   every write, and `get-key-info` says which key you hold. With any other key - and on every older node, which has one
+   key for reads and writes alike - the key you hold *can* write, and this rule is the skill's and yours. A change to
+   every edge is a yes for every edge.
 3. **A new rule that refuses or holds goes in with `| dry-run`** (`reject`, `redirect`, `challenge`, `delay:`,
    `pace:`), is reloaded, and is read in the logs (the failed-requests log's `dry-run` lines, the request log's guard
    column, `get-guard-rules` hits) before anyone enforces it - dropping `| dry-run` is a second change, with a second

@@ -38,14 +38,16 @@ the on-disk index per call - prefer `get-node-stats` for numbers, and never poll
 
 ### `get-cached-keys`
 
-The cached keys, one per line, **plain text, not JSON**. `prefix=` only keys starting with it; `limit=<n>` one page of
+The cached keys, one per line, **plain text, not JSON**: the path and query (`/product/42?page=2`) of an entry on disk
+(L2, the default), the full URL of one in memory (L1). `prefix=` only keys starting with it, as listed - a prefix with
+a scheme and host finds no entry on disk; `limit=<n>` one page of
 at most `n` (capped at 100,000) with the headers `x-frontcache-keys-count` and `x-frontcache-keys-more`, then
 `after=<the last key>` for the next page. Without `limit` the whole listing streams - on a large cache, always page.
 Used by: [hit-ratio-dropped.md](playbooks/hit-ratio-dropped.md) (is a path cached at all).
 
 ### `get-from-cache`
 
-One cached entry: `key=<the cache key>` (a full URL, as `get-cached-keys` lists it). Answer: `key`, `value` - the
+One cached entry: `key=<the cache key>` (as `get-cached-keys` lists it; a full URL works too). Answer: `key`, `value` - the
 stored response (status, headers, body, expiry), or none when not cached. The body can be large; read the headers.
 Used by: [hit-ratio-dropped.md](playbooks/hit-ratio-dropped.md).
 
@@ -203,7 +205,9 @@ written through the API: whoever writes the node's `conf/` writes it.
 
 Rebuilds the engine: re-reads `guard-rules.conf`, `bots.conf` and `fallbacks.conf` and the origin HTTP client. It does
 **not** re-read `frontcache.properties` (that takes a restart) nor `dynamic-urls.conf` or `resilience.properties`
-(their own reloads). Before 2.11.0 it took the node down - never call it on an older node. Prefer the specific reload.
+(their own reloads). Before 2.17.0 the standalone node could not
+reach its origin after it until a restart (before 2.11.0 it went down altogether) - never call it on an older node.
+Prefer the specific reload.
 
 ### `invalidate`
 

@@ -1,6 +1,6 @@
 # Frontcache — Docker Options
 
-Notes on the four things you can run in containers, and what each is for. Current as of
+Notes on the five things you can run in containers, and what each is for. Current as of
 **2.16.0**.
 
 Everything here uses **published images** — there is nothing to build in this repository.
@@ -11,6 +11,7 @@ Everything here uses **published images** — there is nothing to build in this 
 | The console UI on 7080 | `pavlikovskiy/frontcache-console` | [install-guide §E](install-guide.md#e-console--realtime-stats-and-cache-management) |
 | A real front door on 80/443 (TLS, gzip, asset bypass) | nginx + Frontcache, two containers | [edge-examples/front-door/docker](https://github.com/eternita/edge-examples/tree/main/front-door/docker) |
 | Logs in Kibana | three stock Elastic containers | [log-analytics](../log-analytics) |
+| An AI agent asking your nodes (since 2.17.0) | `pavlikovskiy/frontedge-mcp`, started by the agent's client | [mcp.md](mcp.md) |
 
 ---
 
@@ -136,5 +137,11 @@ cp .env.example .env         # optional: pin STACK_VERSION, heap, ports
 - Budget ~4 GB RAM at default heaps, plus disk for pulled logs (gigabytes per host).
 - **Security is disabled inside the stack.** It is a workstation tool, not a production
   deployment. `stop-fc-elk.sh -v` drops the volume.
+
+## 5. The MCP server image
+
+Not a service: an MCP client starts one container per session and talks to it over stdin and stdout. So it runs with
+`-i`, never with `-t` or `-d`, publishes no port and has no `HEALTHCHECK`. It runs as a user without rights and writes
+nothing. Setting it up, and mounting a config file, is in [mcp.md](mcp.md).
 
 ---

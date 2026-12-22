@@ -209,12 +209,12 @@ def eternitaMaven(repos) {
 	}
 }
 
-// Artifact deployment (was pom.xml). Publishes the three library modules to the Eternita
-// S3 repo; the two distribution bundles are published from the block further down.
+// Artifact deployment (was pom.xml). Publishes the library modules to the Eternita S3 repo; the
+// distribution bundles are published from the block further down (frontedge-mcp's join its jar's publication).
 // Gradle's maven-publish speaks s3:// natively.
 // Run with: ./gradlew publish  (or publishToMavenLocal for a dry run)
 configure([project(':frontcache-plugin-api'), project(':frontcache-plugin-testkit'), project(':frontcache-core'),
-		project(':frontcache-agent')]) {
+		project(':frontcache-agent'), project(':frontedge-mcp')]) {
 	apply plugin: 'maven-publish'
 
 	java {
@@ -234,7 +234,9 @@ configure([project(':frontcache-plugin-api'), project(':frontcache-plugin-testki
 				from components.java // emits api deps into the POM with 'compile' scope; 'provided' stays out
 				pom {
 					name = "${project.group}:${project.name}"
-					description = 'Web page/fragment cache with server side includes'
+					description = project.name == 'frontedge-mcp'
+						? 'The Frontcache management API as MCP tools, over stdio (jar and binary distribution)'
+						: 'Web page/fragment cache with server side includes'
 					url = 'https://github.com/eternita/frontcache'
 					licenses {
 						license {
@@ -483,6 +485,95 @@ project(':frontcache-agent') {
 	}
 }
 
+
+
+// The management API as MCP tools: a program an MCP client starts as a subprocess and talks to over stdio. Ships as a
+// bundle and a container image, like the server and the console (its bundle is verified and published with theirs, below),
+// and as a jar, whose org.frontedge.mcp.catalog is a vocabulary another program can use. `installDist` makes the
+// bundle's tree under frontedge-mcp/build/install.
+project(':frontedge-mcp') {
+	apply plugin: 'application'
+
+	// McpProcess - the installed launcher driven as a client drives it - is a test fixture: frontcache-tests runs it
+	// against the two e2e nodes.
+	apply plugin: 'java-test-fixtures'
+
+	dependencies {
+		testFixturesImplementation 'junit:junit:4.13.2'
+		testFixturesImplementation 'com.fasterxml.jackson.core:jackson-databind:2.22.1'
+		implementation project(':frontcache-core')
+		// FrontCacheClient reaches FCUtils, whose signatures name HttpServletResponse. A node's container brings it
+		// (the core has it as 'provided'); here nobody does, and the client fails to load without it.
+		runtimeOnly 'jakarta.servlet:jakarta.servlet-api:6.0.0'
+		// mcp-json-jackson2, not the SDK's `mcp` bundle: that one is Jackson 3, and the core is on Jackson 2.
+		implementation 'io.modelcontextprotocol.sdk:mcp-core:2.2.1'
+		implementation 'io.modelcontextprotocol.sdk:mcp-json-jackson2:2.2.1'
+	}
+
+	application {
+		mainClass = 'org.frontedge.mcp.server.Main'
+		// stdout is the protocol. Main keeps Java code off it; what the JVM itself prints there never passes through
+		// System.out, so only flags move it: DisplayVMOutputToStderr for a thread dump on SIGQUIT, and the two -Xlog
+		// ones - in this order - for the JVM's own warnings, which the first does not cover.
+		// The rest is size: a client starts one process per open session. 64 MB holds a 5 MB answer; without memory
+		// the process ends, which its client sees, rather than leaving a call unanswered. JAVA_OPTS overrides.
+		applicationDefaultJvmArgs = ['-XX:+DisplayVMOutputToStderr', '-Xlog:disable', '-Xlog:all=warning:stderr',
+			'-XX:+UseSerialGC', '-XX:TieredStopAtLevel=1',
+			'-Xmx64m', '-XX:+ExitOnOutOfMemoryError']
+	}
+
+	// A frontcache.properties for the core's parsers, which ConfigCheck runs with no node. The launcher's and the tests',
+	// never the jar's: see the file.
+	def launcherFiles = files('src/launcher')
+	sourceSets.test.runtimeClasspath += launcherFiles
+
+	tasks.named('startScripts') {
+		classpath += launcherFiles   // as lib/launcher
+		// No Windows launcher, as in the other bundles: nothing here runs one. On Windows the container is the way.
+		doLast { delete windowsScript }
+	}
+
+	distributions {
+		main {
+			contents {
+				exclude '**/.DS_Store', '**/._*'
+				// Readable by its owner only: it is where management keys go, and the program refuses one that every
+				// user of the machine can read.
+				from('dist/frontedge-mcp.conf') { into 'conf'; filePermissions { unix('0600') } }
+				from(launcherFiles) { into 'lib/launcher' }
+				from('dist/README-INSTALL.md')
+				from(rootProject.file('LICENSE'))
+			}
+		}
+	}
+
+	tasks.named('distTar', Tar) {
+		compression = Compression.GZIP
+		archiveExtension = 'tar.gz'
+	}
+
+	// McpProcess is for this build's tests, not for whoever compiles against the jar
+	components.java.withVariantsFromConfiguration(configurations.testFixturesApiElements) { skip() }
+	components.java.withVariantsFromConfiguration(configurations.testFixturesRuntimeElements) { skip() }
+
+	// StdoutIsTheProtocolTest runs the start script itself, as a client does
+	def installed = tasks.named('installDist')
+	test {
+		dependsOn installed
+		// McpDocTest holds the doc and the skill to the catalog
+		inputs.files(rootProject.file('docs/mcp.md'), rootProject.file('skills/frontcache-operator/SKILL.md'))
+			.withPropertyName('agentDocs')
+			.withPathSensitivity(PathSensitivity.RELATIVE)
+		inputs.dir(layout.buildDirectory.dir("install/${project.name}"))
+			.withPropertyName('installedLauncher')
+			.withPathSensitivity(PathSensitivity.RELATIVE)
+		// as the launcher sets it; without it the HTTP client logs every byte at DEBUG
+		systemProperty 'logback.configurationFile', 'frontedge-mcp-logback.xml'
+		systemProperty 'frontedge.mcp.launcher',
+			layout.buildDirectory.file("install/${project.name}/bin/${project.name}").get().asFile.path
+		systemProperty 'frontedge.mcp.version', project.version
+	}
+}
 
 
 project(':frontcache-server') {
@@ -734,11 +825,11 @@ project(':frontcache-console') {
 
 
 // ---- distribution bundles: checksums, verification, publishing ----------------
-// The two runnable modules ship as downloadable archives (see docs/downloads.md). They are published
+// The three runnable modules ship as downloadable archives (see docs/downloads.md). They are published
 // to the same public-read S3 Maven repo as the jars, so no extra hosting is needed:
 //   https://repo.eternita.co/maven2/org/frontcache/frontcache-server/<v>/frontcache-server-<v>.zip
 // Release step:  ./gradlew dist && ./gradlew publish
-configure([project(':frontcache-server'), project(':frontcache-console')]) {
+configure([project(':frontcache-server'), project(':frontcache-console'), project(':frontedge-mcp')]) {
 	apply plugin: 'maven-publish'
 
 	def zipFile = tasks.named('distZip', Zip).flatMap { it.archiveFile }
@@ -751,11 +842,15 @@ configure([project(':frontcache-server'), project(':frontcache-console')]) {
 	// boot test needs a JDK 25 runtime and a free port, so that lives in
 	// scripts/dist/smoke-test-dist.sh and is driven from the release checklist.
 	def isServer = project.name == 'frontcache-server'
+	def isMcp = project.name == 'frontedge-mcp'   // no webapp and no Jetty: a program with its libraries in lib/
 	def libPrefix = isServer ? 'server/lib/' : 'lib/'
 	def requiredEntries = isServer
 		? ['server/frontcache-base/webapps/ROOT.war', 'server/bin/frontcache', 'bin/frontcache',
 		   'server/frontcache-base/etc/keystore', 'FRONTCACHE_HOME/conf/frontcache.properties',
 		   'FRONTCACHE_HOME/conf/fc-logback.xml', 'FRONTCACHE_HOME/conf/guard-rules.conf',
+		   'README-INSTALL.md', 'LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES.txt']
+		: isMcp
+		? ['bin/frontedge-mcp', 'conf/frontedge-mcp.conf', 'lib/launcher/frontcache.properties', "lib/frontcache-core-${project.version}.jar".toString(),
 		   'README-INSTALL.md', 'LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES.txt']
 		: ['webapps/ROOT.war', 'bin/frontcache-console', 'conf/frontcache-console.conf',
 		   'conf/fc-logback.xml', 'README-INSTALL.md', 'LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES.txt']
@@ -827,7 +922,7 @@ configure([project(':frontcache-server'), project(':frontcache-console')]) {
 			}
 			def jars = sizes.keySet().findAll { it.startsWith(libPrefix) && it.endsWith('.jar') }
 			if (jars.size() < 15) problems << "only ${jars.size()} jar(s) under ${libPrefix} - launcher classpath looks incomplete"
-			if (!jars.any { it.contains('jetty-ee10-webapp-') }) problems << "no jetty-ee10-webapp jar under ${libPrefix}"
+			if (!isMcp && !jars.any { it.contains('jetty-ee10-webapp-') }) problems << "no jetty-ee10-webapp jar under ${libPrefix}"
 			if (!jars.any { it.contains("${project.name}-${project.version}.jar") }) problems << "no ${project.name}-${project.version}.jar under ${libPrefix}"
 			def war = sizes.find { it.key.endsWith('ROOT.war') }
 			if (war && war.value < 100_000) problems << "${war.key} is only ${war.value} bytes - war looks empty"
@@ -962,7 +1057,8 @@ configure([project(':frontcache-server'), project(':frontcache-console')]) {
 	// The property makes the artifacts part of the publication; without it the publication is
 	// exactly what phases 1-3 produced.
 	def runtimeTargets = ['linux-x64', 'linux-aarch64', 'macos-aarch64']
-	def wantRuntimeBundles = project.hasProperty('withRuntimeBundles')
+	// not for frontedge-mcp: it needs a Java 25 on the host, or its container
+	def wantRuntimeBundles = !isMcp && project.hasProperty('withRuntimeBundles')
 
 	if (wantRuntimeBundles) {
 		def missing = runtimeTargets.collectMany { t ->
@@ -983,7 +1079,7 @@ configure([project(':frontcache-server'), project(':frontcache-console')]) {
 			// The console's own classes as a library, org.frontcache:frontcache-console-classes - what a console
 			// plugin (the Pro one is the only one) compiles against: ConsolePlugin, NavEntry, the services and
 			// models it extends. The bundle below stays the console's distribution; this is not a way to run it.
-			if (!isServer) {
+			if (!isServer && !isMcp) {
 				consoleClasses(MavenPublication) {
 					artifactId = 'frontcache-console-classes'
 					from components.java
@@ -1001,7 +1097,9 @@ configure([project(':frontcache-server'), project(':frontcache-console')]) {
 					}
 				}
 			}
-			dist(MavenPublication) {
+			// frontedge-mcp's archives go up beside its jar, in the jar's publication: two publications of one
+			// coordinate would each write its POM, and the second would win.
+			"${isMcp ? 'mavenJava' : 'dist'}"(MavenPublication) {
 				artifactId = project.name
 				artifact tasks.named('distZip')
 				artifact tasks.named('distTar')
@@ -1037,7 +1135,8 @@ configure([project(':frontcache-server'), project(':frontcache-console')]) {
 						builtBy assetChecksums
 					}
 				}
-				pom {
+				if (isMcp) pom { packaging = 'jar' }   // else 'pom', with an archive beside the jar
+				else pom {
 					packaging = 'zip'
 					name = "${project.group}:${project.name}"
 					description = project.name == 'frontcache-server'
@@ -1059,7 +1158,7 @@ configure([project(':frontcache-server'), project(':frontcache-console')]) {
 				}
 			}
 		}
-		repositories {
+		if (!isMcp) repositories {   // with its jar's publication, above
 			rootProject.eternitaMaven(delegate)
 		}
 	}
@@ -1068,9 +1167,10 @@ configure([project(':frontcache-server'), project(':frontcache-console')]) {
 // One command to build every downloadable artifact, for the release checklist.
 tasks.register('dist') {
 	group = 'distribution'
-	description = 'Build the server + console distribution archives and their checksums'
+	description = 'Build the server, console and MCP server distribution archives and their checksums'
 	dependsOn ':frontcache-core:frontcacheHomeZip',
 	          ':frontcache-server:distZip', ':frontcache-server:distTar', ':frontcache-server:distChecksums',
 	          ':frontcache-server:assetChecksums',
-	          ':frontcache-console:distZip', ':frontcache-console:distTar', ':frontcache-console:distChecksums'
+	          ':frontcache-console:distZip', ':frontcache-console:distTar', ':frontcache-console:distChecksums',
+	          ':frontedge-mcp:distZip', ':frontedge-mcp:distTar', ':frontedge-mcp:distChecksums'
 }

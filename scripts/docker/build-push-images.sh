@@ -17,6 +17,7 @@
 # Images built (namespace from NS=, or override a name outright):
 #   $NS/frontcache-server:<tag>         Frontcache, plain HTTP on 9080
 #   $NS/frontcache-console:<tag>        console, 7080
+#   $NS/frontedge-mcp:<tag>             the MCP server, on stdin and stdout - no port
 #
 # The server image used to come in two variants - `<tag>` was nginx + Frontcache on 80/443 and
 # `<tag>-slim` was Frontcache alone. The nginx front door moved to the eternita/edge-examples repo
@@ -29,6 +30,7 @@
 #                   dual-push is just two runs with different NS)
 #   IMAGE_SERVER    full server image name, overriding $NS/frontcache-server
 #   IMAGE_CONSOLE   console image name, overriding $NS/frontcache-console
+#   IMAGE_MCP       MCP server image name, overriding $NS/frontedge-mcp
 #   PLATFORMS       push platforms (default linux/amd64,linux/arm64)
 #   NO_BUILD=1      skip ./gradlew dist and use the archives already on disk
 #
@@ -45,6 +47,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 NS="${NS:-pavlikovskiy}"
 IMAGE_SERVER="${IMAGE_SERVER:-$NS/frontcache-server}"
 IMAGE_CONSOLE="${IMAGE_CONSOLE:-$NS/frontcache-console}"
+IMAGE_MCP="${IMAGE_MCP:-$NS/frontedge-mcp}"
 PLATFORMS="${PLATFORMS:-linux/amd64,linux/arm64}"
 BUILDER="frontcache"          # buildx builder used for multi-platform pushes
 
@@ -64,8 +67,8 @@ while [ $# -gt 0 ]; do
     --push)    PUSH=1 ;;
     --latest)  PUSH_LATEST=1 ;;
     --dry-run) DRY_RUN=1 ;;
-    --only)    ONLY="${2:?--only needs an argument: server|console|all}"; shift ;;
-    -h|--help) sed -n '2,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --only)    ONLY="${2:?--only needs an argument: server|console|mcp|all}"; shift ;;
+    -h|--help) sed -n '2,35p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*)        echo >&2 "unknown option: $1"; exit 1 ;;
     *)         [ -z "$TAG" ] || { echo >&2 "unexpected argument: $1"; exit 1; }; TAG="$1" ;;
   esac
@@ -74,8 +77,8 @@ done
 TAG="${TAG:-$FC_VERSION}"
 
 case "$ONLY" in
-  server|console|all) ;;
-  *) echo >&2 "ERROR: --only must be server, console or all"; exit 1 ;;
+  server|console|mcp|all) ;;
+  *) echo >&2 "ERROR: --only must be server, console, mcp or all"; exit 1 ;;
 esac
 
 # ---- tag list ----------------------------------------------------------------
@@ -95,6 +98,7 @@ extra_tags() {
 # ---- 1. the archives ---------------------------------------------------------
 SERVER_TGZ="$REPO_ROOT/frontcache-server/build/distributions/frontcache-server-$FC_VERSION.tar.gz"
 CONSOLE_TGZ="$REPO_ROOT/frontcache-console/build/distributions/frontcache-console-$FC_VERSION.tar.gz"
+MCP_TGZ="$REPO_ROOT/frontedge-mcp/build/distributions/frontedge-mcp-$FC_VERSION.tar.gz"
 
 if [ "${NO_BUILD:-0}" = "1" ]; then
   echo ">>> NO_BUILD=1 - using the archives already on disk"
@@ -103,8 +107,11 @@ else
   ( cd "$REPO_ROOT" && ./gradlew dist )
 fi
 
-[ "$ONLY" = "console" ] || [ -f "$SERVER_TGZ" ] || { echo >&2 "ERROR: missing $SERVER_TGZ"; exit 1; }
-[ "$ONLY" = "server" ]  || [ -f "$CONSOLE_TGZ" ] || { echo >&2 "ERROR: missing $CONSOLE_TGZ"; exit 1; }
+wanted() { [ "$ONLY" = "all" ] || [ "$ONLY" = "$1" ]; }
+
+! wanted server  || [ -f "$SERVER_TGZ" ]  || { echo >&2 "ERROR: missing $SERVER_TGZ"; exit 1; }
+! wanted console || [ -f "$CONSOLE_TGZ" ] || { echo >&2 "ERROR: missing $CONSOLE_TGZ"; exit 1; }
+! wanted mcp     || [ -f "$MCP_TGZ" ]     || { echo >&2 "ERROR: missing $MCP_TGZ"; exit 1; }
 
 # ---- 2. buildx builder -------------------------------------------------------
 # The default builder cannot always produce a multi-platform manifest, so pushes go
@@ -132,7 +139,8 @@ build_image() {
   local stage="$STAGE_ROOT/$name"
 
   mkdir -p "$stage"
-  cp "$srcdir"/Dockerfile "$srcdir"/*.sh "$stage/"
+  cp "$srcdir"/Dockerfile "$stage/"
+  find "$srcdir" -maxdepth 1 -name '*.sh' -exec cp {} "$stage/" \;   # the MCP server's image has none
   # hardlink when possible so a 30-40 MB archive is not copied for every image
   ln "$tarball" "$stage/$archive" 2>/dev/null || cp "$tarball" "$stage/$archive"
 
@@ -152,14 +160,19 @@ build_image() {
   fi
 }
 
-if [ "$ONLY" = "all" ] || [ "$ONLY" = "server" ]; then
+if wanted server; then
   build_image server "$SCRIPT_DIR/fc-server" "$SERVER_TGZ" frontcache-server.tar.gz \
     "$IMAGE_SERVER" "$TAG" "$(extra_tags "$TAG")"
 fi
 
-if [ "$ONLY" = "all" ] || [ "$ONLY" = "console" ]; then
+if wanted console; then
   build_image console "$SCRIPT_DIR/fc-console" "$CONSOLE_TGZ" frontcache-console.tar.gz \
     "$IMAGE_CONSOLE" "$TAG" "$(extra_tags "$TAG")"
+fi
+
+if wanted mcp; then
+  build_image mcp "$SCRIPT_DIR/fc-mcp" "$MCP_TGZ" frontedge-mcp.tar.gz \
+    "$IMAGE_MCP" "$TAG" "$(extra_tags "$TAG")"
 fi
 
 # ---- done --------------------------------------------------------------------

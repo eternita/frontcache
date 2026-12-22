@@ -60,6 +60,10 @@ dependencies {
 
 	e2eConsole project(':frontcache-console')
 
+	// McpTests: the launcher as a process. Not transitive - the module's own frontcache.properties and logback file must
+	// not reach the class path of the other tests.
+	testImplementation(testFixtures(project(':frontedge-mcp'))) { transitive = false }
+
 	// Embedded Jetty 12 launcher deps (compile + launcher runtime; not bundled in the war)
 	provided "org.eclipse.jetty.ee10:jetty-ee10-webapp:${jettyVersion}"
 	provided "org.eclipse.jetty.ee10:jetty-ee10-annotations:${jettyVersion}"
@@ -80,6 +84,9 @@ def integrationTest = tasks.register('integrationTest', Test) {
 
 	//	jvmArgs = ['-Dfrontcache-tests.home=' + projectDir, '-Xdebug', '-Xrunjdwp:transport=dt_socket,server=y,suspend=y,address=8003']
 	jvmArgs '-Dfrontcache-tests.home=' + projectDir
+
+	dependsOn ':frontedge-mcp:installDist'
+	systemProperty 'frontedge.mcp.launcher', "${rootDir}/frontedge-mcp/build/install/frontedge-mcp/bin/frontedge-mcp"
 }
 
 // FC standalone (:9080) — embedded Jetty 12 serving the reverse-proxy webapp

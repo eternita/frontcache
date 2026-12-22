@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- stderr only: stdout is the protocol. The HTTP client logs request headers - the key - at DEBUG, so the root stays
+     at WARN. -->
+<configuration>
+	<appender name="STDERR" class="ch.qos.logback.core.ConsoleAppender">
+		<target>System.err</target>
+		<encoder>
+			<pattern>%d{HH:mm:ss.SSS} %-5level %logger{36} - %msg%n</pattern>
+		</encoder>
+	</appender>
+	<!-- every change made, edge by edge -->
+	<logger name="org.frontedge.mcp" level="INFO" />
+	<root level="WARN">
+		<appender-ref ref="STDERR" />
+	</root>
+</configuration>

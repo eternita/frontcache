@@ -729,6 +729,25 @@ public abstract class ClientTests extends TestsBase {
 		Assert.assertEquals(before, frontcacheClient.getBotsConfig());
 	}
 
+	// ---- reload --------------------------------------------------------------------------------
+
+	/**
+	 * The engine is rebuilt, and requests go to the new one. The servlet and the filter used to keep the one they were
+	 * initialized with: the action answered OK, and every request that needed the origin's HTTP client failed from then on.
+	 */
+	@Test
+	public void aRebuiltEngineStillReachesTheOrigin() throws Exception {
+		for (int i = 0; i < 2; i++)
+		{
+			org.frontcache.io.ActionResponse reloaded = frontcacheClient.call(java.util.Map.of("action", "reload"),
+					org.frontcache.io.ActionResponse.class);
+			Assert.assertEquals(org.frontcache.io.ActionResponse.RESPONSE_STATUS_OK, reloaded.getResponseStatus());
+			frontcacheClient.removeFromCacheAll();   // or a cached page answers without the origin
+			HtmlPage page = webClient.getPage(getFrontCacheBaseURLLocalhost() + "common/deep-include-cache/a.jsp");
+			Assert.assertEquals("abcdef", page.getPage().asNormalizedText());
+		}
+	}
+
 	// ---- the two reloads that did not exist before --------------------------------------------
 
 	/**

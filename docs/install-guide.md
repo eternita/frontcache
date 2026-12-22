@@ -9,6 +9,7 @@
 | **C. Installer** | the same archive, as a systemd service | root on Linux | VMs and fleets (use cases #2, #3)                           |
 | **D. Container** | a Docker image | Docker | containers, Kubernetes, quickest trial, **and Windows**     |
 | **E. Console** | the management UI | JDK 25 or Docker | realtime stats, cache invalidation                          |
+| **F. MCP server** | `frontedge-mcp`, on your own machine | Java 25 or Docker | asking an AI agent about your nodes (since 2.17.0)          |
 
 Frontcache 2.16.0 requires **Java 25** and is **Jakarta EE 10** (`jakarta.servlet`, Servlet 6.0).
 It will not load in a `javax.servlet` container or on an older JVM. The container images and the
@@ -379,6 +380,20 @@ console.
 
 ---
 
+## F. MCP server — for an AI agent
+
+`frontedge-mcp` (since 2.17.0) runs where the agent runs, not on a node. Your MCP client starts it:
+
+```sh
+export FRONTCACHE_EDGES="http://10.0.1.5:9080" FRONTCACHE_API_KEY=fck_...    # a key with the scope `read`
+claude mcp add frontedge -- docker run -i --rm -e FRONTCACHE_EDGES -e FRONTCACHE_API_KEY pavlikovskiy/frontedge-mcp:2.17.0
+```
+
+Making that key, the archive for a machine without Docker, other clients and what it may change are in
+[mcp.md](mcp.md).
+
+---
+
 ## Telling the origin what to cache
 
 Frontcache caches **nothing** until the origin says so — in any language, via response headers:
@@ -453,6 +468,7 @@ alike, are in [downloads.md](downloads.md)**.
 | Compose + env | `frontcache-server-2.16.0-compose.yml`, `-env.example` |
 | Container, server | `pavlikovskiy/frontcache-server:2.16.0` |
 | Container, console | `pavlikovskiy/frontcache-console:2.16.0` |
+| MCP server | `frontedge-mcp-2.17.0.tar.gz` / `.zip`, `pavlikovskiy/frontedge-mcp:2.17.0` (first released in 2.17.0) |
 
 ---
 

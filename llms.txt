@@ -30,6 +30,7 @@ relying on one.
 
 ## Operate with an agent
 
+- [MCP server](https://raw.githubusercontent.com/eternita/frontcache/main/docs/mcp.md): the management API as MCP tools (`frontedge-mcp`, since 2.17.0) - a read-only key, connecting a client, the tools, what each switch allows, and what an answer's `outcome` means
 - [Management actions](https://raw.githubusercontent.com/eternita/frontcache/main/skills/frontcache-operator/actions.md): every action of `/frontcache-io` - whether it reads or changes the node, its parameters, what its answer means, and that an unknown name answers a ping
 - [Reading the logs](https://raw.githubusercontent.com/eternita/frontcache/main/skills/frontcache-operator/logs.md): the request and failed-requests logs column by column, and the `awk` that aggregates them
 - [Why was this visitor refused?](https://raw.githubusercontent.com/eternita/frontcache/main/skills/frontcache-operator/playbooks/why-refused.md): from a request id or an address to the rule, list or limit that decided, with `guard-lookup`

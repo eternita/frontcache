@@ -36,8 +36,6 @@ public class FrontCacheServlet extends HttpServlet {
 
 	protected Logger logger = LoggerFactory.getLogger(getClass());
 
-	FrontCacheEngine fcEngine = null;
-
 	public FrontCacheServlet() {
 	}
 
@@ -49,7 +47,7 @@ public class FrontCacheServlet extends HttpServlet {
 		// Pro module's first usage record then says so - a node in filter mode is one application replica)
 		FrontcachePlugins.modeKnown(NodeMode.STANDALONE);
 
-		fcEngine = FrontCacheEngine.getFrontCache();
+		FrontCacheEngine.getFrontCache();
 
 		return;
 	}
@@ -58,14 +56,15 @@ public class FrontCacheServlet extends HttpServlet {
 	public void destroy() {
 		super.destroy();
 		FrontCacheEngine.destroy();
-		fcEngine = null;
 	}
 
 
 	@Override
 	public void service(ServletRequest servletRequest, ServletResponse servletResponse) throws ServletException, IOException {
         try {
-            fcEngine.processRequest((HttpServletRequest) servletRequest, (HttpServletResponse) servletResponse, null);
+            // asked for per request, never kept: the reload action replaces the engine, and the one before has no
+            // HTTP client left - every request that needs the origin would fail until a restart
+            FrontCacheEngine.getFrontCache().processRequest((HttpServletRequest) servletRequest, (HttpServletResponse) servletResponse, null);
         } catch (Throwable e) {
         	e.printStackTrace();
         	// TODO: handle error

@@ -16,7 +16,6 @@
 package org.frontcache.client;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -159,9 +158,10 @@ public class FrontCacheClientKeysPageTest {
 		node = (params, exchange) -> send(exchange, 200, new HashMap<String, String>(),
 				"{\"responseStatus\":\"ERROR\",\"errorDescription\":\"Access denied\"}");
 
-		IOException thrown = assertThrows(IOException.class, () -> client.getCachedKeysPage(null, null, 10));
-		assertFalse(thrown instanceof CachedKeysPage.PagingNotSupportedException);
+		CachedKeysPage.RefusedException thrown = assertThrows(CachedKeysPage.RefusedException.class,
+				() -> client.getCachedKeysPage(null, null, 10));
 		assertTrue(thrown.getMessage().contains("Access denied"));
+		assertEquals("{\"responseStatus\":\"ERROR\",\"errorDescription\":\"Access denied\"}", thrown.getAnswer());
 	}
 
 	@Test
