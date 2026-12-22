@@ -16,10 +16,13 @@
 package org.frontedge.mcp.server;
 
 import java.io.PrintStream;
-import java.util.List;
+import java.nio.file.Path;
 
-import org.frontedge.mcp.edge.Edge;
 import org.frontedge.mcp.edge.EdgeList;
+import org.frontedge.mcp.edge.Fleet;
+import org.frontedge.mcp.edge.ReadTools;
+import org.frontedge.mcp.edge.Settings;
+import org.frontedge.mcp.edge.SettingsFile;
 
 /**
  * The launcher. stdout is the protocol: one line on it that is not an MCP message and the client drops the session. So
@@ -40,23 +43,32 @@ public final class Main {
 		if (null == System.getProperty("logback.configurationFile"))
 			System.setProperty("logback.configurationFile", "frontedge-mcp-logback.xml");
 
-		// an argument ignored is a switch its operator believes is on
-		if (0 < args.length)
-			refuse("frontedge-mcp takes no arguments; it reads " + EdgeList.EDGES + " and " + EdgeList.API_KEY);
-
-		List<Edge> edges = null;
+		Settings settings = null;
 		try {
-			edges = EdgeList.fromEnvironment(System.getenv());
+			settings = settings(args);
 		} catch (IllegalArgumentException e) {
 			refuse(e.getMessage());
 		}
+		Fleet fleet = new Fleet(settings);
 		EndOfInput in = new EndOfInput(System.in);
-		StdioServer.start(edges, in, protocol);
+		StdioServer.start(new ReadTools(fleet), in, protocol);
+		// after the start, and beside it: a dead edge takes seconds to say nothing, and the client is waiting
+		Thread.ofVirtual().start(fleet::reportKeys);
 
 		// The client ends a session by closing stdin. The SDK's threads outlive that while any request is unanswered -
 		// one sent without the handshake never is - and every such session would leave a JVM behind.
 		in.await();
 		System.exit(0);
+	}
+
+	private static Settings settings(String[] args) {
+		if (0 == args.length)
+			return new Settings(EdgeList.fromEnvironment(System.getenv()), false);
+		// an argument ignored is a switch its operator believes is on
+		if (2 != args.length || !"--config".equals(args[0]))
+			throw new IllegalArgumentException("the only argument is --config <file>; without it the edges are read from "
+					+ EdgeList.EDGES + " and " + EdgeList.API_KEY + ". This release only reads: there is no switch for writes");
+		return SettingsFile.read(Path.of(args[1]), System.getenv());
 	}
 
 	private static void refuse(String reason) {

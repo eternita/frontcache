@@ -15,16 +15,20 @@
  */
 package org.frontedge.mcp.catalog;
 
+import java.util.List;
 import java.util.Map;
 
 /**
  * One tool as a client sees it, with no transport and no HTTP: what this package describes can be executed by something
  * other than this module's server.
  *
- * @param inputSchema  JSON Schema of the arguments
- * @param outputSchema JSON Schema of the structured result
- * @param readOnly     whether calling it leaves every node as it was
+ * @param action         the management action it mirrors, under the same name; null for a tool of the server's own
+ * @param inputSchema    JSON Schema of the arguments
+ * @param outputSchema   JSON Schema of the structured result
+ * @param readOnly       whether calling it leaves every node as it was
+ * @param visitorWritten the fields of a result whose text an anonymous visitor chose, as paths into it
  */
-public record ToolDefinition(String name, String title, String description, Map<String, Object> inputSchema,
-		Map<String, Object> outputSchema, boolean readOnly) {
+public record ToolDefinition(String name, String action, String title, String description,
+		Map<String, Object> inputSchema, Map<String, Object> outputSchema, boolean readOnly,
+		List<String> visitorWritten) {
 }

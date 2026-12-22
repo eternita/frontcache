@@ -17,14 +17,12 @@ package org.frontedge.mcp.server;
 
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.util.List;
 import java.util.Map;
 
 import org.frontcache.license.BuildInfo;
 import org.frontedge.mcp.catalog.ToolCatalog;
 import org.frontedge.mcp.catalog.ToolDefinition;
-import org.frontedge.mcp.edge.Edge;
-import org.frontedge.mcp.edge.EdgeProbe;
+import org.frontedge.mcp.edge.ReadTools;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -45,20 +43,27 @@ final class StdioServer {
 	}
 
 	/** Returns at once; the transport's own threads serve until {@code in} ends. */
-	static void start(List<Edge> edges, InputStream in, OutputStream out) {
+	static void start(ReadTools tools, InputStream in, OutputStream out) {
 		McpJsonMapper mapper = new JacksonMcpJsonMapper(JSON);
 		McpServer.sync(new StdioServerTransportProvider(mapper, in, out))
 				.serverInfo("frontedge-mcp", BuildInfo.current().getVersion())
-				.instructions("Frontcache edges, over their management API. Call list-edges first.")
+				.instructions("Frontcache edges, over their management API. Read-only. Call list-edges first.")
 				.capabilities(McpSchema.ServerCapabilities.builder().tools(false).build())
-				.tools(listEdges(edges))
+				.tools(ToolCatalog.TOOLS.stream().map(tool -> specification(tool, tools)).toList())
 				.build();
 	}
 
-	private static SyncToolSpecification listEdges(List<Edge> edges) {
+	private static SyncToolSpecification specification(ToolDefinition definition, ReadTools tools) {
 		return SyncToolSpecification.builder()
-				.tool(tool(ToolCatalog.LIST_EDGES))
-				.callHandler((exchange, request) -> result(EdgeProbe.listEdges(edges)))
+				.tool(tool(definition))
+				.callHandler((exchange, request) -> {
+					try {
+						return result(tools.call(definition, null == request.arguments() ? Map.of() : request.arguments()));
+					} catch (IllegalArgumentException e) {
+						// a result, not a protocol error: the model reads it and calls again
+						return McpSchema.CallToolResult.builder().isError(true).addTextContent(e.getMessage()).build();
+					}
+				})
 				.build();
 	}
 

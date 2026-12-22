@@ -24,7 +24,13 @@ public enum Outcome {
 	/** The node refused the key: wrong, expired or missing. */
 	DENIED("denied"),
 	/** The key is valid and lacks the scope the call needs. */
-	SCOPE_DENIED("scope-denied");
+	SCOPE_DENIED("scope-denied"),
+	/** A ping came back for another action: the node does not have it. */
+	UNSUPPORTED("unsupported"),
+	/** The node understood the call and said no, in its own words. */
+	REFUSED("refused"),
+	/** This server did not send the call. */
+	NOT_ALLOWED("not-allowed");
 
 	private final String wireName;
 

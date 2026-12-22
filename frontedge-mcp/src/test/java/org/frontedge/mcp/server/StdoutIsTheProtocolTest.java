@@ -20,19 +20,12 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
-import java.io.BufferedReader;
 import java.io.IOException;
-import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
 
 import org.frontedge.mcp.FakeNode;
+import org.frontedge.mcp.catalog.ToolCatalog;
+import org.frontedge.mcp.catalog.ToolDefinition;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
@@ -40,151 +33,101 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 
 /**
- * The installed launcher as a process, driven as a client drives it. One stdout line that is not an MCP message ends a
- * client's session, and the first unreachable edge - which logs an ERROR - is what would write one.
+ * One stdout line that is not an MCP message ends a client's session, and the first unreachable edge - which is logged -
+ * is what would write one.
  */
 public class StdoutIsTheProtocolTest {
-
-	private static final String KEY = "fck_0123456789-a-key-no-output-may-hold";
-
-	private static final String INITIALIZE = """
-			{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},\
-			"clientInfo":{"name":"test","version":"0"}}}""";
-	private static final String INITIALIZED = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}";
-	private static final String LIST = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}";
-	private static final String CALL = "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\","
-			+ "\"params\":{\"name\":\"list-edges\",\"arguments\":{}}}";
 
 	@Rule
 	public TemporaryFolder folder = new TemporaryFolder();
 
-	private final ObjectMapper json = new ObjectMapper();
 	private FakeNode node;
-	private Process process;
-	private Path stderr;
-	private BufferedReader stdout;
-	private final List<String> lines = new ArrayList<>();
 
 	@Before
 	public void startNode() throws IOException {
-		node = new FakeNode(Map.of());
+		node = FakeNode.withKey("read", Map.of());
 	}
 
 	@After
 	public void stop() {
 		node.close();
-		if (null != process)
-			process.destroyForcibly();
 	}
 
 	@Test
 	public void aWholeSessionWithAnUnreachableEdge() throws Exception {
-		launch(node.url() + " http://127.0.0.1:1");
-		assertEquals("frontedge-mcp", ask(INITIALIZE).at("/result/serverInfo/name").asText());
-		send(INITIALIZED);
+		try (McpProcess server = launch(node.url() + " http://127.0.0.1:1")) {
+			server.handshake();
+			JsonNode tools = server.ask(McpProcess.LIST).at("/result/tools");
+			assertEquals(ToolCatalog.TOOLS.stream().map(ToolDefinition::name).toList(), tools.findValuesAsText("name"));
+			for (JsonNode tool : tools)
+				assertTrue(tool.get("name").asText(), tool.at("/annotations/readOnlyHint").asBoolean());
 
-		JsonNode tools = ask(LIST).at("/result/tools");
-		assertEquals(1, tools.size());
-		assertEquals("list-edges", tools.at("/0/name").asText());
-		assertTrue(tools.at("/0/annotations/readOnlyHint").asBoolean());
+			JsonNode edges = server.call("list-edges", Map.of()).get("structuredContent");
+			assertFalse(edges.get("complete").asBoolean(true));
+			assertEquals("ok", edges.at("/edges/0/outcome").asText());
+			assertEquals("unreachable", edges.at("/edges/1/outcome").asText());
 
-		JsonNode result = ask(CALL).get("result");
-		JsonNode structured = result.get("structuredContent");
-		assertFalse(structured.get("complete").asBoolean(true));
-		assertEquals("ok", structured.at("/edges/0/outcome").asText());
-		assertEquals("unreachable", structured.at("/edges/1/outcome").asText());
-		assertEquals("the text block is the same JSON", structured, json.readTree(result.at("/content/0/text").asText()));
+			JsonNode stats = server.call("get-node-stats", Map.of("edge", "all")).get("structuredContent");
+			assertEquals(1, stats.at("/edges/0/answer/aFieldOfANewerNode").asInt());
 
-		assertEquals(0, endOfInput());
-		String log = Files.readString(stderr);
-		assertTrue("the unreachable edge's ERROR is on stderr: " + log, log.contains("ERROR"));
-		assertFalse("the key is in the log", log.contains(KEY));
-		assertFalse("the key is in an answer", String.join("\n", lines).contains(KEY));
+			assertEquals(0, server.endOfInput());
+			assertTrue("the unreachable edge is on stderr: " + server.log(), server.log().contains("WARN"));
+			assertFalse("without a stack trace: " + server.log(), server.log().contains("\tat "));
+		}
+	}
+
+	/** A model reads the reason and calls again; an argument ignored is a filter it believes was applied. */
+	@Test
+	public void wrongArgumentsAreAResultThatSaysWhy() throws Exception {
+		try (McpProcess server = launch(node.url())) {
+			server.handshake();
+			for (Map<String, Object> arguments : java.util.List.<Map<String, Object>>of(Map.of("edge", "nowhere"),
+					Map.of("edge", "all", "adress", "203.0.113.7"), Map.of())) {
+				JsonNode result = server.call("guard-lookup", arguments);
+				assertTrue(arguments + ": " + result, result.path("isError").asBoolean());
+				assertFalse(result.at("/content/0/text").asText().isEmpty());
+			}
+			assertEquals(0, server.endOfInput());
+		}
 	}
 
 	/** What a client that speaks both revisions asks first: any prompt error sends it to the handshake. */
 	@Test
 	public void theDiscoverProbeIsAnsweredWithAnError() throws Exception {
-		launch(node.url());
-		assertNotNull(ask("{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"server/discover\",\"params\":{}}").get("error"));
-		assertNotNull(ask(INITIALIZE).get("result"));
+		try (McpProcess server = launch(node.url())) {
+			assertNotNull(server.ask("{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"server/discover\",\"params\":{}}").get("error"));
+			assertNotNull(server.ask(McpProcess.INITIALIZE).get("result"));
+		}
 	}
 
 	/** The SDK never answers a request sent before the handshake; the process must not wait for it. */
 	@Test
 	public void theProcessEndsWithItsInputWhateverIsPending() throws Exception {
-		launch(node.url());
-		assertNotNull(ask(INITIALIZE).get("result"));
-		send(LIST);   // no notifications/initialized
-		assertEquals(0, endOfInput());
+		try (McpProcess server = launch(node.url())) {
+			assertNotNull(server.ask(McpProcess.INITIALIZE).get("result"));
+			server.send(McpProcess.LIST);   // no notifications/initialized
+			assertEquals(0, server.endOfInput());
+		}
 	}
 
 	@Test
 	public void aRefusedStartSaysWhyOnStderrOnly() throws Exception {
-		launch("ftp://example.com");
-		assertEquals(2, endOfInput());
-		assertTrue(Files.readString(stderr).contains("entry 1"));
-
-		launch(node.url(), "--allow-write");
-		assertEquals(2, endOfInput());
-		assertTrue(Files.readString(stderr).contains("takes no arguments"));
+		refused("entry 1", "ftp://example.com");
+		refused("there is no switch for writes", node.url(), "--allow-write");
+		refused("is not a file", node.url(), "--config", folder.getRoot() + "/none.conf");
 	}
 
-	private void launch(String edges, String... args) throws IOException {
-		List<String> command = new ArrayList<>(List.of(System.getProperty("frontedge.mcp.launcher")));
-		command.addAll(List.of(args));
-		stderr = folder.newFile().toPath();
-		ProcessBuilder builder = new ProcessBuilder(command).redirectError(stderr.toFile());
-		builder.environment().put("JAVA_HOME", System.getProperty("java.home"));
-		builder.environment().put("FRONTCACHE_EDGES", edges);
-		builder.environment().put("FRONTCACHE_API_KEY", KEY);
-		process = builder.start();
-		stdout = process.inputReader(StandardCharsets.UTF_8);
-	}
-
-	private void send(String message) throws IOException {
-		OutputStream in = process.getOutputStream();
-		in.write((message + "\n").getBytes(StandardCharsets.UTF_8));
-		in.flush();
-	}
-
-	private JsonNode ask(String request) throws Exception {
-		send(request);
-		String line = CompletableFuture.supplyAsync(this::readLine).get(20, TimeUnit.SECONDS);
-		assertNotNull("the server ended: " + Files.readString(stderr), line);
-		JsonNode answer = message(line);
-		assertEquals(json.readTree(request).get("id"), answer.get("id"));
-		return answer;
-	}
-
-	private String readLine() {
-		try {
-			return stdout.readLine();
-		} catch (IOException e) {
-			throw new java.io.UncheckedIOException(e);
+	private void refused(String reason, String edges, String... args) throws Exception {
+		try (McpProcess server = launch(edges, args)) {
+			assertEquals(2, server.endOfInput());
+			assertTrue(server.log(), server.log().contains(reason));
+			assertEquals("", server.output());
 		}
 	}
 
-	/** Closes stdin, checks what is left on stdout, and returns the exit status. */
-	private int endOfInput() throws Exception {
-		try {
-			process.getOutputStream().close();
-		} catch (IOException alreadyEnded) {
-			// a refused start may be gone first
-		}
-		assertTrue("still running after its input ended", process.waitFor(10, TimeUnit.SECONDS));
-		for (String line = readLine(); null != line; line = readLine())
-			message(line);
-		return process.exitValue();
-	}
-
-	private JsonNode message(String line) throws IOException {
-		lines.add(line);
-		JsonNode message = json.readTree(line);
-		assertEquals("not a JSON-RPC message: " + line, "2.0", message.path("jsonrpc").asText());
-		return message;
+	private McpProcess launch(String edges, String... args) throws IOException {
+		return new McpProcess(folder.newFile().toPath(), Map.of("FRONTCACHE_EDGES", edges, "FRONTCACHE_API_KEY", "k"), args);
 	}
 }

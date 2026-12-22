@@ -15,20 +15,18 @@
  */
 package org.frontedge.mcp.edge;
 
-import java.net.URI;
-import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
 import org.frontcache.client.FrontCacheClient;
 
 /**
- * The edges this server may reach, read once at start and read whole or refused whole: a server that starts with fewer
- * edges than its operator wrote answers for a fleet it does not see.
+ * The edges this server may reach, from the environment: the two variables the operator skill uses, so whoever runs the
+ * skill already has them. Read whole or refused whole: a server that starts with fewer edges than its operator wrote
+ * answers for a fleet it does not see. {@link SettingsFile} is the other way to name them.
  */
 public final class EdgeList {
 
@@ -56,31 +54,11 @@ public final class EdgeList {
 		Set<String> labels = new HashSet<>();
 		for (String url : urls.split("\\s+")) {
 			String where = EDGES + ", entry " + (edges.size() + 1);
-			String label = label(url, where);
+			String label = EdgeUrl.of(url, where).hostAndPort();
 			if (!labels.add(label))
 				throw new IllegalArgumentException(where + " names " + label + " a second time");
 			edges.add(new Edge(label, new FrontCacheClient(url, key.isEmpty() ? null : key)));
 		}
 		return List.copyOf(edges);
-	}
-
-	/** {@code host:port}: two nodes on one host stay two edges, and a node keeps one name however its URL is written. */
-	private static String label(String url, String where) {
-		URI uri;
-		try {
-			uri = new URI(url);
-		} catch (URISyntaxException e) {
-			throw new IllegalArgumentException(where + " is not a URL");   // the cause would quote it
-		}
-		boolean https = "https".equalsIgnoreCase(uri.getScheme());
-		if (!https && !"http".equalsIgnoreCase(uri.getScheme()) || null == uri.getHost())
-			throw new IllegalArgumentException(where + " is not an http or https URL with a host");
-		if (null != uri.getRawUserInfo())
-			throw new IllegalArgumentException(where + " carries credentials - the key goes in " + API_KEY);
-		if (null != uri.getRawQuery() || null != uri.getRawFragment())
-			throw new IllegalArgumentException(where + " has a query or a fragment - give the node's base URL");
-
-		int port = -1 != uri.getPort() ? uri.getPort() : https ? 443 : 80;
-		return uri.getHost().toLowerCase(Locale.ROOT) + ":" + port;
 	}
 }

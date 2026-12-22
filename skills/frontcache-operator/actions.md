@@ -38,14 +38,16 @@ the on-disk index per call - prefer `get-node-stats` for numbers, and never poll
 
 ### `get-cached-keys`
 
-The cached keys, one per line, **plain text, not JSON**. `prefix=` only keys starting with it; `limit=<n>` one page of
+The cached keys, one per line, **plain text, not JSON**: the path and query (`/product/42?page=2`) of an entry on disk
+(L2, the default), the full URL of one in memory (L1). `prefix=` only keys starting with it, as listed - a prefix with
+a scheme and host finds no entry on disk; `limit=<n>` one page of
 at most `n` (capped at 100,000) with the headers `x-frontcache-keys-count` and `x-frontcache-keys-more`, then
 `after=<the last key>` for the next page. Without `limit` the whole listing streams - on a large cache, always page.
 Used by: [hit-ratio-dropped.md](playbooks/hit-ratio-dropped.md) (is a path cached at all).
 
 ### `get-from-cache`
 
-One cached entry: `key=<the cache key>` (a full URL, as `get-cached-keys` lists it). Answer: `key`, `value` - the
+One cached entry: `key=<the cache key>` (as `get-cached-keys` lists it; a full URL works too). Answer: `key`, `value` - the
 stored response (status, headers, body, expiry), or none when not cached. The body can be large; read the headers.
 Used by: [hit-ratio-dropped.md](playbooks/hit-ratio-dropped.md).
 
