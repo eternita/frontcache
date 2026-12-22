@@ -26,6 +26,7 @@ import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.frontcache.client.FrontCacheClient;
 import org.junit.Rule;
@@ -35,6 +36,7 @@ import org.junit.rules.TemporaryFolder;
 public class SettingsFileTest {
 
 	private static final String SECRET = "s3cret";
+	private static final String EDGE = "edges = [ { url = \"http://a:9080\" } ]\n";
 
 	@Rule
 	public TemporaryFolder folder = new TemporaryFolder();
@@ -74,18 +76,29 @@ public class SettingsFileTest {
 		refused("edges = [ { url = \"http://a:9080\" } ]\nrequire-read-key = maybe", "line 2: require-read-key must be");
 	}
 
-	/** No tool is behind any switch yet, and one accepted in silence is one its operator believes is on. */
+	/** One accepted in silence is one its operator believes is on. */
 	@Test
-	public void aSwitchIsRefusedUntilSomethingIsBehindIt() throws IOException {
-		refused("edges = [ { url = \"http://a:9080\" } ]\nallow = [ write ]", "allow takes");
-		refused("edges = [ { url = \"http://a:9080\" } ]\nallow = [ config ]", "line 2: this release only reads");
+	public void onlyASwitchWithAToolBehindItIsAccepted() throws IOException {
+		assertTrue(read(EDGE + "allow = [ content ]", Map.of()).allowsContent());
+		assertFalse(read(EDGE, Map.of()).allowsContent());
+		refused(EDGE + "allow = [ write ]", "line 2: what may be allowed is");
+		refused(EDGE + "allow = [ content, config ]", "line 2: this release changes nothing on a node");
+	}
+
+	@Test
+	public void theCommandLineNeverWidensWhatTheFileDecided() throws IOException {
+		assertTrue(SettingsFile.read(file(EDGE), Map.of(), Set.of("content")).allowsContent());
+		Path decided = file(EDGE + "allow = [ ]");
+		String message = assertThrows(IllegalArgumentException.class,
+				() -> SettingsFile.read(decided, Map.of(), Set.of("content"))).getMessage();
+		assertTrue(message, message.contains("line 2: the file sets allow"));
 	}
 
 	@Test
 	public void aFileEveryUserCanReadIsRefused() throws IOException {
 		Path file = file("edges = [ { url = \"http://a:9080\" } ]");
 		Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"));
-		String message = assertThrows(IllegalArgumentException.class, () -> SettingsFile.read(file, Map.of())).getMessage();
+		String message = assertThrows(IllegalArgumentException.class, () -> SettingsFile.read(file, Map.of(), Set.of())).getMessage();
 		assertTrue(message, message.contains("chmod 600"));
 	}
 
@@ -96,7 +109,7 @@ public class SettingsFileTest {
 	}
 
 	private Settings read(String content, Map<String, String> environment) throws IOException {
-		return SettingsFile.read(file(content), environment);
+		return SettingsFile.read(file(content), environment, Set.of());
 	}
 
 	private Path file(String content) throws IOException {

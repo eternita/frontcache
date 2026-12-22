@@ -43,6 +43,9 @@ public final class FakeNode implements AutoCloseable {
 	/** The sorted keys {@code get-cached-keys} pages over; without them it answers as any other action does. */
 	private volatile List<String> keys;
 
+	private volatile int scrapeStatus = 404;
+	private volatile String scrape = "Not Found";
+
 	public FakeNode(Map<String, String> answers) throws IOException {
 		server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
 		server.createContext("/frontcache-io", exchange -> {
@@ -62,7 +65,20 @@ public final class FakeNode implements AutoCloseable {
 			exchange.getResponseBody().write(body);
 			exchange.close();
 		});
+		server.createContext("/fc-metrics", exchange -> {
+			byte[] body = scrape.getBytes(StandardCharsets.UTF_8);
+			exchange.sendResponseHeaders(scrapeStatus, body.length);
+			exchange.getResponseBody().write(body);
+			exchange.close();
+		});
 		server.start();
+	}
+
+	/** What {@code /fc-metrics} answers; a 404 until this is called. */
+	public FakeNode scraped(int status, String body) {
+		scrapeStatus = status;
+		scrape = body;
+		return this;
 	}
 
 	/** A 2.17.0 node where this server's key is a named one with these scopes, answering these actions too. */

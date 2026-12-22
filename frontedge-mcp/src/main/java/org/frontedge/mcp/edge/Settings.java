@@ -16,15 +16,22 @@
 package org.frontedge.mcp.edge;
 
 import java.util.List;
+import java.util.Set;
 
 /**
  * What the operator configured.
  *
+ * @param allow          the {@link Switches} that are on
  * @param requireReadKey never call an edge whose key could change it
  */
-public record Settings(List<Edge> edges, boolean requireReadKey) {
+public record Settings(List<Edge> edges, Set<String> allow, boolean requireReadKey) {
 
 	public Settings {
 		edges = List.copyOf(edges);
+		allow = Set.copyOf(allow);
+	}
+
+	boolean allowsContent() {
+		return allow.contains(Switches.CONTENT);
 	}
 }

@@ -38,6 +38,7 @@ public class FrontCacheClientRawCallTest {
 	private volatile int status = 200;
 	private volatile String body = "";
 	private volatile long delayMillis;
+	private volatile String path;
 	private volatile String form;
 	private volatile String authorization;
 	private FrontCacheClient client;
@@ -45,7 +46,8 @@ public class FrontCacheClientRawCallTest {
 	@Before
 	public void setUp() throws Exception {
 		server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-		server.createContext("/frontcache-io", exchange -> {
+		server.createContext("/", exchange -> {
+			path = exchange.getRequestURI().getPath();
 			form = URLDecoder.decode(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8),
 					StandardCharsets.UTF_8);
 			authorization = exchange.getRequestHeaders().getFirst("Authorization");
@@ -71,26 +73,45 @@ public class FrontCacheClientRawCallTest {
 	@Test
 	public void theBodyIsUntouchedWhateverItIs() throws Exception {
 		body = "{\"a\": 1,\n \"aFieldOfANewerNode\": \"\u017elu\u0165ou\u010dk\u00fd\"}\n";
-		assertEquals(new FrontCacheClient.RawAnswer(200, body), client.callRaw(Map.of("action", "ping"), 1000));
+		assertEquals(new FrontCacheClient.RawAnswer(200, body), client.callRaw(Map.of("action", "ping"), 1000, 100));
 		assertEquals("action=ping", form);
 		assertEquals("Bearer KEY", authorization);
 
 		status = 502;
 		body = "<html>Bad Gateway</html>";
-		assertEquals(new FrontCacheClient.RawAnswer(502, body), client.callRaw(Map.of("action", "ping"), 1000));
+		assertEquals(new FrontCacheClient.RawAnswer(502, body), client.callRaw(Map.of("action", "ping"), 1000, 100));
 	}
 
 	@Test
 	public void aParameterIsSentAsUtf8() throws Exception {
-		client.callRaw(Map.of("key", "/\u017e"), 1000);
+		client.callRaw(Map.of("key", "/\u017e"), 1000, 100);
 		assertEquals("key=/\u017e", form);
 	}
 
 	@Test
 	public void silenceIsAnException() throws Exception {
 		delayMillis = 1000;
-		assertThrows(SocketTimeoutException.class, () -> client.callRaw(Map.of("action", "ping"), 100));
+		assertThrows(SocketTimeoutException.class, () -> client.callRaw(Map.of("action", "ping"), 100, 100));
 		assertThrows(IOException.class, () -> new FrontCacheClient("http://127.0.0.1:1", "KEY")
-				.callRaw(Map.of("action", "ping"), 100));
+				.callRaw(Map.of("action", "ping"), 100, 100));
+	}
+
+	@Test
+	public void anAnswerOverTheLimitIsNotReadAsAShorterOne() throws Exception {
+		body = "x".repeat(100);
+		assertEquals(body, client.callRaw(Map.of("action", "ping"), 1000, 100).body());
+		body = "x".repeat(5_000_000);
+		assertThrows(FrontCacheClient.AnswerTooLargeException.class, () -> client.callRaw(Map.of("action", "ping"), 1000, 100));
+		body = "after it";
+		assertEquals(body, client.callRaw(Map.of("action", "ping"), 1000, 100).body());
+	}
+
+	@Test
+	public void theScrapeIsReadWithTheKey() throws Exception {
+		status = 404;
+		body = "Prometheus export is not enabled";
+		assertEquals(new FrontCacheClient.RawAnswer(404, body), client.metricsRaw(1000, 100));
+		assertEquals("/fc-metrics", path);
+		assertEquals("Bearer KEY", authorization);
 	}
 }

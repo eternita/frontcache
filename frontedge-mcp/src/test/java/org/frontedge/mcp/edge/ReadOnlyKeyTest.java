@@ -22,6 +22,7 @@ import static org.junit.Assert.assertTrue;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.frontedge.mcp.FakeNode;
 import org.junit.Test;
@@ -51,8 +52,8 @@ public class ReadOnlyKeyTest {
 	@Test
 	public void aRequiredReadKeyKeepsEveryOtherEdgeFromBeingCalled() throws IOException {
 		try (FakeNode reads = FakeNode.withKey("read", RULES); FakeNode writes = FakeNode.withKey("read,config", RULES)) {
-			ReadTools tools = new ReadTools(new Fleet(
-					new Settings(List.of(Ask.edge("reads", reads), Ask.edge("writes", writes)), true)));
+			ReadTools tools = Ask.tools(
+					new Settings(List.of(Ask.edge("reads", reads), Ask.edge("writes", writes)), Set.of(), true));
 
 			JsonNode result = Ask.call(tools, "get-guard-rules", Map.of("edge", "all"));
 			assertEquals(List.of("ok", "not-allowed"), result.get("edges").findValuesAsText("outcome"));

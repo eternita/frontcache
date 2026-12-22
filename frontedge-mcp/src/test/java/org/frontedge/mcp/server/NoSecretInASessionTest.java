@@ -44,13 +44,19 @@ public class NoSecretInASessionTest {
 	private static final String EDGE_KEY = "fck_9876543210-from-the-file";
 	private static final String TOKEN = "a-password-reset-token";
 
+	private static final String STORED = "{\"responseStatus\":\"OK\",\"key\":\"https://a/reset?token=" + TOKEN
+			+ "\",\"value\":{\"statusCode\":200,\"url\":\"https://a/reset?token=" + TOKEN + "\",\"headers\":{\"Location\":"
+			+ "[\"/next?token=" + TOKEN + "\"],\"Set-Cookie\":[\"sid=" + TOKEN + "; Path=/\"]},\"content\":\""
+			+ java.util.Base64.getEncoder().encodeToString(TOKEN.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+			+ "\",\"aNewerNodesBody\":\"" + TOKEN + "\"}}";
+
 	@Rule
 	public TemporaryFolder folder = new TemporaryFolder();
 
 	@Test
 	public void theKeysAreNowhere() throws Exception {
 		String denied = new ObjectMapper().writeValueAsString(new AccessDeniedActionResponse());
-		try (FakeNode node = FakeNode.withKey("read", Map.of()).holding(List.of("https://a/reset?token=" + TOKEN));
+		try (FakeNode node = FakeNode.withKey("read", Map.of("get-from-cache", STORED)).holding(List.of("https://a/reset?token=" + TOKEN));
 				FakeNode refusing = new FakeNode(Map.of("get-key-info", denied))) {
 			Path config = folder.newFile("frontedge-mcp.conf").toPath();
 			Files.writeString(config, "edges = [ { label = up, url = \"" + node.url() + "\", apiKey = \"" + EDGE_KEY + "\" }\n"
@@ -61,6 +67,7 @@ public class NoSecretInASessionTest {
 			try (McpProcess server = new McpProcess(folder.newFile().toPath(), Map.of("FRONTCACHE_API_KEY", SHARED_KEY),
 					"--config", config.toString())) {
 				server.handshake();
+				server.call("get-cached-keys", Map.of("edge", "up"));   // so that the masked key is known
 				for (ToolDefinition tool : ToolCatalog.TOOLS)
 					for (String edge : List.of("up", "refusing", "down")) {
 						JsonNode result = server.call(tool.name(), arguments(tool, edge));
@@ -70,7 +77,9 @@ public class NoSecretInASessionTest {
 
 				String everything = server.output() + server.log();
 				assertTrue("the keys page was read", everything.contains("https://a/reset?token=…"));
-				for (String secret : List.of(SHARED_KEY, EDGE_KEY, TOKEN))
+				assertTrue("the entry was read", everything.contains("/next?token=…"));
+				String encoded = java.util.Base64.getEncoder().encodeToString(TOKEN.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+				for (String secret : List.of(SHARED_KEY, EDGE_KEY, TOKEN, encoded))
 					assertFalse(everything.contains(secret));
 			}
 		}
@@ -78,12 +87,17 @@ public class NoSecretInASessionTest {
 
 	private static Map<String, Object> arguments(ToolDefinition tool, String edge) {
 		Map<String, Object> arguments = new LinkedHashMap<>();
-		if (ToolCatalog.LIST_EDGES != tool)
+		if (tool.inputSchema().get("properties") instanceof Map<?, ?> properties && properties.containsKey("edge"))
 			arguments.put("edge", edge);
-		if (ToolCatalog.GUARD_LOOKUP == tool)
-			arguments.put("requestId", "abc");
-		if (ToolCatalog.GET_PLUGIN_CONFIG == tool)
-			arguments.put("plugin", "alerts");
+		Map<String, Map<String, Object>> others = Map.of(
+				"guard-lookup", Map.of("requestId", "abc"),
+				"get-plugin-config", Map.of("plugin", "alerts"),
+				"check-config", Map.of("file", "guard-rules", "content", "a | uri~^/a | allow"),
+				"propose-config", Map.of("file", "guard-rules", "content", "a | uri~^/a | allow"),
+				"get-metrics", Map.of("names", List.of("frontcache_")),
+				"get-from-cache", Map.of("key", "https://a/reset?token=…"),
+				"plugin-action", Map.of("action", "some-plugins-action"));
+		arguments.putAll(others.getOrDefault(tool.name(), Map.of()));
 		return arguments;
 	}
 }

@@ -96,7 +96,8 @@ public final class ToolCatalog {
 			Cached keys in key order: `keys`, `count`, and while `more` is true, `next` - pass it back as `after`. A key is \
 			the path and query (/product/42?page=…), without scheme and host; only an entry the origin put in the memory \
 			tier (L1) is listed as a full URL. `prefix` is matched against the key as listed: one that starts with https:// \
-			finds no disk entry. Query values are masked, so keys that differ only there look alike.""" + VISITOR_TEXT,
+			finds no disk entry. Query values are masked (unless the server was started with --allow-content), so keys that \
+			differ only there look alike.""" + VISITOR_TEXT,
 			input(properties(
 					"edge", describe("string", ONE_EDGE),
 					"prefix", describe("string", "only keys starting with it"),
@@ -104,6 +105,18 @@ public final class ToolCatalog {
 					"after", describe("string", "`next` of the page before")),
 					"edge"),
 			"edges[].answer.keys[]");
+
+	public static final ToolDefinition GET_FROM_CACHE = read(FrontcacheAction.GET_FROM_CACHE,
+			"What is stored under one key",
+			"""
+			Whether a page is cached (`cached`), for whom and until when (`expires`, per client type), its status, headers, \
+			tags, tier, and the body's length and SHA-256 - the same hash is the same page. The body itself (`content`, up \
+			to 64 KiB) only when the server was started with --allow-content.""" + VISITOR_TEXT,
+			input(properties(
+					"edge", describe("string", ONE_EDGE),
+					"key", describe("string", "as get-cached-keys lists it, or the page's full URL")),
+					"edge", "key"),
+			"edges[].answer.key", "edges[].answer.headers", "edges[].answer.content");
 
 	public static final ToolDefinition GET_GUARD_RULES = read(FrontcacheAction.GET_GUARD_RULES,
 			"Guard rules in force",
@@ -174,9 +187,81 @@ public final class ToolCatalog {
 					"plugin", describe("string", "the plugin's id, from list-edges")),
 					"edge", "plugin"));
 
+	private static final String RULE_FILE = "guard-rules, bots, dynamic-urls, fallbacks or resilience";
+
+	private static final String NOT_CHECKED = """
+			 `notChecked` lists what only a node can tell - its secrets, lists, pages, plugins: `ok` is about the lines, not \
+			about those.""";
+
+	public static final ToolDefinition CHECK_CONFIG = own("check-config",
+			"Check a config file before proposing it",
+			"""
+			Reads a candidate file with the node's own parsers, here: `ok`, and `errors` with one line per line a node would \
+			refuse. Nothing is sent. Use it until `ok`, then propose-config. Give `edge` to check against the client types \
+			that edge declares.""" + NOT_CHECKED,
+			input(properties(
+					"file", describe("string", RULE_FILE),
+					"content", describe("string", "the whole file"),
+					"edge", describe("string", ONE_EDGE)),
+					"file", "content"),
+			object(properties(
+					"tool", type("string"),
+					"file", type("string"),
+					"ok", type("boolean"),
+					"errors", array(type("string")),
+					"notChecked", array(type("string"))),
+					"tool", "file", "ok", "errors", "notChecked"));
+
+	public static final ToolDefinition PROPOSE_CONFIG = own("propose-config",
+			"What a new version of a config file would change",
+			"""
+			Compares a new version of a file with the one the edge has: `diff`, `errors`, `baseHash`, and for rule files the \
+			rules `added`, `removed`, `changed`, `reordered`. Writes nothing; show the person the result. For guard-rules, \
+			first: `enforcing` - rules that would refuse or hold requests and did not run so before - and `loosening` - rules \
+			gone, no longer refusing, or letting more through. Neither is complete: a raised limit or a narrowed condition \
+			is only in `changed`.""" + NOT_CHECKED,
+			input(properties(
+					"edge", describe("string", ONE_EDGE),
+					"file", describe("string", RULE_FILE),
+					"content", describe("string", "the whole new file")),
+					"edge", "file", "content"),
+			RESULT);
+
+	public static final ToolDefinition GET_METRICS = own("get-metrics",
+			"Series of a node's Prometheus scrape",
+			"""
+			The series of /fc-metrics whose names begin with one of `names`, at most 200, and `readAt` (ms). Counters run \
+			since the node started: read twice, a minute apart, and take the difference - for the hit ratio, \
+			frontcache_cache_reads_total. When nothing matches, `availableNames` lists what there is. `unsupported`: the \
+			node exports no metrics.""",
+			input(properties(
+					"edge", describe("string", ONE_EDGE),
+					"names", properties("type", "array", "items", type("string"), "minItems", 1, "maxItems", 20)),
+					"edge", "names"),
+			RESULT);
+
+	public static final ToolDefinition LIST_PLUGIN_ACTIONS = own("list-plugin-actions",
+			"What a node's plugins answer",
+			"The management actions the edge's plugins add, with a line on each. Call one with plugin-action.",
+			oneEdge(), RESULT);
+
+	public static final ToolDefinition PLUGIN_ACTION = own("plugin-action",
+			"Call a plugin's action",
+			"""
+			Calls an action from list-plugin-actions; its description says what `params` it takes. Only reads go through: it \
+			is sent only where the node would refuse a change made with this server's key, and is `not-allowed` elsewhere.\
+			""" + VISITOR_TEXT,
+			input(properties(
+					"edge", describe("string", ONE_EDGE),
+					"action", type("string"),
+					"params", properties("type", "object", "additionalProperties", type("string"))),
+					"edge", "action"),
+			RESULT, "edges[].answer");
+
 	/** Every tool, in the order a client lists them. */
 	public static final List<ToolDefinition> TOOLS = List.of(LIST_EDGES, GET_NODE_STATS, GUARD_LOOKUP, GET_GUARD_RULES,
-			GET_GUARD_CONFIG, GET_BOTS, GET_BOTS_CONFIG, GET_CACHED_KEYS, GET_CACHE_STATE, GET_DYNAMIC_URLS,
+			GET_GUARD_CONFIG, GET_BOTS, GET_BOTS_CONFIG, CHECK_CONFIG, PROPOSE_CONFIG, GET_METRICS, GET_CACHED_KEYS,
+			GET_FROM_CACHE, GET_CACHE_STATE, LIST_PLUGIN_ACTIONS, PLUGIN_ACTION, GET_DYNAMIC_URLS,
 			GET_DYNAMIC_URLS_CONFIG, GET_FALLBACK_CONFIGS, GET_FALLBACKS_CONFIG, GET_RESILIENCE_CONFIGS,
 			GET_MANAGEMENT_KEYS, GET_PLUGIN_CONFIG);
 
@@ -192,11 +277,10 @@ public final class ToolCatalog {
 		for (ToolDefinition tool : TOOLS)
 			if (null != tool.action())
 				decide(decisions, tool.action(), ActionKind.READ, null);
-		decide(decisions, FrontcacheAction.GET_FROM_CACHE, ActionKind.READ, null);   // no tool yet
 
 		decide(decisions, FrontcacheAction.GET_KEY_INFO, ActionKind.FOLDED, "list-edges");
 		decide(decisions, FrontcacheAction.PING, ActionKind.FOLDED, "list-edges");
-		decide(decisions, FrontcacheAction.HELP, ActionKind.FOLDED, "list-plugin-actions");   // no tool yet
+		decide(decisions, FrontcacheAction.HELP, ActionKind.FOLDED, "list-plugin-actions");
 		decide(decisions, FrontcacheAction.GET_HYSTRIX_CONFIGS, ActionKind.FOLDED, "get-resilience-configs");
 
 		for (String write : List.of(FrontcacheAction.INVALIDATE, FrontcacheAction.SET_CONFIG,
@@ -223,6 +307,12 @@ public final class ToolCatalog {
 		if (ScopeTable.required(action, null, false).changesState())
 			throw new IllegalStateException(action + " changes the node's state - it is no read");
 		return new ToolDefinition(action, action, title, description, input, RESULT, true, List.of(visitorWritten));
+	}
+
+	/** A tool of the server's own: it mirrors no single action. */
+	private static ToolDefinition own(String name, String title, String description, Map<String, Object> input,
+			Map<String, Object> output, String... visitorWritten) {
+		return new ToolDefinition(name, null, title, description, input, output, true, List.of(visitorWritten));
 	}
 
 	private static ToolDefinition file(String action, String fileName, String field) {

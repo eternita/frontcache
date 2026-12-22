@@ -18,42 +18,30 @@ package org.frontedge.mcp.edge;
 import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
-import java.util.function.Function;
+import java.util.regex.Pattern;
 
-import org.frontcache.client.CachedKeysPage;
 import org.frontcache.guard.GuardLogSearch;
-import org.frontcache.io.ConfigFileStore;
+import org.frontcache.io.ConfigFile;
 import org.frontcache.io.FrontcacheAction;
 import org.frontedge.mcp.catalog.ToolCatalog;
 import org.frontedge.mcp.catalog.ToolDefinition;
 
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.JsonNodeFactory;
-import com.fasterxml.jackson.databind.node.ObjectNode;
-
 /** What each tool of {@link ToolCatalog#TOOLS} does with its arguments. */
 public final class ReadTools {
 
-	/** One page of keys stays well under what a result may hold; the rest is on the next page. */
-	private static final int MAX_KEYS_CHARS = 160 * 1024;
+	private static final String PLUGINS_FILE =
+			"a plugin's file may hold a webhook URL or a secret, and this node offers no redacted read of it";
 
-	/** The part of a key that is shown; a key is a URL a visitor wrote. */
-	private static final int MAX_KEY_CHARS = 512;
-
-	/** The raw-file reads, and the field of the answer that holds the file. */
-	private static final Map<String, String> FILES = Map.of(
-			FrontcacheAction.GET_GUARD_CONFIG, "guardConfig",
-			FrontcacheAction.GET_BOTS_CONFIG, "botsConfig",
-			FrontcacheAction.GET_DYNAMIC_URLS_CONFIG, "dynamicURLsConfig",
-			FrontcacheAction.GET_FALLBACKS_CONFIG, "fallbacksConfig",
-			FrontcacheAction.GET_RESILIENCE_CONFIGS, "resilienceConfig");
+	private static final Pattern METRIC = Pattern.compile("[a-zA-Z_:][a-zA-Z0-9_:]*");
 
 	private final Fleet fleet;
-	private final KeyCursors cursors = new KeyCursors();
+	private final CachedEntries cache;
 
-	public ReadTools(Fleet fleet) {
+	public ReadTools(Fleet fleet, Settings settings) {
 		this.fleet = fleet;
+		cache = new CachedEntries(settings.allowsContent());
 	}
 
 	/**
@@ -63,39 +51,63 @@ public final class ReadTools {
 	public Map<String, Object> call(ToolDefinition tool, Map<String, Object> arguments) {
 		if (ToolCatalog.LIST_EDGES == tool)
 			return fleet.listEdges();
+		if (ToolCatalog.CHECK_CONFIG == tool)
+			return checkConfig(tool, arguments);
+		if (ToolCatalog.PROPOSE_CONFIG == tool)
+			return proposeConfig(tool, arguments);
 		if (ToolCatalog.GET_PLUGIN_CONFIG == tool)
-			return fleet.notSent(tool, fleet.named(text(arguments, "edge"), false),
-					"a plugin's file may hold a webhook URL or a secret, and this node offers no redacted read of it");
+			return fleet.notSent(tool, oneEdge(arguments), PLUGINS_FILE);
 		if (ToolCatalog.GUARD_LOOKUP == tool)
 			return guardLookup(tool, arguments);
+		if (ToolCatalog.GET_METRICS == tool)
+			return metrics(tool, arguments);
+		if (ToolCatalog.LIST_PLUGIN_ACTIONS == tool)
+			return fleet.ask(tool, oneEdge(arguments), (edge, facts) -> PluginActions.list(edge));
+		if (ToolCatalog.PLUGIN_ACTION == tool)
+			return pluginAction(tool, arguments);
 		if (ToolCatalog.GET_CACHED_KEYS == tool)
 			return cachedKeys(tool, arguments);
-		if (FILES.containsKey(tool.action()))
-			return ask(tool, arguments, false, edge -> file(edge, tool.action()));
-		// it opens the index, and the keys are one node's
+		if (ToolCatalog.GET_FROM_CACHE == tool)
+			return cachedEntry(tool, arguments);
+		if (RuleFiles.isRead(tool.action()))
+			return fleet.ask(tool, oneEdge(arguments), (edge, facts) -> RuleFiles.read(edge, tool.action()));
+		// the one opens the index, the other's keys are one node's
 		boolean oneEdge = ToolCatalog.GET_CACHE_STATE == tool || ToolCatalog.GET_MANAGEMENT_KEYS == tool;
-		return ask(tool, arguments, !oneEdge, edge -> EdgeCall.send(edge, Map.of("action", tool.action())));
+		return fleet.ask(tool, oneEdge ? oneEdge(arguments) : oneOrAll(arguments),
+				(edge, facts) -> EdgeCall.send(edge, Map.of("action", tool.action())));
 	}
 
-	private Map<String, Object> ask(ToolDefinition tool, Map<String, Object> arguments, boolean allAllowed,
-			Function<Edge, EdgeCall> call) {
-		return fleet.ask(tool, fleet.named(text(arguments, "edge"), allAllowed), call);
+	private List<Edge> oneEdge(Map<String, Object> arguments) {
+		return fleet.named(text(arguments, "edge"), false);
 	}
 
-	private static EdgeCall file(Edge edge, String action) {
-		EdgeCall call = EdgeCall.send(edge, Map.of("action", action));
-		if (FrontcacheAction.GET_RESILIENCE_CONFIGS.equals(action) && Outcome.UNSUPPORTED == call.outcome())
-			call = beforeTheRename(edge, call);
-		if (Outcome.OK != call.outcome())
-			return call;
-		return call.withBaseHash(ConfigFileStore.hash(call.answer().path(FILES.get(action)).asText()));
+	private List<Edge> oneOrAll(Map<String, Object> arguments) {
+		return fleet.named(text(arguments, "edge"), true);
 	}
 
-	/** A node older than 2.7 has the file under its former name. */
-	@SuppressWarnings("deprecation")
-	private static EdgeCall beforeTheRename(Edge edge, EdgeCall unsupported) {
-		EdgeCall call = EdgeCall.send(edge, Map.of("action", FrontcacheAction.GET_HYSTRIX_CONFIGS));
-		return Outcome.UNSUPPORTED == call.outcome() ? unsupported : call;
+	private Map<String, Object> checkConfig(ToolDefinition tool, Map<String, Object> arguments) {
+		String file = text(arguments, "file");
+		if (RuleFiles.isPlugins(file))
+			throw new IllegalArgumentException("only the node can check a plugin's file: the plugin does");
+		ConfigFile configFile = RuleFiles.named(file);
+		String content = RuleFiles.content(arguments);
+		Edge edge = null == text(arguments, "edge") ? null : oneEdge(arguments).get(0);
+
+		Map<String, Object> result = new LinkedHashMap<>();
+		result.put("tool", tool.name());
+		result.put("file", configFile.getId());
+		result.putAll(RuleFiles.check(configFile, content, edge, fleet));
+		return result;
+	}
+
+	private Map<String, Object> proposeConfig(ToolDefinition tool, Map<String, Object> arguments) {
+		List<Edge> edge = oneEdge(arguments);
+		String file = text(arguments, "file");
+		if (RuleFiles.isPlugins(file))
+			return fleet.notSent(tool, edge, PLUGINS_FILE);
+		ConfigFile configFile = RuleFiles.named(file);
+		String content = RuleFiles.content(arguments);
+		return fleet.ask(tool, edge, (each, facts) -> RuleFiles.propose(each, facts, configFile, content));
 	}
 
 	private Map<String, Object> guardLookup(ToolDefinition tool, Map<String, Object> arguments) {
@@ -116,7 +128,7 @@ public final class ReadTools {
 			params.put("day", day);
 		// the node reads its log for so long before it answers
 		long timeout = EdgeCall.TIMEOUT_MILLIS + (null == day ? 0 : GuardLogSearch.TIME_LIMIT_MILLIS);
-		return ask(tool, arguments, true, edge -> EdgeCall.send(edge, params, timeout));
+		return fleet.ask(tool, oneOrAll(arguments), (edge, facts) -> EdgeCall.send(edge, params, timeout));
 	}
 
 	private static boolean isDay(String text) {
@@ -127,44 +139,34 @@ public final class ReadTools {
 		}
 	}
 
+	private Map<String, Object> metrics(ToolDefinition tool, Map<String, Object> arguments) {
+		List<String> names = arguments.get("names") instanceof List<?> given
+				? given.stream().map(String::valueOf).toList() : List.of();
+		if (names.isEmpty() || !names.stream().allMatch(name -> METRIC.matcher(name).matches()))
+			throw new IllegalArgumentException("names is what the wanted series' names begin with,"
+					+ " e.g. [\"frontcache_cache_reads_total\"]");
+		return fleet.ask(tool, oneEdge(arguments),
+				(edge, facts) -> EdgeCall.metrics(edge, scrape -> Scrape.of(scrape, names)));
+	}
+
+	private Map<String, Object> pluginAction(ToolDefinition tool, Map<String, Object> arguments) {
+		Map<String, String> params = PluginActions.params(text(arguments, "action"), arguments.get("params"));
+		return fleet.ask(tool, oneEdge(arguments), (edge, facts) -> PluginActions.call(edge, facts, params));
+	}
+
 	private Map<String, Object> cachedKeys(ToolDefinition tool, Map<String, Object> arguments) {
 		String prefix = text(arguments, "prefix");
 		int limit = arguments.get("limit") instanceof Number number
 				? Math.clamp(number.longValue(), 1, ToolCatalog.MAX_KEYS) : ToolCatalog.DEFAULT_KEYS;
-		String cursor = text(arguments, "after");
-		return ask(tool, arguments, false, edge -> {
-			String after = null;
-			if (null != cursor) {
-				after = cursors.key(edge.label(), cursor);
-				if (null == after)
-					return EdgeCall.notSent("after is no `next` this server gave out for this edge, or is too old:"
-							+ " start again without it");
-			}
-			return EdgeCall.keys(edge, prefix, after, limit, page -> keys(edge, page));
-		});
+		String after = text(arguments, "after");
+		return fleet.ask(tool, oneEdge(arguments), (edge, facts) -> cache.page(edge, prefix, after, limit));
 	}
 
-	private ObjectNode keys(Edge edge, CachedKeysPage page) {
-		ObjectNode answer = JsonNodeFactory.instance.objectNode();
-		ArrayNode keys = answer.putArray("keys");
-		int chars = 0;
-		String last = null;
-		for (String key : page.getKeys()) {
-			String shown = CacheKeys.masked(key);
-			if (MAX_KEY_CHARS < shown.length())
-				shown = shown.substring(0, MAX_KEY_CHARS) + "…";
-			chars += shown.length();
-			if (null != last && MAX_KEYS_CHARS < chars)
-				break;
-			keys.add(shown);
-			last = key;
-		}
-		boolean more = page.isMore() || keys.size() < page.getKeys().size();
-		answer.put("count", keys.size());
-		answer.put("more", more);
-		if (more && null != last)
-			answer.put("next", cursors.remember(edge.label(), last));
-		return answer;
+	private Map<String, Object> cachedEntry(ToolDefinition tool, Map<String, Object> arguments) {
+		String key = text(arguments, "key");
+		if (null == key)
+			throw new IllegalArgumentException("key is a key get-cached-keys listed, or a page's URL");
+		return fleet.ask(tool, oneEdge(arguments), (edge, facts) -> cache.entry(edge, key));
 	}
 
 	/** The argument, or null when it is absent or blank. */

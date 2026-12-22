@@ -24,7 +24,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -65,22 +64,30 @@ public class ToolCatalogTest {
 	@Test
 	public void aToolIsAReadUnderItsActionsName() {
 		assertEquals(ToolCatalog.TOOLS.size(), ToolCatalog.TOOLS.stream().map(ToolDefinition::name).distinct().count());
+		Set<String> own = new TreeSet<>();
 		for (ToolDefinition tool : ToolCatalog.TOOLS) {
 			assertTrue(tool.name(), tool.name().matches("[A-Za-z0-9_.-]{1,128}"));
 			assertTrue(tool.name(), tool.readOnly());
-			if (ToolCatalog.LIST_EDGES == tool)
+			if (null == tool.action()) {
+				own.add(tool.name());
 				continue;
+			}
 			assertEquals(tool.name(), tool.action());
 			assertEquals(ActionKind.READ, ToolCatalog.ACTIONS.get(tool.action()).kind());
 		}
+		assertEquals(Set.of("list-edges", "check-config", "propose-config", "get-metrics", "list-plugin-actions",
+				"plugin-action"), own);
 	}
 
+	/** A tool of the server's own under an action's name would be taken for that action. */
 	@Test
-	public void theOnlyReadWithoutAToolIsTheCachedEntry() {
+	public void everyReadHasItsToolAndEveryFoldedActionATool() {
 		Set<String> tools = ToolCatalog.TOOLS.stream().map(ToolDefinition::name).collect(Collectors.toSet());
-		assertEquals(List.of("get-from-cache"), ToolCatalog.ACTIONS.values().stream()
-				.filter(decision -> ActionKind.READ == decision.kind() && !tools.contains(decision.action()))
-				.map(ActionDecision::action).toList());
+		for (ActionDecision decision : ToolCatalog.ACTIONS.values()) {
+			assertEquals(decision.action(), ActionKind.READ == decision.kind(), tools.contains(decision.action()));
+			if (ActionKind.FOLDED == decision.kind())
+				assertTrue(decision.action(), tools.contains(decision.note()));
+		}
 	}
 
 	@Test

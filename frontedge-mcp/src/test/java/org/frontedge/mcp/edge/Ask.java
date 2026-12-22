@@ -17,6 +17,7 @@ package org.frontedge.mcp.edge;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.frontcache.client.FrontCacheClient;
 import org.frontedge.mcp.FakeNode;
@@ -42,7 +43,11 @@ final class Ask {
 	}
 
 	static ReadTools tools(Edge... edges) {
-		return new ReadTools(new Fleet(new Settings(List.of(edges), false)));
+		return tools(new Settings(List.of(edges), Set.of(), false));
+	}
+
+	static ReadTools tools(Settings settings) {
+		return new ReadTools(new Fleet(settings), settings);
 	}
 
 	static JsonNode call(ReadTools tools, String tool, Map<String, Object> arguments) {

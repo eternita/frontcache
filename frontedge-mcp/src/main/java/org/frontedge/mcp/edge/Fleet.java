@@ -46,8 +46,24 @@ public final class Fleet {
 
 	private static final String ANSWER = "answer";
 
+	/** On the row of an edge that answered and whose answer is not in the result. */
+	private static final String LEFT_OUT = "leftOut";
+
 	private static final Logger logger = LoggerFactory.getLogger(Fleet.class);
 	private static final ObjectMapper JSON = new ObjectMapper();
+
+	/** What a tool asks one edge, knowing what the edge said about itself. */
+	interface Question {
+		EdgeCall ask(Edge edge, EdgeFacts facts);
+	}
+
+	/** @param facts null when the edge said nothing about itself */
+	record Asked(EdgeCall call, EdgeFacts facts) {
+
+		String release() {
+			return null == facts ? null : facts.release();
+		}
+	}
 
 	private record Known(EdgeFacts facts, long since) {
 	}
@@ -57,12 +73,12 @@ public final class Fleet {
 	}
 
 	private final List<Edge> edges;
-	private final boolean requireReadKey;
+	private final Settings settings;
 	private final Map<String, Known> known = new ConcurrentHashMap<>();
 
 	public Fleet(Settings settings) {
 		edges = settings.edges();
-		requireReadKey = settings.requireReadKey();
+		this.settings = settings;
 	}
 
 	/**
@@ -103,31 +119,47 @@ public final class Fleet {
 		});
 		Map<String, Object> result = envelope(ToolCatalog.LIST_EDGES, rows);
 		result.put("mode", "read-only");
+		result.put("allow", settings.allow());
 		return result;
 	}
 
 	/** Asks each edge, at once, and puts the answers side by side. */
-	Map<String, Object> ask(ToolDefinition tool, List<Edge> asked, Function<Edge, EdgeCall> call) {
+	Map<String, Object> ask(ToolDefinition tool, List<Edge> asked, Question question) {
 		return envelope(tool, together(asked, edge -> {
-			EdgeFacts facts = remembered(edge);
-			if (null == facts) {
-				Probe probe = probe(edge);
-				if (Outcome.OK != probe.call().outcome())
-					return row(edge, probe.call(), probe.facts());
-				facts = probe.facts();
-			}
-			String refusal = refusal(facts);
-			EdgeCall answer = null != refusal ? EdgeCall.notSent(refusal) : call.apply(edge);
-			if (Outcome.UNREACHABLE == answer.outcome() || Outcome.DENIED == answer.outcome()
-					|| Outcome.SCOPE_DENIED == answer.outcome())
-				known.remove(edge.label());   // it changed since it was asked
-			Map<String, Object> row = row(edge, answer, facts);
+			// a key for the scrape alone may not read the node's stats, which is what a probe asks
+			Asked one = ask(edge, ToolCatalog.GET_METRICS == tool, question);
+			EdgeCall answer = one.call();
+			Map<String, Object> row = row(edge, answer, one.facts());
 			if (null != answer.baseHash())
 				row.put("baseHash", answer.baseHash());
 			if (null != answer.answer())
 				row.put(ANSWER, answer.answer());
+			else if (Outcome.OK == answer.outcome())
+				row.put(LEFT_OUT, true);
 			return row;
 		}));
+	}
+
+	/** One edge, asked when what it says about this server's key allows it. */
+	Asked ask(Edge edge, Question question) {
+		return ask(edge, false, question);
+	}
+
+	private Asked ask(Edge edge, boolean withoutRead, Question question) {
+		EdgeFacts facts = remembered(edge);
+		if (null == facts) {
+			Probe probe = probe(edge);
+			Outcome outcome = probe.call().outcome();
+			if (Outcome.OK != outcome && !(withoutRead && Outcome.SCOPE_DENIED == outcome))
+				return new Asked(probe.call(), probe.facts());
+			facts = probe.facts();
+		}
+		String refusal = refusal(facts);
+		EdgeCall answer = null != refusal ? EdgeCall.notSent(refusal) : question.ask(edge, facts);
+		if (Outcome.UNREACHABLE == answer.outcome() || Outcome.DENIED == answer.outcome()
+				|| Outcome.SCOPE_DENIED == answer.outcome())
+			known.remove(edge.label());   // it changed since it was asked
+		return new Asked(answer, facts);
 	}
 
 	/** The answer to a tool that asks no node, for the reason given. */
@@ -148,7 +180,7 @@ public final class Fleet {
 	}
 
 	private String refusal(EdgeFacts facts) {
-		if (!requireReadKey || facts.enforcedByNode())
+		if (!settings.requireReadKey() || facts.enforcedByNode())
 			return null;
 		return "require-read-key is set, and this edge would accept a change from this server: " + facts.couldWrite();
 	}
@@ -186,7 +218,6 @@ public final class Fleet {
 	}
 
 	private static Map<String, Object> envelope(ToolDefinition tool, List<Map<String, Object>> rows) {
-		boolean truncated = false;
 		int left = MAX_ANSWERS;
 		for (Map<String, Object> row : rows) {
 			if (!row.containsKey(ANSWER))
@@ -201,8 +232,9 @@ public final class Fleet {
 			row.put("detail", "answered, and left out here: " + size / 1024 + " KiB, where a result holds "
 					+ MAX_ANSWERS / 1024 + " KiB - " + (size <= MAX_ANSWERS ? "ask this edge alone"
 							: "it has to be read on the node"));
-			truncated = true;
+			row.put(LEFT_OUT, true);
 		}
+		boolean truncated = rows.stream().anyMatch(row -> row.containsKey(LEFT_OUT));
 
 		Map<String, Object> result = new LinkedHashMap<>();
 		result.put("tool", tool.name());

@@ -52,7 +52,7 @@ import com.typesafe.config.ConfigValueType;
  *   { label = "us-2", url = "http://10.0.2.5:9080" }          # the key below
  * ]
  * apiKey           = ${?FRONTCACHE_API_KEY}
- * allow            = [ ]
+ * allow            = [ ]                                          # content
  * require-read-key = false
  * </pre>
  */
@@ -62,9 +62,6 @@ public final class SettingsFile {
 
 	private static final Set<String> KEYS = Set.of("edges", "apiKey", "allow", "require-read-key");
 	private static final Set<String> EDGE_KEYS = Set.of("label", "url", "apiKey");
-
-	/** The management keys' scopes that change a node, and stored bodies. */
-	private static final Set<String> SWITCHES = Set.of("invalidate", "config", "cache", "plugins", "content");
 
 	/** A label is an argument and is written into results and logs. */
 	private static final Pattern LABEL = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._:-]{0,63}");
@@ -79,14 +76,17 @@ public final class SettingsFile {
 
 	/**
 	 * @param environment what a {@code ${NAME}} the file does not define itself is read from
+	 * @param asked       the switches of the command line. They count only when the file does not set {@code allow}; when
+	 *                    it does, the start is refused - a launch line must not widen what the file decided, nor believe
+	 *                    it did
 	 * @throws IllegalArgumentException when the file cannot be used, saying where and why
 	 */
-	public static Settings read(Path file, Map<String, String> environment) {
+	public static Settings read(Path file, Map<String, String> environment, Set<String> asked) {
 		if (!Files.isRegularFile(file))
 			throw new IllegalArgumentException(file + " is not a file");
 		SettingsFile reader = new SettingsFile(file);
 		reader.refuseWhenOthersCanRead(file);
-		return reader.settings(reader.parse(file, environment));
+		return reader.settings(reader.parse(file, environment), asked);
 	}
 
 	private void refuseWhenOthersCanRead(Path file) {
@@ -120,10 +120,10 @@ public final class SettingsFile {
 		}
 	}
 
-	private Settings settings(Config config) {
+	private Settings settings(Config config, Set<String> asked) {
 		ConfigObject root = config.root();
 		knownKeysOnly(root, KEYS);
-		noSwitches(root.get("allow"));
+		Set<String> allow = allow(root.get("allow"), asked);
 		String sharedKey = text(root, "apiKey");
 
 		ConfigValue edges = root.get("edges");
@@ -161,19 +161,21 @@ public final class SettingsFile {
 			String key = text(entry, "apiKey");
 			list.add(new Edge(label, new FrontCacheClient(url, null != key ? key : sharedKey)));
 		}
-		return new Settings(list, flag(root, "require-read-key"));
+		return new Settings(list, allow, flag(root, "require-read-key"));
 	}
 
-	/** A switch accepted and doing nothing is one its operator believes is on. */
-	private void noSwitches(ConfigValue allow) {
+	private Set<String> allow(ConfigValue allow, Set<String> asked) {
 		if (null == allow)
-			return;
+			return asked;
 		if (ConfigValueType.LIST != allow.valueType())
 			throw refused(allow, "allow must be a list");
-		for (ConfigValue value : (ConfigList) allow) {
-			if (!SWITCHES.contains(String.valueOf(value.unwrapped())))
-				throw refused(value, "allow takes invalidate, config, cache, plugins and content");
-			throw refused(value, "this release only reads, no tool is behind '" + value.unwrapped() + "' - leave allow empty");
+		if (!asked.isEmpty())
+			throw refused(allow, "the file sets allow, so the command line cannot allow " + String.join(", ", asked)
+					+ " - allow it here, or not at all");
+		try {
+			return Switches.of(((ConfigList) allow).stream().map(value -> String.valueOf(value.unwrapped())).toList());
+		} catch (IllegalArgumentException e) {
+			throw refused(allow, e.getMessage());
 		}
 	}
 

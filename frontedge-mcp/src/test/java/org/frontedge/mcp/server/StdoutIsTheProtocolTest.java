@@ -116,6 +116,8 @@ public class StdoutIsTheProtocolTest {
 	public void aRefusedStartSaysWhyOnStderrOnly() throws Exception {
 		refused("entry 1", "ftp://example.com");
 		refused("there is no switch for writes", node.url(), "--allow-write");
+		refused("no tool is behind 'config'", node.url(), "--allow", "content,config");
+		refused("the arguments are", node.url(), "--config");
 		refused("is not a file", node.url(), "--config", folder.getRoot() + "/none.conf");
 	}
 

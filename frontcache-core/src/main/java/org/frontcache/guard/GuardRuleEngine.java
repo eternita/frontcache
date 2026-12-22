@@ -519,9 +519,11 @@ public class GuardRuleEngine {
 	/**
 	 * Redirect-loop protection at load time: if a rule's own condition matches the URL it redirects
 	 * to, every visit bounces forever. Best effort - a target carrying ${...} placeholders is
-	 * checked with the placeholders removed.
+	 * checked with the placeholders removed. Public for a check of a candidate file where no engine runs.
+	 *
+	 * @throws GuardConfigException when it does
 	 */
-	private void checkNoSelfRedirect(GuardRule rule)
+	public static void checkNoSelfRedirect(GuardRule rule)
 	{
 		GuardAction action = rule.getAction();
 		if (GuardAction.Type.CHALLENGE == action.getType() && null != action.getOtherwise())

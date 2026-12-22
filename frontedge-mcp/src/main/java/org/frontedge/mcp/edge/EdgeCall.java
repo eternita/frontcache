@@ -20,6 +20,7 @@ import java.net.ConnectException;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 import java.util.Map;
+import java.util.function.Function;
 
 import javax.net.ssl.SSLException;
 
@@ -41,9 +42,9 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
  * used: they answer null for silence and for an answer they cannot read alike, and a null shown as an empty list tells
  * an agent "nothing there".
  *
- * @param detail   why it is not {@code ok}; null when it is
+ * @param detail   why there is no answer; null when there is
  * @param answer   the node's JSON as it arrived - a typed class would drop what a newer node adds; null unless
- *                 {@code ok}
+ *                 {@code ok}, and when it was too large to be read
  * @param baseHash the SHA-256 of the file the answer holds, as {@code set-config} takes it; null for any other answer
  */
 record EdgeCall(Outcome outcome, String detail, ObjectNode answer, String baseHash) {
@@ -55,7 +56,12 @@ record EdgeCall(Outcome outcome, String detail, ObjectNode answer, String baseHa
 	/** What a node starts its refusal of a key with (every release since 2.11.0). It has no field that says so. */
 	private static final String ACCESS_DENIED = "Access denied";
 
+	private static final String DENIED = "the node refused this server's key: wrong, expired or missing";
+
 	static final long TIMEOUT_MILLIS = FrontCacheClient.CONNECTION_TIMEOUT;
+
+	/** The longest answer read. It is held several times over while it is parsed, in a heap of 64 MB. */
+	private static final int MAX_BYTES = 8 * 1024 * 1024;
 
 	private static final Logger logger = LoggerFactory.getLogger(EdgeCall.class);
 	private static final ObjectMapper JSON = new ObjectMapper();
@@ -82,11 +88,36 @@ record EdgeCall(Outcome outcome, String detail, ObjectNode answer, String baseHa
 
 	static EdgeCall send(Edge edge, Map<String, String> params, long timeoutMillis) {
 		try {
-			FrontCacheClient.RawAnswer raw = edge.client().callRaw(params, timeoutMillis);
+			FrontCacheClient.RawAnswer raw = edge.client().callRaw(params, timeoutMillis, MAX_BYTES);
 			return judge(params.get("action"), raw.httpStatus(), raw.body());
+		} catch (FrontCacheClient.AnswerTooLargeException e) {
+			return tooLarge();
 		} catch (IOException e) {
 			return silence(edge, e, timeoutMillis);
 		}
+	}
+
+	/** The scrape - an endpoint of its own, whose refusals are HTTP statuses that something in front may answer too. */
+	static EdgeCall metrics(Edge edge, Function<String, ObjectNode> reader) {
+		FrontCacheClient.RawAnswer raw;
+		try {
+			raw = edge.client().metricsRaw(TIMEOUT_MILLIS, MAX_BYTES);
+		} catch (FrontCacheClient.AnswerTooLargeException e) {
+			return tooLarge();
+		} catch (IOException e) {
+			return silence(edge, e, TIMEOUT_MILLIS);
+		}
+		if (200 == raw.httpStatus() && raw.body().contains("# TYPE "))
+			return ok(reader.apply(raw.body()));
+		if (401 == raw.httpStatus())
+			return new EdgeCall(Outcome.DENIED, DENIED, null);
+		if (403 == raw.httpStatus() && raw.body().contains("Management key"))
+			return new EdgeCall(Outcome.SCOPE_DENIED, "the key is valid and has neither the scope metrics nor read", null);
+		if (404 == raw.httpStatus())
+			return unsupported(raw.body().contains("export is not enabled")
+					? "this node exports no metrics: its operator has not set front-cache.metrics.export=prometheus"
+					: "there is no /fc-metrics here: an older node, or a proxy in front that does not pass it on");
+		return new EdgeCall(Outcome.UNREACHABLE, notANode(raw.httpStatus()), null);
 	}
 
 	/** One page of keys - the one read whose answer is not JSON, unless it is a refusal. */
@@ -111,8 +142,7 @@ record EdgeCall(Outcome outcome, String detail, ObjectNode answer, String baseHa
 		String status = null == answer ? null : answer.path("responseStatus").asText(null);
 		// JSON that names no status - a load balancer's {} - is some other server's
 		if (null == status)
-			return new EdgeCall(Outcome.UNREACHABLE, "something answered (HTTP " + httpStatus
-					+ "), and not as a Frontcache node does: a proxy, a load balancer or a wrong URL", null);
+			return new EdgeCall(Outcome.UNREACHABLE, notANode(httpStatus), null);
 		if (ActionResponse.DENIED_SCOPE.equals(answer.path("denied").asText()))
 			return new EdgeCall(Outcome.SCOPE_DENIED, lacking(answer.path("keyName").asText("?"),
 					answer.path("requiredScope").asText("?")), null);
@@ -120,13 +150,24 @@ record EdgeCall(Outcome outcome, String detail, ObjectNode answer, String baseHa
 		String description = answer.path("errorDescription").asText("");
 		if (!ActionResponse.RESPONSE_STATUS_OK.equals(status)) {
 			if (description.startsWith(ACCESS_DENIED))
-				return new EdgeCall(Outcome.DENIED, "the node refused this server's key: wrong, expired or missing", null);
+				return new EdgeCall(Outcome.DENIED, DENIED, null);
 			return new EdgeCall(Outcome.REFUSED, description.isEmpty() ? "the node gave no reason" : description, null);
 		}
 		// a ping parses into any answer as a success
 		if (FrontcacheAction.PING.equals(answer.path("action").asText()) && !FrontcacheAction.PING.equals(action))
 			return unsupported("the node does not have " + action + ": it predates it");
 		return ok(answer);
+	}
+
+	private static String notANode(int httpStatus) {
+		return "something answered (HTTP " + httpStatus
+				+ "), and not as a Frontcache node does: a proxy, a load balancer or a wrong URL";
+	}
+
+	/** It answered, and nothing of the answer is passed on. */
+	private static EdgeCall tooLarge() {
+		return new EdgeCall(Outcome.OK, "answered, and left out here: over " + MAX_BYTES / 1024 / 1024
+				+ " MiB, it has to be read on the node", null);
 	}
 
 	private static String lacking(String keyName, String scope) {

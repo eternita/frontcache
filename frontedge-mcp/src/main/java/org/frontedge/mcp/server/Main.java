@@ -17,12 +17,15 @@ package org.frontedge.mcp.server;
 
 import java.io.PrintStream;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 
 import org.frontedge.mcp.edge.EdgeList;
 import org.frontedge.mcp.edge.Fleet;
 import org.frontedge.mcp.edge.ReadTools;
 import org.frontedge.mcp.edge.Settings;
 import org.frontedge.mcp.edge.SettingsFile;
+import org.frontedge.mcp.edge.Switches;
 
 /**
  * The launcher. stdout is the protocol: one line on it that is not an MCP message and the client drops the session. So
@@ -51,7 +54,7 @@ public final class Main {
 		}
 		Fleet fleet = new Fleet(settings);
 		EndOfInput in = new EndOfInput(System.in);
-		StdioServer.start(new ReadTools(fleet), in, protocol);
+		StdioServer.start(new ReadTools(fleet, settings), in, protocol);
 		// after the start, and beside it: a dead edge takes seconds to say nothing, and the client is waiting
 		Thread.ofVirtual().start(fleet::reportKeys);
 
@@ -62,13 +65,23 @@ public final class Main {
 	}
 
 	private static Settings settings(String[] args) {
-		if (0 == args.length)
-			return new Settings(EdgeList.fromEnvironment(System.getenv()), false);
-		// an argument ignored is a switch its operator believes is on
-		if (2 != args.length || !"--config".equals(args[0]))
-			throw new IllegalArgumentException("the only argument is --config <file>; without it the edges are read from "
-					+ EdgeList.EDGES + " and " + EdgeList.API_KEY + ". This release only reads: there is no switch for writes");
-		return SettingsFile.read(Path.of(args[1]), System.getenv());
+		String file = null;
+		List<String> allow = new ArrayList<>();
+		for (int i = 0; i < args.length; i++) {
+			if ("--allow-content".equals(args[i]))
+				allow.add(Switches.CONTENT);
+			else if ("--allow".equals(args[i]) && i + 1 < args.length)
+				allow.addAll(List.of(args[++i].split(",")));
+			else if ("--config".equals(args[i]) && i + 1 < args.length && null == file)
+				file = args[++i];
+			else   // an argument ignored is a switch its operator believes is on
+				throw new IllegalArgumentException("the arguments are --config <file> and --allow-content (or --allow content);"
+						+ " without a file the edges are read from " + EdgeList.EDGES + " and " + EdgeList.API_KEY
+						+ ". This release changes nothing on a node: there is no switch for writes");
+		}
+		if (null == file)
+			return new Settings(EdgeList.fromEnvironment(System.getenv()), Switches.of(allow), false);
+		return SettingsFile.read(Path.of(file), System.getenv(), Switches.of(allow));
 	}
 
 	private static void refuse(String reason) {
