@@ -485,6 +485,53 @@ project(':frontcache-agent') {
 
 
 
+// The management API as MCP tools: a program an MCP client starts as a subprocess and talks to over stdio. Not
+// published and in no bundle yet; `./gradlew :frontedge-mcp:installDist` makes a runnable tree under
+// frontedge-mcp/build/install.
+project(':frontedge-mcp') {
+	apply plugin: 'application'
+
+	dependencies {
+		implementation project(':frontcache-core')
+		// FrontCacheClient reaches FCUtils, whose signatures name HttpServletResponse. A node's container brings it
+		// (the core has it as 'provided'); here nobody does, and the client fails to load without it.
+		runtimeOnly 'jakarta.servlet:jakarta.servlet-api:6.0.0'
+		// mcp-json-jackson2, not the SDK's `mcp` bundle: that one is Jackson 3, and the core is on Jackson 2.
+		implementation 'io.modelcontextprotocol.sdk:mcp-core:2.2.1'
+		implementation 'io.modelcontextprotocol.sdk:mcp-json-jackson2:2.2.1'
+	}
+
+	application {
+		mainClass = 'org.frontedge.mcp.server.Main'
+		// stdout is the protocol. Main keeps Java code off it; what the JVM itself prints there (a thread dump on
+		// SIGQUIT, -Xlog-less VM output) never passes through System.out, so only this flag moves it.
+		applicationDefaultJvmArgs = ['-XX:+DisplayVMOutputToStderr']
+	}
+
+	// The same gate as the bundles': a library under a license nobody accepted fails `check`.
+	apply plugin: 'com.github.jk1.dependency-license-report'
+	licenseReport {
+		configurations = ['runtimeClasspath']
+		renderers = [new com.github.jk1.license.render.TextReportRenderer('THIRD-PARTY-NOTICES.txt')]
+		filters = [new com.github.jk1.license.filter.LicenseBundleNormalizer()]
+		allowedLicensesFile = rootProject.file('gradle/license/allowed-licenses.json')
+	}
+	tasks.named('generateLicenseReport') { dependsOn 'checkLicensePreparation' }
+	tasks.named('check') { dependsOn 'checkLicense' }
+
+	// StdoutIsTheProtocolTest runs the start script itself, as a client does
+	def installed = tasks.named('installDist')
+	test {
+		dependsOn installed
+		inputs.dir(layout.buildDirectory.dir("install/${project.name}"))
+			.withPropertyName('installedLauncher')
+			.withPathSensitivity(PathSensitivity.RELATIVE)
+		systemProperty 'frontedge.mcp.launcher',
+			layout.buildDirectory.file("install/${project.name}/bin/${project.name}").get().asFile.path
+	}
+}
+
+
 project(':frontcache-server') {
 	apply plugin: 'war'
 
