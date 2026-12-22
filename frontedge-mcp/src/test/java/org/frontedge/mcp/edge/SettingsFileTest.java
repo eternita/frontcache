@@ -78,11 +78,20 @@ public class SettingsFileTest {
 
 	/** One accepted in silence is one its operator believes is on. */
 	@Test
-	public void onlyASwitchWithAToolBehindItIsAccepted() throws IOException {
+	public void onlyASwitchThereIsIsAccepted() throws IOException {
 		assertTrue(read(EDGE + "allow = [ content ]", Map.of()).allowsContent());
 		assertFalse(read(EDGE, Map.of()).allowsContent());
 		refused(EDGE + "allow = [ write ]", "line 2: what may be allowed is");
-		refused(EDGE + "allow = [ content, config ]", "line 2: this release changes nothing on a node");
+		assertEquals(List.of("invalidate", "config"), read(EDGE + "allow = [ content, config, invalidate ]", Map.of()).changes());
+		assertEquals(List.of(), read(EDGE + "allow = [ content ]", Map.of()).changes());
+		refused(EDGE + "allow = [ all ]", "line 2: what may be allowed is");
+	}
+
+	/** It would leave no edge to change, and an operator who believes either is on. */
+	@Test
+	public void aRequiredReadKeyAndAChangeAreNotAllowedTogether() throws IOException {
+		refused(EDGE + "allow = [ config ]\nrequire-read-key = true", "line 3: require-read-key");
+		assertTrue(read(EDGE + "allow = [ content ]\nrequire-read-key = true", Map.of()).requireReadKey());
 	}
 
 	@Test

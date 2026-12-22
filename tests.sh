@@ -27,7 +27,7 @@ rm -f "$TESTS_DIR"/FRONTCACHE_HOME_FILTER/warmer/e2e-warm*.txt "$TESTS_DIR"/FRON
 # the licensing usage log (FRONTCACHE_HOME/usage/usage-*.log) - the instance id is kept, so a node stays one
 # instance across runs, which is what it is
 rm -f "$TESTS_DIR"/FRONTCACHE_HOME_FILTER/usage/usage-*.log "$TESTS_DIR"/FRONTCACHE_HOME_STANDALONE/usage/usage-*.log
-# the management keys ManagementKeyTests writes and removes (2.17.0) - a run stopped half-way must not leave a node
+# the management keys ManagementKeyTests and McpTests write and remove (2.17.0) - a run stopped half-way must not leave a node
 # keyed by a file the next run does not expect
 rm -f "$TESTS_DIR"/FRONTCACHE_HOME_FILTER/conf/management-keys.conf "$TESTS_DIR"/FRONTCACHE_HOME_STANDALONE/conf/management-keys.conf
 # end cleanup cache dirs & logs
@@ -77,6 +77,8 @@ for port in 9080 8080 7090; do
 	echo "$pids" | xargs kill -9 2>/dev/null
 done
 echo "Embedded Jetty servers have been stopped"
+# a run stopped half-way leaves no node keyed by a test's file
+rm -f "$TESTS_DIR"/FRONTCACHE_HOME_FILTER/conf/management-keys.conf "$TESTS_DIR"/FRONTCACHE_HOME_STANDALONE/conf/management-keys.conf
 
 # Coverage report. Runs AFTER the kill above, because the server JVMs only write their
 # .exec files on shutdown — running it earlier would report 0% for all engine-side code.

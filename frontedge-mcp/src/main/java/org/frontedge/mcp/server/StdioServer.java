@@ -20,9 +20,8 @@ import java.io.OutputStream;
 import java.util.Map;
 
 import org.frontcache.license.BuildInfo;
-import org.frontedge.mcp.catalog.ToolCatalog;
 import org.frontedge.mcp.catalog.ToolDefinition;
-import org.frontedge.mcp.edge.ReadTools;
+import org.frontedge.mcp.edge.Tools;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -43,17 +42,19 @@ final class StdioServer {
 	}
 
 	/** Returns at once; the transport's own threads serve until {@code in} ends. */
-	static void start(ReadTools tools, InputStream in, OutputStream out) {
+	static void start(Tools tools, InputStream in, OutputStream out) {
 		McpJsonMapper mapper = new JacksonMcpJsonMapper(JSON);
 		McpServer.sync(new StdioServerTransportProvider(mapper, in, out))
 				.serverInfo("frontedge-mcp", BuildInfo.current().getVersion())
-				.instructions("Frontcache edges, over their management API. Read-only. Call list-edges first.")
+				.instructions("Frontcache edges, over their management API. " + (tools.changes().isEmpty() ? "Read-only."
+						: "Some tools change a node (" + String.join(", ", tools.changes()) + "): each call needs the person's yes,"
+								+ " for that edge.") + " Call list-edges first.")
 				.capabilities(McpSchema.ServerCapabilities.builder().tools(false).build())
-				.tools(ToolCatalog.TOOLS.stream().map(tool -> specification(tool, tools)).toList())
+				.tools(tools.offered().stream().map(tool -> specification(tool, tools)).toList())
 				.build();
 	}
 
-	private static SyncToolSpecification specification(ToolDefinition definition, ReadTools tools) {
+	private static SyncToolSpecification specification(ToolDefinition definition, Tools tools) {
 		return SyncToolSpecification.builder()
 				.tool(tool(definition))
 				.callHandler((exchange, request) -> {
@@ -74,6 +75,8 @@ final class StdioServer {
 				.outputSchema(definition.outputSchema())
 				.annotations(McpSchema.ToolAnnotations.builder()
 						.readOnlyHint(definition.readOnly())
+						.destructiveHint(definition.destructive())
+						.idempotentHint(definition.idempotent())
 						.openWorldHint(false)
 						.build())
 				.build();

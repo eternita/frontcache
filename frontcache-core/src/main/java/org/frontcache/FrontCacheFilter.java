@@ -38,9 +38,6 @@ import org.frontcache.plugin.NodeMode;
  */
 public class FrontCacheFilter implements Filter {
 
-	private FrontCacheEngine fcEngine = null;
-
-
 	@Override
 	public void init(FilterConfig arg0) throws ServletException {
 
@@ -48,7 +45,7 @@ public class FrontCacheFilter implements Filter {
 		// Pro module's first usage record then says so - a node in filter mode is one application replica)
 		FrontcachePlugins.modeKnown(NodeMode.FILTER);
 
-		fcEngine = FrontCacheEngine.getFrontCache();
+		FrontCacheEngine.getFrontCache();
 
 		return;
 	}
@@ -56,7 +53,6 @@ public class FrontCacheFilter implements Filter {
 	@Override
 	public void destroy() {
 
-		fcEngine = null;
 		FrontCacheEngine.destroy();
 		return;
 	}
@@ -76,7 +72,8 @@ public class FrontCacheFilter implements Filter {
 		}
 
         try {
-            fcEngine.processRequest((HttpServletRequest) servletRequest, (HttpServletResponse) servletResponse, chain);
+            // per request, never kept: the reload action replaces the engine (see FrontCacheServlet)
+            FrontCacheEngine.getFrontCache().processRequest((HttpServletRequest) servletRequest, (HttpServletResponse) servletResponse, chain);
         } catch (Throwable e) {
         	e.printStackTrace();
         	// TODO: handle error

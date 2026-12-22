@@ -15,6 +15,8 @@
  */
 package org.frontedge.mcp.edge;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -33,7 +35,7 @@ import org.frontedge.mcp.config.UnifiedDiff;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
-/** The five config files an edge's API writes: read, checked, and compared with a new version. Nothing is written. */
+/** The five config files an edge's API writes: read, checked, compared with a new version, and replaced by it. */
 final class RuleFiles {
 
 	/** The read of each file, and the field of its answer that holds the file. */
@@ -59,6 +61,9 @@ final class RuleFiles {
 	private static final int MAX_MESSAGES = 100;
 	private static final int MAX_MESSAGE = 500;
 	private static final int MAX_DIFF = 96 * 1024;
+
+	/** What a node's container takes of a form, by default: a longer one is refused by no rule of the node's. */
+	private static final int MAX_FORM = 200_000;
 
 	private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -144,8 +149,73 @@ final class RuleFiles {
 		return result;
 	}
 
+	/**
+	 * Replaces the file the agent read with {@code content}, and says what that changed and how to put it back.
+	 *
+	 * @param baseHash the hash of the file the agent read
+	 */
+	static EdgeCall write(Edge edge, EdgeFacts facts, ConfigFile file, String content, String baseHash) {
+		String after = ConfigFileStore.normalize(content);
+		if (MAX_FORM - 1000 < URLEncoder.encode(after, StandardCharsets.UTF_8).length())
+			return EdgeCall.notSent("the file is longer than a node takes in one call: it has to be edited on the node");
+
+		Proposal proposal = compare(edge, facts, file, after);
+		if (null == proposal.change())
+			return proposal.current();
+		if (!proposal.change().path("ok").asBoolean())
+			return EdgeCall.notSent("nothing was sent: a node would refuse the lines in `errors`", proposal.change());
+
+		EdgeCall written = EdgeCall.change(edge, Map.of("action", FrontcacheAction.SET_CONFIG, "file", file.getId(),
+				"content", after, "baseHash", baseHash, "apply", "true"));
+		// against another file than the one the agent read, the comparison above is of no change it asked for
+		if (Outcome.OK != written.outcome() || null == written.answer()
+				|| !baseHash.equalsIgnoreCase(ConfigFileStore.hash(proposal.before())))
+			return written;
+
+		boolean replaced = written.answer().path("written").asBoolean();
+		if (replaced && !written.answer().path("applied").asBoolean())
+			written = written.withDetail("the file is written and NOT in force: the node still runs the one before");
+		return written.answering(node -> {
+			ObjectNode answer = proposal.change().deepCopy().setAll(node);
+			if (replaced && !proposal.newFile())
+				answer.set("undo", JSON.valueToTree(undo(edge, file, proposal.before(), after)));
+			else if (replaced)
+				answer.put("undoOnTheNode", "there was no such file: delete conf/" + file.getFileName() + " and reload");
+			if (Fleet.size(answer) <= Fleet.MAX_ANSWERS)
+				return answer;
+			// what became of the write is never what is left out
+			return node.put("changeLeftOut", "too long to show; the file before is on the node, as `backupFile`");
+		});
+	}
+
+	private static Map<String, Object> undo(Edge edge, ConfigFile file, String before, String after) {
+		Map<String, Object> arguments = new LinkedHashMap<>();
+		arguments.put("edge", edge.label());
+		arguments.put("file", file.getId());
+		arguments.put("content", before);
+		arguments.put("baseHash", ConfigFileStore.hash(after));
+		Map<String, Object> undo = new LinkedHashMap<>();
+		undo.put("tool", FrontcacheAction.SET_CONFIG);
+		undo.put("arguments", arguments);
+		return undo;
+	}
+
 	/** What writing {@code content} would do to the file the edge has now. */
 	static EdgeCall propose(Edge edge, EdgeFacts facts, ConfigFile file, String content) {
+		Proposal proposal = compare(edge, facts, file, ConfigFileStore.normalize(content));
+		return null == proposal.change() ? proposal.current()
+				: EdgeCall.ok(proposal.change()).withBaseHash(ConfigFileStore.hash(proposal.before()));
+	}
+
+	/**
+	 * @param current the read of the file the edge has now
+	 * @param before  that file; empty when there is none
+	 * @param change  what the new one changes; null when the edge did not say what it has
+	 */
+	private record Proposal(EdgeCall current, String before, boolean newFile, ObjectNode change) {
+	}
+
+	private static Proposal compare(Edge edge, EdgeFacts facts, ConfigFile file, String after) {
 		Read read = Read.valueOf(file.name());
 		EdgeCall current = read(edge, read);
 		String before;
@@ -156,10 +226,9 @@ final class RuleFiles {
 			before = "";
 			newFile = true;
 		} else {
-			return current;
+			return new Proposal(current, null, false, null);
 		}
 
-		String after = ConfigFileStore.normalize(content);
 		VisitorTypes types = ConfigFile.GUARD_RULES == file ? types(read(edge, Read.BOTS)) : null;
 		ConfigCheck check = ConfigCheck.of(file, after, types);
 
@@ -192,7 +261,7 @@ final class RuleFiles {
 			answer.put("diff", diff);
 		else
 			answer.put("diffLeftOut", diff.length() / 1024 + " KiB");
-		return EdgeCall.ok(answer).withBaseHash(ConfigFileStore.hash(before));
+		return new Proposal(current, before, newFile, answer);
 	}
 
 	/** The types the edge's rules may name; null - none known - when it did not say. */

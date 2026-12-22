@@ -68,6 +68,15 @@ public class PluginActionsTest {
 	}
 
 	@Test
+	public void anActionNoPluginAnswersIsNotBlamedOnTheNodesRelease() throws IOException {
+		try (FakeNode node = FakeNode.withKey("read", Map.of())) {
+			JsonNode row = Ask.row(node, "plugin-action", Map.of("edge", "e", "action", "shield-status"));
+			assertEquals("unsupported", row.get("outcome").asText());
+			assertEquals("no plugin on this node answers shield-status", row.get("detail").asText());
+		}
+	}
+
+	@Test
 	public void theNodesOwnActionsAreNotReachedThisWay() throws IOException {
 		try (FakeNode node = FakeNode.withKey("read", Map.of())) {
 			for (String action : List.of("invalidate", "put-to-cache", "set-config", "get-bots", "help", "Shield", "a b", ""))

@@ -21,9 +21,11 @@ import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.function.UnaryOperator;
 
 import javax.net.ssl.SSLException;
 
+import org.apache.hc.client5.http.ConnectTimeoutException;
 import org.frontcache.client.CachedKeysPage;
 import org.frontcache.client.FrontCacheClient;
 import org.frontcache.io.ActionResponse;
@@ -44,7 +46,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
  *
  * @param detail   why there is no answer; null when there is
  * @param answer   the node's JSON as it arrived - a typed class would drop what a newer node adds; null unless
- *                 {@code ok}, and when it was too large to be read
+ *                 {@code ok}, and when it was too large to be read. A change that was refused, by the node or here, may
+ *                 have one that says what is wrong with it
  * @param baseHash the SHA-256 of the file the answer holds, as {@code set-config} takes it; null for any other answer
  */
 record EdgeCall(Outcome outcome, String detail, ObjectNode answer, String baseHash) {
@@ -60,6 +63,12 @@ record EdgeCall(Outcome outcome, String detail, ObjectNode answer, String baseHa
 
 	static final long TIMEOUT_MILLIS = FrontCacheClient.CONNECTION_TIMEOUT;
 
+	/** A change rebuilds something before it is answered, and one given up on is one nobody knows the end of. */
+	private static final long CHANGE_TIMEOUT_MILLIS = 30_000;
+
+	private static final String NOT_KNOWN = " - the change was sent, and whether the node made it is not known:"
+			+ " look at what is there now before calling again";
+
 	/** The longest answer read. It is held several times over while it is parsed, in a heap of 64 MB. */
 	private static final int MAX_BYTES = 8 * 1024 * 1024;
 
@@ -72,6 +81,20 @@ record EdgeCall(Outcome outcome, String detail, ObjectNode answer, String baseHa
 
 	static EdgeCall ok(ObjectNode answer) {
 		return new EdgeCall(Outcome.OK, null, answer);
+	}
+
+	/** Not sent, and the answer says what is wrong with it. */
+	static EdgeCall notSent(String reason, ObjectNode answer) {
+		return new EdgeCall(Outcome.NOT_ALLOWED, reason, answer);
+	}
+
+	/** The same call with another answer - what this server adds to it, or keeps from it. */
+	EdgeCall answering(UnaryOperator<ObjectNode> change) {
+		return null == answer ? this : new EdgeCall(outcome, detail, change.apply(answer), baseHash);
+	}
+
+	EdgeCall withDetail(String text) {
+		return new EdgeCall(outcome, text, answer, baseHash);
 	}
 
 	EdgeCall withBaseHash(String hash) {
@@ -95,6 +118,31 @@ record EdgeCall(Outcome outcome, String detail, ObjectNode answer, String baseHa
 		} catch (IOException e) {
 			return silence(edge, e, timeoutMillis);
 		}
+	}
+
+	/**
+	 * A call that changes the node. Unlike a read's, its refusal keeps the node's answer - what is wrong with the file, what
+	 * is there instead - and its silence is no "not done".
+	 */
+	static EdgeCall change(Edge edge, Map<String, String> params) {
+		EdgeCall call;
+		try {
+			FrontCacheClient.RawAnswer raw = edge.client().callRaw(params, CHANGE_TIMEOUT_MILLIS, MAX_BYTES);
+			call = judge(params.get("action"), raw.httpStatus(), raw.body());
+			if (Outcome.REFUSED == call.outcome())
+				return new EdgeCall(call.outcome(), call.detail(), object(raw.body()));
+		} catch (FrontCacheClient.AnswerTooLargeException e) {
+			return tooLarge();
+		} catch (IOException e) {
+			call = silence(edge, e, CHANGE_TIMEOUT_MILLIS);
+			if (neverConnected(e))
+				return call;
+		}
+		return Outcome.UNREACHABLE == call.outcome() ? call.withDetail(call.detail() + NOT_KNOWN) : call;
+	}
+
+	private static boolean neverConnected(IOException e) {
+		return e instanceof ConnectException || e instanceof ConnectTimeoutException || e instanceof UnknownHostException;
 	}
 
 	/** The scrape - an endpoint of its own, whose refusals are HTTP statuses that something in front may answer too. */
@@ -193,6 +241,8 @@ record EdgeCall(Outcome outcome, String detail, ObjectNode answer, String baseHa
 
 	/** Never the exception's own message: it holds the edge's URL, where a tool's result holds its label. */
 	private static String reason(IOException e, long timeoutMillis) {
+		if (e instanceof ConnectTimeoutException)
+			return "no connection within " + TIMEOUT_MILLIS / 1000 + " s";
 		if (e instanceof SocketTimeoutException)
 			return "no answer within " + timeoutMillis / 1000 + " s";
 		if (e instanceof UnknownHostException)

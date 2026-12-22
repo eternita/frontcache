@@ -25,6 +25,7 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.frontcache.io.AccessDeniedActionResponse;
 import org.frontedge.mcp.FakeNode;
@@ -56,7 +57,8 @@ public class NoSecretInASessionTest {
 	@Test
 	public void theKeysAreNowhere() throws Exception {
 		String denied = new ObjectMapper().writeValueAsString(new AccessDeniedActionResponse());
-		try (FakeNode node = FakeNode.withKey("read", Map.of("get-from-cache", STORED)).holding(List.of("https://a/reset?token=" + TOKEN));
+		try (FakeNode node = FakeNode.withKey("all", Map.of("get-from-cache", STORED,
+				"invalidate", "{\"responseStatus\":\"OK\",\"filter\":\"https://a/reset?token=" + TOKEN + "\"}")).holding(List.of("https://a/reset?token=" + TOKEN));
 				FakeNode refusing = new FakeNode(Map.of("get-key-info", denied))) {
 			Path config = folder.newFile("frontedge-mcp.conf").toPath();
 			Files.writeString(config, "edges = [ { label = up, url = \"" + node.url() + "\", apiKey = \"" + EDGE_KEY + "\" }\n"
@@ -65,10 +67,10 @@ public class NoSecretInASessionTest {
 			Files.setPosixFilePermissions(config, PosixFilePermissions.fromString("rw-------"));
 
 			try (McpProcess server = new McpProcess(folder.newFile().toPath(), Map.of("FRONTCACHE_API_KEY", SHARED_KEY),
-					"--config", config.toString())) {
+					"--config", config.toString(), "--allow", "invalidate,config,cache,plugins")) {
 				server.handshake();
 				server.call("get-cached-keys", Map.of("edge", "up"));   // so that the masked key is known
-				for (ToolDefinition tool : ToolCatalog.TOOLS)
+				for (ToolDefinition tool : ToolCatalog.offered(Set.of("invalidate", "config", "cache", "plugins")))
 					for (String edge : List.of("up", "refusing", "down")) {
 						JsonNode result = server.call(tool.name(), arguments(tool, edge));
 						assertTrue(tool.name() + ": " + result, result.has("structuredContent"));
@@ -89,14 +91,17 @@ public class NoSecretInASessionTest {
 		Map<String, Object> arguments = new LinkedHashMap<>();
 		if (tool.inputSchema().get("properties") instanceof Map<?, ?> properties && properties.containsKey("edge"))
 			arguments.put("edge", edge);
-		Map<String, Map<String, Object>> others = Map.of(
-				"guard-lookup", Map.of("requestId", "abc"),
-				"get-plugin-config", Map.of("plugin", "alerts"),
-				"check-config", Map.of("file", "guard-rules", "content", "a | uri~^/a | allow"),
-				"propose-config", Map.of("file", "guard-rules", "content", "a | uri~^/a | allow"),
-				"get-metrics", Map.of("names", List.of("frontcache_")),
-				"get-from-cache", Map.of("key", "https://a/reset?token=…"),
-				"plugin-action", Map.of("action", "some-plugins-action"));
+		Map<String, Map<String, Object>> others = Map.ofEntries(
+				Map.entry("guard-lookup", Map.of("requestId", "abc")),
+				Map.entry("get-plugin-config", Map.of("plugin", "alerts")),
+				Map.entry("reload-plugin-config", Map.of("plugin", "alerts")),
+				Map.entry("check-config", Map.of("file", "guard-rules", "content", "a | uri~^/a | allow")),
+				Map.entry("propose-config", Map.of("file", "guard-rules", "content", "a | uri~^/a | allow")),
+				Map.entry("set-config", Map.of("file", "guard-rules", "content", "a | uri~^/a | allow", "baseHash", "0".repeat(64))),
+				Map.entry("get-metrics", Map.of("names", List.of("frontcache_"))),
+				Map.entry("get-from-cache", Map.of("key", "https://a/reset?token=…")),
+				Map.entry("invalidate", Map.of("filter", "https://a/reset?token=…")),
+				Map.entry("plugin-action", Map.of("action", "some-plugins-action")));
 		arguments.putAll(others.getOrDefault(tool.name(), Map.of()));
 		return arguments;
 	}

@@ -28,10 +28,10 @@ import org.frontcache.io.FrontcacheAction;
 import org.frontedge.mcp.catalog.ToolCatalog;
 import org.frontedge.mcp.catalog.ToolDefinition;
 
-/** What each tool of {@link ToolCatalog#TOOLS} does with its arguments. */
-public final class ReadTools {
+/** What each tool of {@link ToolCatalog#READS} does with its arguments. */
+final class ReadTools {
 
-	private static final String PLUGINS_FILE =
+	static final String PLUGINS_FILE =
 			"a plugin's file may hold a webhook URL or a secret, and this node offers no redacted read of it";
 
 	private static final Pattern METRIC = Pattern.compile("[a-zA-Z_:][a-zA-Z0-9_:]*");
@@ -39,16 +39,12 @@ public final class ReadTools {
 	private final Fleet fleet;
 	private final CachedEntries cache;
 
-	public ReadTools(Fleet fleet, Settings settings) {
+	ReadTools(Fleet fleet, CachedEntries cache) {
 		this.fleet = fleet;
-		cache = new CachedEntries(settings.allowsContent());
+		this.cache = cache;
 	}
 
-	/**
-	 * @return the tool's structured result
-	 * @throws IllegalArgumentException when the arguments ask for nothing this tool can do, saying what it takes
-	 */
-	public Map<String, Object> call(ToolDefinition tool, Map<String, Object> arguments) {
+	Map<String, Object> call(ToolDefinition tool, Map<String, Object> arguments) {
 		if (ToolCatalog.LIST_EDGES == tool)
 			return fleet.listEdges();
 		if (ToolCatalog.CHECK_CONFIG == tool)
@@ -170,7 +166,7 @@ public final class ReadTools {
 	}
 
 	/** The argument, or null when it is absent or blank. */
-	private static String text(Map<String, Object> arguments, String name) {
+	static String text(Map<String, Object> arguments, String name) {
 		Object value = null == arguments ? null : arguments.get(name);
 		return value instanceof String text && !text.isBlank() ? text.trim() : null;
 	}

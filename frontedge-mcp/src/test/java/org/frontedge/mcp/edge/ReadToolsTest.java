@@ -65,7 +65,7 @@ public class ReadToolsTest {
 	@Test
 	public void anEdgeIsNamedByItsLabelOnly() throws IOException {
 		try (FakeNode node = FakeNode.withKey("read", Map.of())) {
-			ReadTools tools = Ask.tools(Ask.edge("us-1", node), Ask.edge("us-2", node));
+			Tools tools = Ask.tools(Ask.edge("us-1", node), Ask.edge("us-2", node));
 			for (String edge : List.of(node.url(), "us-3", "US-1", ""))
 				assertTrue(refused(tools, "get-node-stats", Map.of("edge", edge)).contains("us-1, us-2"));
 			assertTrue(refused(tools, "get-guard-config", Map.of("edge", "all")).contains("one edge"));
@@ -76,7 +76,7 @@ public class ReadToolsTest {
 	@Test
 	public void aLookupIsSentAsTheNodeSpellsIt() throws IOException {
 		try (FakeNode node = FakeNode.withKey("read", Map.of("guard-lookup", "{\"responseStatus\":\"OK\"}"))) {
-			ReadTools tools = Ask.tools(Ask.edge("e", node));
+			Tools tools = Ask.tools(Ask.edge("e", node));
 			Ask.call(tools, "guard-lookup", Map.of("edge", "all", "requestId", "abc", "day", "2026-12-21"));
 			Ask.call(tools, "guard-lookup", Map.of("edge", "e", "address", "203.0.113.7"));
 			assertEquals(List.of(Map.of("action", "guard-lookup", "request-id", "abc", "day", "2026-12-21"),
@@ -105,7 +105,7 @@ public class ReadToolsTest {
 		List<String> held = new ArrayList<>(IntStream.range(0, 250).mapToObj(i -> "https://a/p?id=" + (1000 + i)).toList());
 		held.add("https://a/q");
 		try (FakeNode node = FakeNode.withKey("read", Map.of()).holding(held)) {
-			ReadTools tools = Ask.tools(Ask.edge("e", node), Ask.edge("other", node));
+			Tools tools = Ask.tools(Ask.edge("e", node), Ask.edge("other", node));
 			JsonNode first = Ask.call(tools, "get-cached-keys", Map.of("edge", "e")).at("/edges/0/answer");
 			assertEquals(ToolCatalog.DEFAULT_KEYS, first.get("count").asInt());
 			assertTrue(first.get("more").asBoolean());
@@ -128,7 +128,7 @@ public class ReadToolsTest {
 	public void longKeysMakeAShorterPageAndLoseNone() throws IOException {
 		List<String> held = IntStream.range(0, 1000).mapToObj(i -> "https://a/" + (1000 + i) + "x".repeat(2000)).toList();
 		try (FakeNode node = FakeNode.withKey("read", Map.of()).holding(held)) {
-			ReadTools tools = Ask.tools(Ask.edge("e", node));
+			Tools tools = Ask.tools(Ask.edge("e", node));
 			int seen = 0;
 			Map<String, Object> arguments = Map.of("edge", "e", "limit", 1000);
 			while (true) {
@@ -158,7 +158,7 @@ public class ReadToolsTest {
 		String half = "{\"responseStatus\":\"OK\",\"guardRules\":\"" + "x".repeat(Fleet.MAX_ANSWERS * 2 / 3) + "\"}";
 		String huge = "{\"responseStatus\":\"OK\",\"botRules\":\"" + "x".repeat(Fleet.MAX_ANSWERS) + "\"}";
 		try (FakeNode node = FakeNode.withKey("read", Map.of("get-guard-rules", half, "get-bots", huge))) {
-			ReadTools tools = Ask.tools(Ask.edge("us-1", node), Ask.edge("us-2", node));
+			Tools tools = Ask.tools(Ask.edge("us-1", node), Ask.edge("us-2", node));
 			JsonNode both = Ask.call(tools, "get-guard-rules", Map.of("edge", "all"));
 			assertTrue(both.get("truncated").asBoolean());
 			assertFalse(both.get("complete").asBoolean());
@@ -172,7 +172,7 @@ public class ReadToolsTest {
 		}
 	}
 
-	private static String refused(ReadTools tools, String tool, Map<String, Object> arguments) {
+	private static String refused(Tools tools, String tool, Map<String, Object> arguments) {
 		return assertThrows(IllegalArgumentException.class, () -> Ask.call(tools, tool, arguments)).getMessage();
 	}
 

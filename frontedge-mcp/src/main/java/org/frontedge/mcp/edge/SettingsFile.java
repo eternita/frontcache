@@ -52,7 +52,7 @@ import com.typesafe.config.ConfigValueType;
  *   { label = "us-2", url = "http://10.0.2.5:9080" }          # the key below
  * ]
  * apiKey           = ${?FRONTCACHE_API_KEY}
- * allow            = [ ]                                          # content
+ * allow            = [ ]                                          # invalidate, config, cache, plugins, content
  * require-read-key = false
  * </pre>
  */
@@ -161,7 +161,12 @@ public final class SettingsFile {
 			String key = text(entry, "apiKey");
 			list.add(new Edge(label, new FrontCacheClient(url, null != key ? key : sharedKey)));
 		}
-		return new Settings(list, allow, flag(root, "require-read-key"));
+		boolean requireReadKey = flag(root, "require-read-key");
+		try {
+			return new Settings(list, allow, requireReadKey);
+		} catch (IllegalArgumentException e) {
+			throw refused(root.get("require-read-key"), e.getMessage());
+		}
 	}
 
 	private Set<String> allow(ConfigValue allow, Set<String> asked) {

@@ -8,6 +8,8 @@
 			<pattern>%d{HH:mm:ss.SSS} %-5level %logger{36} - %msg%n</pattern>
 		</encoder>
 	</appender>
+	<!-- every change made, edge by edge -->
+	<logger name="org.frontedge.mcp" level="INFO" />
 	<root level="WARN">
 		<appender-ref ref="STDERR" />
 	</root>

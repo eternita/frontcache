@@ -205,7 +205,9 @@ written through the API: whoever writes the node's `conf/` writes it.
 
 Rebuilds the engine: re-reads `guard-rules.conf`, `bots.conf` and `fallbacks.conf` and the origin HTTP client. It does
 **not** re-read `frontcache.properties` (that takes a restart) nor `dynamic-urls.conf` or `resilience.properties`
-(their own reloads). Before 2.11.0 it took the node down - never call it on an older node. Prefer the specific reload.
+(their own reloads). Before 2.17.0 the standalone node could not
+reach its origin after it until a restart (before 2.11.0 it went down altogether) - never call it on an older node.
+Prefer the specific reload.
 
 ### `invalidate`
 

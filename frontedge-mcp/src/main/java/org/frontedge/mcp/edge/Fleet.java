@@ -19,14 +19,19 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
 
 import org.frontcache.io.FrontcacheAction;
+import org.frontcache.management.ManagementScope;
+import org.frontcache.management.ScopeTable;
 import org.frontedge.mcp.catalog.ToolCatalog;
 import org.frontedge.mcp.catalog.ToolDefinition;
 import org.slf4j.Logger;
@@ -76,6 +81,9 @@ public final class Fleet {
 	private final Settings settings;
 	private final Map<String, Known> known = new ConcurrentHashMap<>();
 
+	/** One change at a time on an edge: the second would be made to a file the first is still replacing. */
+	private final Map<String, Lock> changing = new ConcurrentHashMap<>();
+
 	public Fleet(Settings settings) {
 		edges = settings.edges();
 		this.settings = settings;
@@ -109,7 +117,9 @@ public final class Fleet {
 			EdgeFacts facts = probe.facts();
 			if (null != facts) {
 				row.put("key", facts.key());
-				row.put("enforcedBy", facts.enforcedByNode() ? "node" : "server");
+				row.put("enforcedBy", facts.enforcedByNode(settings.changes()) ? "node" : "server");
+				if (!settings.changes().isEmpty())
+					row.put("mayChange", mayChange(facts));
 				row.put("plugins", facts.plugins());
 				String refusal = refusal(facts);
 				if (null != refusal)
@@ -118,26 +128,85 @@ public final class Fleet {
 			return row;
 		});
 		Map<String, Object> result = envelope(ToolCatalog.LIST_EDGES, rows);
-		result.put("mode", "read-only");
-		result.put("allow", settings.allow());
+		result.put("mode", settings.changes().isEmpty() ? "read-only" : "changes allowed");
+		result.put("allow", settings.allow().stream().sorted().toList());
 		return result;
+	}
+
+	/** The switches that are on and that this edge's key is not known to lack. */
+	private List<String> mayChange(EdgeFacts facts) {
+		return settings.changes().stream().map(ManagementScope::of)
+				// a key with cache may invalidate as well, which is the table's to say
+				.filter(scope -> facts.may(ManagementScope.INVALIDATE == scope
+						? ScopeTable.required(FrontcacheAction.INVALIDATE, null, false)
+						: new ScopeTable.Requirement(null, Set.of(scope), false, true)))
+				.map(ManagementScope::id).toList();
 	}
 
 	/** Asks each edge, at once, and puts the answers side by side. */
 	Map<String, Object> ask(ToolDefinition tool, List<Edge> asked, Question question) {
 		return envelope(tool, together(asked, edge -> {
 			// a key for the scrape alone may not read the node's stats, which is what a probe asks
-			Asked one = ask(edge, ToolCatalog.GET_METRICS == tool, question);
-			EdgeCall answer = one.call();
-			Map<String, Object> row = row(edge, answer, one.facts());
-			if (null != answer.baseHash())
-				row.put("baseHash", answer.baseHash());
-			if (null != answer.answer())
-				row.put(ANSWER, answer.answer());
-			else if (Outcome.OK == answer.outcome())
-				row.put(LEFT_OUT, true);
-			return row;
+			return answered(edge, ask(edge, ToolCatalog.GET_METRICS == tool, question));
 		}));
+	}
+
+	private static Map<String, Object> answered(Edge edge, Asked asked) {
+		EdgeCall answer = asked.call();
+		Map<String, Object> row = row(edge, answer, asked.facts());
+		if (null != answer.baseHash())
+			row.put("baseHash", answer.baseHash());
+		if (null != answer.answer())
+			row.put(ANSWER, answer.answer());
+		else if (Outcome.OK == answer.outcome())
+			row.put(LEFT_OUT, true);
+		return row;
+	}
+
+	/**
+	 * Changes one edge after the other, never two at once, each asked about its key first - now, not as remembered.
+	 * A configuration that silenced one node is not put on the next.
+	 *
+	 * @param needed what the node will ask of the key; also what must be allowed here
+	 */
+	Map<String, Object> change(ToolDefinition tool, List<Edge> asked, ScopeTable.Requirement needed, Question change) {
+		if (!settings.allows(needed))
+			return notSent(tool, asked, "this needs " + scopes(needed) + " allowed, which this server was started without");
+
+		List<Map<String, Object>> rows = new ArrayList<>();
+		String silenced = null;
+		for (Edge edge : asked) {
+			if (null != silenced) {
+				rows.add(row(edge, EdgeCall.notSent(silenced + " did not answer this change: not repeated here until somebody"
+						+ " has looked at it"), null));
+				continue;
+			}
+			Lock lock = changing.computeIfAbsent(edge.label(), label -> new ReentrantLock());
+			lock.lock();
+			try {
+				Probe probe = probe(edge);
+				EdgeFacts facts = probe.facts();
+				// a key that may change the node need not be one that may read it
+				if (Outcome.OK != probe.call().outcome() && Outcome.SCOPE_DENIED != probe.call().outcome() || null == facts) {
+					rows.add(row(edge, probe.call(), facts));
+					continue;
+				}
+				EdgeCall made = facts.may(needed) ? change.ask(edge, facts)
+						: EdgeCall.notSent("key " + facts.keyName() + " lacks " + scopes(needed) + ": the node would refuse it");
+				logger.info("{}: {}: {}", edge.label(), needed.action(), made.outcome().wireName());
+				known.remove(edge.label());
+				if (Outcome.UNREACHABLE == made.outcome() && needed.anyOf().contains(ManagementScope.CONFIG))
+					silenced = edge.label();
+				rows.add(answered(edge, new Asked(made, facts)));
+			} finally {
+				lock.unlock();
+			}
+		}
+		return envelope(tool, rows);
+	}
+
+	private static String scopes(ScopeTable.Requirement needed) {
+		return String.join(" or ", needed.anyOf().stream().map(ManagementScope::id).toList());
 	}
 
 	/** One edge, asked when what it says about this server's key allows it. */
@@ -167,14 +236,19 @@ public final class Fleet {
 		return envelope(tool, asked.stream().map(edge -> row(edge, EdgeCall.notSent(reason), null)).toList());
 	}
 
-	/** One line per edge whose key could change it, for whoever started this server. */
+	/** One line per edge whose key does not fit what is allowed here, for whoever started this server. */
 	public void reportKeys() {
 		together(edges, edge -> {
 			Probe probe = probe(edge);
 			if (null == probe.facts())
 				logger.warn("{}: what the key held for it may do is not known: {}", edge.label(), probe.call().detail());
-			else if (!probe.facts().enforcedByNode())
-				logger.warn("{}: read-only by this server's code alone - {}", edge.label(), probe.facts().couldWrite());
+			else if (!probe.facts().enforcedByNode(settings.changes()))
+				logger.warn("{}: {} by this server's code alone - {}", edge.label(),
+						settings.changes().isEmpty() ? "read-only" : "kept to " + String.join(", ", settings.changes()),
+						probe.facts().couldWrite(settings.changes()));
+			if (null != probe.facts() && !mayChange(probe.facts()).equals(settings.changes()))
+				logger.warn("{}: allowed here are {}, and key {} has only the scopes {}", edge.label(),
+						String.join(", ", settings.changes()), probe.facts().keyName(), String.join(", ", probe.facts().scopes()));
 			return Map.of();
 		});
 	}
@@ -229,9 +303,9 @@ public final class Fleet {
 			}
 			// left out whole: half a rules file reads as a rules file
 			row.remove(ANSWER);
-			row.put("detail", "answered, and left out here: " + size / 1024 + " KiB, where a result holds "
+			row.merge("detail", "answered, and left out here: " + size / 1024 + " KiB, where a result holds "
 					+ MAX_ANSWERS / 1024 + " KiB - " + (size <= MAX_ANSWERS ? "ask this edge alone"
-							: "it has to be read on the node"));
+							: "it has to be read on the node"), (why, leftOut) -> why + "; " + leftOut);
 			row.put(LEFT_OUT, true);
 		}
 		boolean truncated = rows.stream().anyMatch(row -> row.containsKey(LEFT_OUT));
@@ -246,7 +320,7 @@ public final class Fleet {
 		return result;
 	}
 
-	private static int size(Object answer) {
+	static int size(Object answer) {
 		try {
 			return JSON.writeValueAsBytes(answer).length;
 		} catch (JsonProcessingException e) {

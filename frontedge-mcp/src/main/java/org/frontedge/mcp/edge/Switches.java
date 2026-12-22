@@ -19,29 +19,37 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
-/** What an operator may allow this server beyond reading: the scopes of a management key that change a node, and stored bodies. */
+import org.frontcache.management.ManagementScope;
+
+/**
+ * What an operator may allow this server beyond reading: the scopes of a management key that change a node, under their
+ * own names, and stored bodies. None implies another.
+ */
 public final class Switches {
 
 	/** Shows what an origin's pages hold: a cached entry's body, a key's query values. */
 	public static final String CONTENT = "content";
 
-	private static final List<String> KNOWN = List.of("invalidate", "config", "cache", "plugins", CONTENT);
+	/** Every switch that lets a node be changed. */
+	static final List<String> CHANGES = List.of(ManagementScope.INVALIDATE.id(), ManagementScope.CONFIG.id(),
+			ManagementScope.CACHE.id(), ManagementScope.PLUGINS.id());
+
+	/**
+	 * What {@code --allow-write} stands for. Never {@code cache}: emptying a node, and writing files to its disk, are named
+	 * or not offered.
+	 */
+	public static final List<String> WRITE = List.of(ManagementScope.INVALIDATE.id(), ManagementScope.CONFIG.id(),
+			ManagementScope.PLUGINS.id());
 
 	private Switches() {
 	}
 
-	/**
-	 * @throws IllegalArgumentException for a switch nothing is behind: one accepted in silence is one its operator
-	 *                                  believes is on
-	 */
+	/** @throws IllegalArgumentException for one there is not: accepted in silence, its operator believes it is on */
 	public static Set<String> of(Iterable<String> names) {
 		Set<String> allowed = new LinkedHashSet<>();
 		for (String name : names) {
-			if (!KNOWN.contains(name))
-				throw new IllegalArgumentException("what may be allowed is " + String.join(", ", KNOWN));
-			if (!CONTENT.equals(name))
-				throw new IllegalArgumentException("this release changes nothing on a node, no tool is behind '" + name
-						+ "' - only " + CONTENT + " can be allowed");
+			if (!CHANGES.contains(name) && !CONTENT.equals(name))
+				throw new IllegalArgumentException("what may be allowed is " + String.join(", ", CHANGES) + ", " + CONTENT);
 			allowed.add(name);
 		}
 		return allowed;

@@ -86,7 +86,7 @@ public class EdgeCallTest {
 	public void aFanOutKeepsEachEdgesAnswerAndSaysItIsIncomplete() throws IOException {
 		try (FakeNode up = FakeNode.withKey("read", Map.of("get-guard-rules", RULES));
 				FakeNode old = new FakeNode(Map.of("get-node-stats", FakeNode.STATS))) {
-			ReadTools tools = Ask.tools(Ask.edge("up", up), Ask.dead("down"), Ask.edge("old", old));
+			Tools tools = Ask.tools(Ask.edge("up", up), Ask.dead("down"), Ask.edge("old", old));
 			JsonNode result = Ask.call(tools, "get-guard-rules", Map.of("edge", "all"));
 			assertFalse(result.get("complete").asBoolean());
 			assertEquals(List.of("up", "down", "old"), result.get("edges").findValuesAsText("edge"));

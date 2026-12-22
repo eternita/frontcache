@@ -17,6 +17,7 @@ package org.frontedge.mcp.catalog;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * One tool as a client sees it, with no transport and no HTTP: what this package describes can be executed by something
@@ -25,10 +26,17 @@ import java.util.Map;
  * @param action         the management action it mirrors, under the same name; null for a tool of the server's own
  * @param inputSchema    JSON Schema of the arguments
  * @param outputSchema   JSON Schema of the structured result
- * @param readOnly       whether calling it leaves every node as it was
+ * @param switches       the switches any one of which offers it; none for a tool that leaves every node as it was
+ * @param destructive    whether it removes or replaces something - a hint for a client, nothing here rests on it
+ * @param idempotent     whether repeating a call changes nothing more - likewise
  * @param visitorWritten the fields of a result whose text an anonymous visitor chose, as paths into it
  */
 public record ToolDefinition(String name, String action, String title, String description,
-		Map<String, Object> inputSchema, Map<String, Object> outputSchema, boolean readOnly,
-		List<String> visitorWritten) {
+		Map<String, Object> inputSchema, Map<String, Object> outputSchema, Set<String> switches, boolean destructive,
+		boolean idempotent, List<String> visitorWritten) {
+
+	/** Whether calling it leaves every node as it was. */
+	public boolean readOnly() {
+		return switches.isEmpty();
+	}
 }

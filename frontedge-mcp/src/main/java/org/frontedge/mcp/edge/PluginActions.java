@@ -15,9 +15,13 @@
  */
 package org.frontedge.mcp.edge;
 
+import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.IntStream;
 
 import org.frontcache.io.FrontcacheAction;
 import org.frontcache.license.BuildInfo;
@@ -33,9 +37,11 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 
 /**
  * The actions a node's plugins add. No plugin says which of its actions change something; its node does, by the key - so
- * one is called only with a key the node would refuse a change from.
+ * unless changing plugins is allowed, one is called only with a key the node would refuse a change from.
  */
 final class PluginActions {
+
+	private static final Pattern RELEASE = Pattern.compile("(\\d{1,6})\\.(\\d{1,6})\\.(\\d{1,6})(-.*)?");
 
 	private static final Pattern NAME = Pattern.compile("[a-z][a-z0-9-]{0,63}");
 
@@ -64,7 +70,8 @@ final class PluginActions {
 			throw new IllegalArgumentException(action + " is the node's own action, not a plugin's: " + switch (core.kind()) {
 			case READ -> "the tool of that name calls it";
 			case FOLDED -> core.note() + " answers it";
-			case WRITE, NEVER -> "it changes the node, and this server does not call it";
+			case WRITE -> "it changes the node, and only the tool of that name does it, when it is allowed";
+			case NEVER -> "it is not offered: it " + core.note();
 			});
 
 		Map<String, String> sent = new LinkedHashMap<>();
@@ -77,7 +84,38 @@ final class PluginActions {
 
 	static EdgeCall call(Edge edge, EdgeFacts facts, Map<String, String> params) {
 		String refusal = refusal(facts);
-		return null != refusal ? EdgeCall.notSent(refusal) : EdgeCall.send(edge, params);
+		return null != refusal ? EdgeCall.notSent(refusal) : answered(EdgeCall.send(edge, params), params);
+	}
+
+	/** With changes to plugins allowed. What is left to refuse is a call that would change something else. */
+	static EdgeCall change(Edge edge, EdgeFacts facts, Map<String, String> params) {
+		boolean onlyPlugins = facts.enforcedByNode(List.of(ManagementScope.PLUGINS.id()));
+		if (!onlyPlugins && isNewer(facts.release()))
+			return EdgeCall.notSent("this node is newer than this server, or does not say its release, and may have an action of"
+					+ " its own under this name: give this server a key with the scopes read, plugins, or upgrade it");
+		return answered(EdgeCall.change(edge, params), params);
+	}
+
+	private static EdgeCall answered(EdgeCall call, Map<String, String> params) {
+		return Outcome.UNSUPPORTED == call.outcome()
+				? call.withDetail("no plugin on this node answers " + params.get("action")) : call;
+	}
+
+	/** Whether the node's release is one that may have actions this build has never heard of. */
+	static boolean isNewer(String release) {
+		if (null == release)
+			return true;
+		if (EdgeFacts.RELEASE_UNKNOWN.equals(release))
+			return false;
+		int[] node = numbers(release);
+		int[] own = numbers(BuildInfo.current().getVersion());
+		return null == node || null == own || 0 < Arrays.compare(node, own);
+	}
+
+	/** {@code 2.17.0-RC} counts as {@code 2.17.0}; null for what is no release. */
+	private static int[] numbers(String release) {
+		Matcher matcher = RELEASE.matcher(release);
+		return matcher.matches() ? IntStream.rangeClosed(1, 3).map(i -> Integer.parseInt(matcher.group(i))).toArray() : null;
 	}
 
 	/** Why the node might carry out a change this server took for a read, or null when it would not. */

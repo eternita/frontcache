@@ -20,8 +20,11 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import org.frontcache.io.FrontcacheAction;
+import org.frontcache.management.ManagementScope;
 import org.frontcache.management.ScopeTable;
 
 /**
@@ -68,13 +71,13 @@ public final class ToolCatalog {
 			"List the configured edges",
 			"""
 			Every edge this server knows, asked now: its release, the name and scopes of the key held for it, its plugins. \
-			Call it first. `enforcedBy`: `node` - the key cannot write, the node refuses every change; `server` - it could, \
-			and only this server's code keeps it read-only. Every tool answers per edge with an `outcome`: `ok`; \
+			Call it first. `enforcedBy`: `node` - with this key the node itself refuses every change this server does not \
+			offer; `server` - only this server's code does. Every tool answers per edge with an `outcome`: `ok`; \
 			`unreachable` (silence, or not a node's answer - never "nothing there"); `denied` (wrong, expired or missing \
 			key); `scope-denied` (valid key, lacks a scope); `unsupported` (the node does not have the action); `refused` \
 			(the node says why in `detail`); `not-allowed` (this server did not ask). `complete` false: at least one edge \
 			gave no answer, so say nothing about the whole fleet.""",
-			input(properties()), RESULT, true, List.of());
+			input(properties()), RESULT, Set.of(), false, true, List.of());
 
 	public static final ToolDefinition GET_NODE_STATS = read(FrontcacheAction.GET_NODE_STATS,
 			"Node release and health",
@@ -251,19 +254,114 @@ public final class ToolCatalog {
 			Calls an action from list-plugin-actions; its description says what `params` it takes. Only reads go through: it \
 			is sent only where the node would refuse a change made with this server's key, and is `not-allowed` elsewhere.\
 			""" + VISITOR_TEXT,
+			pluginActionInput(), RESULT, "edges[].answer");
+
+	/** {@link #PLUGIN_ACTION} as it is offered under the switch {@code plugins}: it cannot be told whether a call writes. */
+	public static final ToolDefinition PLUGIN_ACTION_CHANGING = new ToolDefinition(PLUGIN_ACTION.name(), null,
+			"Call a plugin's action, one that changes something included",
+			"""
+			Calls an action from list-plugin-actions, whose description says what it does and what `params` it takes. No \
+			plugin tells its reads from its changes: take each for a change unless its description says it only reads, and \
+			ask the person first. `unsupported`: no plugin on the node answers it.""" + VISITOR_TEXT,
+			pluginActionInput(), RESULT, Set.of(ManagementScope.PLUGINS.id()), true, false, PLUGIN_ACTION.visitorWritten());
+
+	private static final String NO_ANSWER =
+			" `unreachable` after a change is not \"nothing happened\": look before calling again.";
+
+	public static final ToolDefinition INVALIDATE = change(FrontcacheAction.INVALIDATE,
+			"Remove entries from the cache", true, true,
+			"""
+			Removes cached entries: the page of exactly that path, and every page the origin tagged with it. `filter` is \
+			text, never a pattern: one with a wildcard removes nothing. `ok` says the node did it, not that anything \
+			matched: get-from-cache before and after tells. No undo; each removed page is fetched from the origin when it \
+			is next asked for. `*` empties a node - a load spike on the origin - and is taken for one edge, under the switch \
+			`cache`. Name the filter and the edges to the person first.""",
+			input(properties(
+					"edge", describe("string", ONE_OR_ALL),
+					"filter", describe("string", "a path with its query, a key as get-cached-keys lists it, or a tag")),
+					"edge", "filter"));
+
+	public static final ToolDefinition SET_CONFIG = change(FrontcacheAction.SET_CONFIG,
+			"Replace a config file and apply it", true, true,
+			"""
+			Writes one config file of one edge and applies it at once. Call propose-config first and show the person what it \
+			answers. `baseHash` is the one it gave: a file changed since is `refused`, never overwritten, and comes back as \
+			`currentContent`. Nothing is sent when a line would be refused. Answer: `enforcing` and `loosening` first, then \
+			`written`, `applied`, `warnings`, `diff`, `backupFile`, and `undo` - the call that puts the previous file back. \
+			A new rule that refuses starts as a dry run (`| dry-run`).""" + NO_ANSWER,
 			input(properties(
 					"edge", describe("string", ONE_EDGE),
-					"action", type("string"),
-					"params", properties("type", "object", "additionalProperties", type("string"))),
-					"edge", "action"),
-			RESULT, "edges[].answer");
+					"file", describe("string", RULE_FILE),
+					"content", describe("string", "the whole new file"),
+					"baseHash", describe("string", "from propose-config, or the read of the file")),
+					"edge", "file", "content", "baseHash"));
 
-	/** Every tool, in the order a client lists them. */
-	public static final List<ToolDefinition> TOOLS = List.of(LIST_EDGES, GET_NODE_STATS, GUARD_LOOKUP, GET_GUARD_RULES,
+	public static final ToolDefinition RELOAD_GUARD_RULES = reload(FrontcacheAction.RELOAD_GUARD_RULES,
+			"guard-rules.conf", "Hit counters restart; a line the parser refuses is skipped.");
+	public static final ToolDefinition RELOAD_BOTS = reload(FrontcacheAction.RELOAD_BOTS, "bots.conf",
+			"Hit counters restart.");
+	public static final ToolDefinition RELOAD_DYNAMIC_URLS = reload(FrontcacheAction.RELOAD_DYNAMIC_URLS,
+			"dynamic-urls.conf", "`patternCount`: how many are in force.");
+	public static final ToolDefinition RELOAD_FALLBACKS = reload(FrontcacheAction.RELOAD_FALLBACKS, "fallbacks.conf", "");
+	public static final ToolDefinition RELOAD_MANAGEMENT_KEYS = reload(FrontcacheAction.RELOAD_MANAGEMENT_KEYS,
+			"management-keys.conf", "A refused file (`errors`) keeps the keys already loaded.");
+
+	public static final ToolDefinition RELOAD_RESILIENCE = change(FrontcacheAction.RELOAD_RESILIENCE,
+			"Re-read resilience.properties", true, false,
+			"""
+			Re-reads conf/resilience.properties and resets every circuit breaker, an open one included. `warnings` say what \
+			could not be applied.""",
+			oneOrAll());
+
+	public static final ToolDefinition RELOAD_PLUGIN_CONFIG = change(FrontcacheAction.RELOAD_PLUGIN_CONFIG,
+			"Re-read a plugin's config file", false, true,
+			"Re-reads the config file of a plugin; one it refuses (`errors`) keeps the plugin on the old one.",
+			input(properties(
+					"edge", describe("string", ONE_OR_ALL),
+					"plugin", describe("string", "the plugin's id, from list-edges")),
+					"edge", "plugin"));
+
+	public static final ToolDefinition RELOAD = change(FrontcacheAction.RELOAD,
+			"Rebuild the whole engine", true, false,
+			"""
+			Rebuilds the engine: guard-rules.conf, bots.conf, fallbacks.conf and the origin connections. Not \
+			frontcache.properties (a restart), dynamic-urls.conf or resilience.properties. Prefer the reload of the one \
+			file. Not sent to a node before 2.17.0, which it would cut off from its origin.""" + NO_ANSWER,
+			oneOrAll());
+
+	public static final ToolDefinition PURGE = change(FrontcacheAction.PURGE,
+			"Remove expired entries", true, true,
+			"Removes the entries that have expired, in the background: it frees space. What is still served stays.",
+			oneEdge());
+
+	public static final ToolDefinition DUMP_KEYS = change(FrontcacheAction.DUMP_KEYS,
+			"Write the cached keys to a file on the node", false, false,
+			"""
+			Writes every cached key to a file on the node, under warmer/ of its home, in the background; `action` of the \
+			answer names it, or says that a dump is already running. To read keys here, use get-cached-keys.""",
+			input(properties(
+					"edge", describe("string", ONE_EDGE),
+					"prefix", describe("string", "only keys starting with it")),
+					"edge"));
+
+	public static final ToolDefinition BACKUP_INDEX = change(FrontcacheAction.BACKUP_INDEX,
+			"Archive the on-disk cache on the node", false, false,
+			"""
+			Writes a zip of the on-disk cache beside it on the node, in the background: it takes disk space there, and \
+			nothing removes it. `action` of the answer says when one is already running.""",
+			oneEdge());
+
+	/** The tools that change no node, in the order a client lists them: what is offered with no switch on. */
+	public static final List<ToolDefinition> READS = List.of(LIST_EDGES, GET_NODE_STATS, GUARD_LOOKUP, GET_GUARD_RULES,
 			GET_GUARD_CONFIG, GET_BOTS, GET_BOTS_CONFIG, CHECK_CONFIG, PROPOSE_CONFIG, GET_METRICS, GET_CACHED_KEYS,
 			GET_FROM_CACHE, GET_CACHE_STATE, LIST_PLUGIN_ACTIONS, PLUGIN_ACTION, GET_DYNAMIC_URLS,
 			GET_DYNAMIC_URLS_CONFIG, GET_FALLBACK_CONFIGS, GET_FALLBACKS_CONFIG, GET_RESILIENCE_CONFIGS,
 			GET_MANAGEMENT_KEYS, GET_PLUGIN_CONFIG);
+
+	/** The tools that change a node, each offered only under one of its switches. */
+	public static final List<ToolDefinition> CHANGES = List.of(PLUGIN_ACTION_CHANGING, INVALIDATE, SET_CONFIG,
+			RELOAD_GUARD_RULES, RELOAD_BOTS, RELOAD_DYNAMIC_URLS, RELOAD_FALLBACKS, RELOAD_RESILIENCE,
+			RELOAD_PLUGIN_CONFIG, RELOAD_MANAGEMENT_KEYS, RELOAD, PURGE, DUMP_KEYS, BACKUP_INDEX);
 
 	/** The decision about each action of the core, by its name. */
 	public static final Map<String, ActionDecision> ACTIONS = decisions();
@@ -271,24 +369,34 @@ public final class ToolCatalog {
 	private ToolCatalog() {
 	}
 
+	/**
+	 * The tools a server started with these switches lists. One that is not offered is absent, not refused: a client's
+	 * model is never shown a change it may not make.
+	 */
+	public static List<ToolDefinition> offered(Set<String> switches) {
+		List<ToolDefinition> changes = CHANGES.stream()
+				.filter(tool -> tool.switches().stream().anyMatch(switches::contains)).toList();
+		Set<String> replaced = changes.stream().map(ToolDefinition::name).collect(Collectors.toSet());
+		List<ToolDefinition> offered = new ArrayList<>(READS);
+		offered.removeIf(read -> replaced.contains(read.name()));
+		offered.addAll(changes);
+		return List.copyOf(offered);
+	}
+
 	@SuppressWarnings("deprecation")   // the pre-2.7 name still is an action
 	private static Map<String, ActionDecision> decisions() {
 		Map<String, ActionDecision> decisions = new LinkedHashMap<>();
-		for (ToolDefinition tool : TOOLS)
+		for (ToolDefinition tool : READS)
 			if (null != tool.action())
 				decide(decisions, tool.action(), ActionKind.READ, null);
+		for (ToolDefinition tool : CHANGES)
+			if (null != tool.action())
+				decide(decisions, tool.action(), ActionKind.WRITE, null);
 
 		decide(decisions, FrontcacheAction.GET_KEY_INFO, ActionKind.FOLDED, "list-edges");
 		decide(decisions, FrontcacheAction.PING, ActionKind.FOLDED, "list-edges");
 		decide(decisions, FrontcacheAction.HELP, ActionKind.FOLDED, "list-plugin-actions");
 		decide(decisions, FrontcacheAction.GET_HYSTRIX_CONFIGS, ActionKind.FOLDED, "get-resilience-configs");
-
-		for (String write : List.of(FrontcacheAction.INVALIDATE, FrontcacheAction.SET_CONFIG,
-				FrontcacheAction.RELOAD_GUARD_RULES, FrontcacheAction.RELOAD_BOTS, FrontcacheAction.RELOAD_DYNAMIC_URLS,
-				FrontcacheAction.RELOAD_RESILIENCE, FrontcacheAction.RELOAD_FALLBACKS,
-				FrontcacheAction.RELOAD_PLUGIN_CONFIG, FrontcacheAction.RELOAD_MANAGEMENT_KEYS, FrontcacheAction.RELOAD,
-				FrontcacheAction.PURGE, FrontcacheAction.DUMP_KEYS, FrontcacheAction.BACKUP_INDEX))
-			decide(decisions, write, ActionKind.WRITE, null);   // no tool yet
 
 		decide(decisions, FrontcacheAction.PUT_TO_CACHE, ActionKind.NEVER,
 				"stores any response under any key: replication's call, and a way to deface a site");
@@ -306,13 +414,33 @@ public final class ToolCatalog {
 			String... visitorWritten) {
 		if (ScopeTable.required(action, null, false).changesState())
 			throw new IllegalStateException(action + " changes the node's state - it is no read");
-		return new ToolDefinition(action, action, title, description, input, RESULT, true, List.of(visitorWritten));
+		return new ToolDefinition(action, action, title, description, input, RESULT, Set.of(), false, true,
+				List.of(visitorWritten));
 	}
 
 	/** A tool of the server's own: it mirrors no single action. */
 	private static ToolDefinition own(String name, String title, String description, Map<String, Object> input,
 			Map<String, Object> output, String... visitorWritten) {
-		return new ToolDefinition(name, null, title, description, input, output, true, List.of(visitorWritten));
+		return new ToolDefinition(name, null, title, description, input, output, Set.of(), false, true,
+				List.of(visitorWritten));
+	}
+
+	/** A tool that mirrors a change. The switches that offer it are the scopes a key needs for it, from the same table. */
+	private static ToolDefinition change(String action, String title, boolean destructive, boolean idempotent,
+			String description, Map<String, Object> input) {
+		ScopeTable.Requirement needed = ScopeTable.required(action, null, false);
+		if (!needed.changesState() || needed.anyOf().isEmpty())
+			throw new IllegalStateException(action + " is no change a named key may make");
+		return new ToolDefinition(action, action, title, description, input, RESULT,
+				needed.anyOf().stream().map(ManagementScope::id).collect(Collectors.toUnmodifiableSet()), destructive,
+				idempotent, List.of());
+	}
+
+	private static ToolDefinition reload(String action, String fileName, String effect) {
+		return change(action, "Re-read " + fileName, false, true,
+				("Re-reads conf/" + fileName + ", after an edit on the node itself: set-config applies what it writes. "
+						+ effect).trim(),
+				oneOrAll());
 	}
 
 	private static ToolDefinition file(String action, String fileName, String field) {
@@ -328,6 +456,14 @@ public final class ToolCatalog {
 			for (String field : List.of("requestId", "method", "host", "path", "userAgent", "tlsFingerprint"))
 				paths.add(entry + "." + field);
 		return paths.toArray(String[]::new);
+	}
+
+	private static Map<String, Object> pluginActionInput() {
+		return input(properties(
+				"edge", describe("string", ONE_EDGE),
+				"action", type("string"),
+				"params", properties("type", "object", "additionalProperties", type("string"))),
+				"edge", "action");
 	}
 
 	private static Map<String, Object> oneEdge() {

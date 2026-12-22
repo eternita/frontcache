@@ -22,6 +22,7 @@ import java.util.Map;
 
 import org.frontcache.management.KeyGrant;
 import org.frontcache.management.ManagementScope;
+import org.frontcache.management.ScopeTable;
 
 import com.fasterxml.jackson.databind.JsonNode;
 
@@ -53,18 +54,37 @@ record EdgeFacts(KeyKind keyKind, String keyName, List<String> scopes, String re
 		}
 	}
 
-	/**
-	 * Whether the node itself refuses every change made with this key. Only a named key that lists no scope but
-	 * {@code read} and {@code metrics} is known to: a scope this release has never heard of may write.
-	 */
+	/** Whether the node itself refuses every change made with this key. */
 	boolean enforcedByNode() {
-		return KeyKind.NAMED == keyKind && scopes.stream().allMatch(scope -> ManagementScope.READ.id().equals(scope)
-				|| ManagementScope.METRICS.id().equals(scope));
+		return enforcedByNode(List.of());
 	}
 
-	/** Why {@link #enforcedByNode} is false and what would make it true, for a person. */
+	/**
+	 * Whether the node itself refuses, for this key, every change but those of these scopes. Only a named key that lists no
+	 * scope but them, {@code read} and {@code metrics} is known to: a scope this release has never heard of may write.
+	 */
+	boolean enforcedByNode(List<String> changes) {
+		return KeyKind.NAMED == keyKind && scopes.stream().allMatch(scope -> ManagementScope.READ.id().equals(scope)
+				|| ManagementScope.METRICS.id().equals(scope) || changes.contains(scope));
+	}
+
+	/** Whether the key may make such a call, as far as is known: a key that lists no scopes is not known to lack one. */
+	boolean may(ScopeTable.Requirement needed) {
+		return KeyKind.NAMED != keyKind || holds(ManagementScope.ALL) || needed.anyOf().stream().anyMatch(this::holds);
+	}
+
+	boolean holds(ManagementScope scope) {
+		return scopes.contains(scope.id());
+	}
+
+	/** Why {@link #enforcedByNode()} is false and what would make it true, for a person. */
 	String couldWrite() {
-		String remedy = "; a named key with the scope read makes the node refuse every change";
+		return couldWrite(List.of());
+	}
+
+	String couldWrite(List<String> changes) {
+		String remedy = changes.isEmpty() ? "; a named key with the scope read makes the node refuse every change"
+				: "; a named key with the scopes read, " + String.join(", ", changes) + " makes the node refuse every other change";
 		return switch (keyKind) {
 		case NAMED -> "key " + keyName + " has the scopes " + String.join(", ", scopes) + remedy;
 		case MASTER -> "the key is the node's front-cache.api-key, which may do everything" + remedy;

@@ -35,13 +35,13 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 /** The installed launcher as a process, driven as a client drives it. Every stdout line must be a JSON-RPC message. */
-final class McpProcess implements AutoCloseable {
+public final class McpProcess implements AutoCloseable {
 
-	static final String INITIALIZE = """
+	public static final String INITIALIZE = """
 			{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},\
 			"clientInfo":{"name":"test","version":"0"}}}""";
-	static final String INITIALIZED = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}";
-	static final String LIST = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}";
+	public static final String INITIALIZED = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}";
+	public static final String LIST = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}";
 
 	private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -50,7 +50,7 @@ final class McpProcess implements AutoCloseable {
 	private final BufferedReader stdout;
 	private final List<String> lines = new ArrayList<>();
 
-	McpProcess(Path stderr, Map<String, String> environment, String... args) throws IOException {
+	public McpProcess(Path stderr, Map<String, String> environment, String... args) throws IOException {
 		this.stderr = stderr;
 		List<String> command = new ArrayList<>(List.of(System.getProperty("frontedge.mcp.launcher")));
 		command.addAll(List.of(args));
@@ -61,18 +61,18 @@ final class McpProcess implements AutoCloseable {
 		stdout = process.inputReader(StandardCharsets.UTF_8);
 	}
 
-	void handshake() throws Exception {
+	public void handshake() throws Exception {
 		assertEquals("frontedge-mcp", ask(INITIALIZE).at("/result/serverInfo/name").asText());
 		send(INITIALIZED);
 	}
 
-	void send(String message) throws IOException {
+	public void send(String message) throws IOException {
 		OutputStream in = process.getOutputStream();
 		in.write((message + "\n").getBytes(StandardCharsets.UTF_8));
 		in.flush();
 	}
 
-	JsonNode ask(String request) throws Exception {
+	public JsonNode ask(String request) throws Exception {
 		send(request);
 		String line = CompletableFuture.supplyAsync(this::readLine).get(20, TimeUnit.SECONDS);
 		assertNotNull("the server ended: " + log(), line);
@@ -82,7 +82,7 @@ final class McpProcess implements AutoCloseable {
 	}
 
 	/** The {@code result} of a tool call; its text block is checked to be the same JSON as the structured one. */
-	JsonNode call(String tool, Map<String, Object> arguments) throws Exception {
+	public JsonNode call(String tool, Map<String, Object> arguments) throws Exception {
 		JsonNode result = ask(JSON.writeValueAsString(Map.of("jsonrpc", "2.0", "id", 3, "method", "tools/call",
 				"params", Map.of("name", tool, "arguments", arguments)))).get("result");
 		if (result.has("structuredContent"))
@@ -99,7 +99,7 @@ final class McpProcess implements AutoCloseable {
 	}
 
 	/** Closes stdin, checks what is left on stdout, and returns the exit status. */
-	int endOfInput() throws Exception {
+	public int endOfInput() throws Exception {
 		try {
 			process.getOutputStream().close();
 		} catch (IOException alreadyEnded) {
@@ -119,11 +119,11 @@ final class McpProcess implements AutoCloseable {
 	}
 
 	/** Everything it wrote to stdout so far. */
-	String output() {
+	public String output() {
 		return String.join("\n", lines);
 	}
 
-	String log() throws IOException {
+	public String log() throws IOException {
 		return Files.readString(stderr);
 	}
 

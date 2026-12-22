@@ -52,7 +52,7 @@ public class ReadOnlyKeyTest {
 	@Test
 	public void aRequiredReadKeyKeepsEveryOtherEdgeFromBeingCalled() throws IOException {
 		try (FakeNode reads = FakeNode.withKey("read", RULES); FakeNode writes = FakeNode.withKey("read,config", RULES)) {
-			ReadTools tools = Ask.tools(
+			Tools tools = Ask.tools(
 					new Settings(List.of(Ask.edge("reads", reads), Ask.edge("writes", writes)), Set.of(), true));
 
 			JsonNode result = Ask.call(tools, "get-guard-rules", Map.of("edge", "all"));
@@ -72,7 +72,7 @@ public class ReadOnlyKeyTest {
 		answers.put("get-node-stats", FakeNode.STATS);
 		answers.put("get-key-info", FakeNode.key("mcp-ops", "read"));
 		try (FakeNode node = new FakeNode(answers)) {
-			ReadTools tools = Ask.tools(Ask.edge("e", node));
+			Tools tools = Ask.tools(Ask.edge("e", node));
 			Ask.call(tools, "get-guard-rules", Map.of("edge", "e"));
 			Ask.call(tools, "get-guard-rules", Map.of("edge", "e"));
 			assertEquals(1, asked(node));

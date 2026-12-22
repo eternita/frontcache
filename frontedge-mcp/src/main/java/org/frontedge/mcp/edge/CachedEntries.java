@@ -25,6 +25,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 import org.frontcache.cache.CacheProcessor;
@@ -123,6 +124,14 @@ final class CachedEntries {
 
 	/** @param key as listed or whole */
 	EdgeCall entry(Edge edge, String key) {
+		return withWhole(edge, key, whole -> {
+			EdgeCall call = EdgeCall.send(edge, Map.of("action", FrontcacheAction.GET_FROM_CACHE, "key", whole));
+			return null == call.answer() ? call : EdgeCall.ok(entry(key, call.answer().path("value")));
+		});
+	}
+
+	/** Calls with the key a shortened one stands for on this edge, or says why it stands for none. */
+	EdgeCall withWhole(Edge edge, String key, Function<String, EdgeCall> call) {
 		String whole = key;
 		if (key.contains("…")) {
 			synchronized (this) {
@@ -135,8 +144,7 @@ final class CachedEntries {
 				return EdgeCall.notSent("several listed keys look like this one, they differ in a masked value:"
 						+ " give the whole key");
 		}
-		EdgeCall call = EdgeCall.send(edge, Map.of("action", FrontcacheAction.GET_FROM_CACHE, "key", whole));
-		return null == call.answer() ? call : EdgeCall.ok(entry(key, call.answer().path("value")));
+		return call.apply(whole);
 	}
 
 	private ObjectNode entry(String key, JsonNode stored) {

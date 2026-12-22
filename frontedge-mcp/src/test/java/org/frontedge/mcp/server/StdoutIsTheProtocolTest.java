@@ -21,6 +21,8 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 import org.frontedge.mcp.FakeNode;
@@ -60,7 +62,7 @@ public class StdoutIsTheProtocolTest {
 		try (McpProcess server = launch(node.url() + " http://127.0.0.1:1")) {
 			server.handshake();
 			JsonNode tools = server.ask(McpProcess.LIST).at("/result/tools");
-			assertEquals(ToolCatalog.TOOLS.stream().map(ToolDefinition::name).toList(), tools.findValuesAsText("name"));
+			assertEquals(ToolCatalog.READS.stream().map(ToolDefinition::name).toList(), tools.findValuesAsText("name"));
 			for (JsonNode tool : tools)
 				assertTrue(tool.get("name").asText(), tool.at("/annotations/readOnlyHint").asBoolean());
 
@@ -78,12 +80,39 @@ public class StdoutIsTheProtocolTest {
 		}
 	}
 
+	/** What may not be called is not there to be called. */
+	@Test
+	public void aChangeIsListedOnlyUnderItsSwitch() throws Exception {
+		assertEquals(List.of(), changesListed());
+		assertEquals(List.of("invalidate"), changesListed("--allow", "invalidate"));
+		List<String> write = changesListed("--allow-write");
+		assertTrue(write.toString(), write.containsAll(List.of("plugin-action", "invalidate", "set-config", "reload")));
+		for (String cache : List.of("purge", "dump-keys", "backup-index"))
+			assertFalse(write.contains(cache));
+	}
+
+	private List<String> changesListed(String... args) throws Exception {
+		try (McpProcess server = launch(node.url(), args)) {
+			server.handshake();
+			List<String> changes = new ArrayList<>();
+			for (JsonNode tool : server.ask(McpProcess.LIST).at("/result/tools"))
+				if (!tool.at("/annotations/readOnlyHint").asBoolean())
+					changes.add(tool.get("name").asText());
+			if (!changes.contains("invalidate"))
+				assertTrue(server.ask("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":"
+						+ "\"invalidate\",\"arguments\":{\"edge\":\"all\",\"filter\":\"/a\"}}}").toString().contains("rror"));
+			assertEquals(0, server.endOfInput());
+			assertEquals(List.of(), node.requests());
+			return changes;
+		}
+	}
+
 	/** A model reads the reason and calls again; an argument ignored is a filter it believes was applied. */
 	@Test
 	public void wrongArgumentsAreAResultThatSaysWhy() throws Exception {
 		try (McpProcess server = launch(node.url())) {
 			server.handshake();
-			for (Map<String, Object> arguments : java.util.List.<Map<String, Object>>of(Map.of("edge", "nowhere"),
+			for (Map<String, Object> arguments : List.<Map<String, Object>>of(Map.of("edge", "nowhere"),
 					Map.of("edge", "all", "adress", "203.0.113.7"), Map.of())) {
 				JsonNode result = server.call("guard-lookup", arguments);
 				assertTrue(arguments + ": " + result, result.path("isError").asBoolean());
@@ -115,8 +144,8 @@ public class StdoutIsTheProtocolTest {
 	@Test
 	public void aRefusedStartSaysWhyOnStderrOnly() throws Exception {
 		refused("entry 1", "ftp://example.com");
-		refused("there is no switch for writes", node.url(), "--allow-write");
-		refused("no tool is behind 'config'", node.url(), "--allow", "content,config");
+		refused("what may be allowed is", node.url(), "--allow", "content,write");
+		refused("the arguments are", node.url(), "--allow-writes");
 		refused("the arguments are", node.url(), "--config");
 		refused("is not a file", node.url(), "--config", folder.getRoot() + "/none.conf");
 	}

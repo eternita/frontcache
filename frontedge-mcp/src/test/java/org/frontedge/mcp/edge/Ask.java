@@ -21,7 +21,6 @@ import java.util.Set;
 
 import org.frontcache.client.FrontCacheClient;
 import org.frontedge.mcp.FakeNode;
-import org.frontedge.mcp.catalog.ToolCatalog;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -42,17 +41,22 @@ final class Ask {
 		return new Edge(label, new FrontCacheClient("http://127.0.0.1:1", "k"));
 	}
 
-	static ReadTools tools(Edge... edges) {
+	static Tools tools(Edge... edges) {
 		return tools(new Settings(List.of(edges), Set.of(), false));
 	}
 
-	static ReadTools tools(Settings settings) {
-		return new ReadTools(new Fleet(settings), settings);
+	static Tools tools(Settings settings) {
+		return new Tools(new Fleet(settings), settings);
 	}
 
-	static JsonNode call(ReadTools tools, String tool, Map<String, Object> arguments) {
-		return JSON.valueToTree(tools.call(ToolCatalog.TOOLS.stream().filter(each -> each.name().equals(tool)).findFirst()
+	static JsonNode call(Tools tools, String tool, Map<String, Object> arguments) {
+		return JSON.valueToTree(tools.call(tools.offered().stream().filter(each -> each.name().equals(tool)).findFirst()
 				.orElseThrow(), arguments));
+	}
+
+	/** One node, with these switches on. */
+	static Tools allowing(FakeNode node, String... switches) {
+		return tools(new Settings(List.of(edge("e", node)), Set.of(switches), false));
 	}
 
 	/** One tool asked of one node: that edge's row. */

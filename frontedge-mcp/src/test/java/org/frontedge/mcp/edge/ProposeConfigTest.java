@@ -91,7 +91,7 @@ public class ProposeConfigTest {
 	@Test
 	public void aCheckAsksNoNodeUnlessOneIsNamed() throws IOException {
 		try (FakeNode node = FakeNode.withKey("read", FILES)) {
-			ReadTools tools = Ask.tools(Ask.edge("e", node), Ask.dead("down"));
+			Tools tools = Ask.tools(Ask.edge("e", node), Ask.dead("down"));
 			Map<String, Object> rule = Map.of("file", "guard-rules", "content", "vip | client-type:custommer | allow");
 			JsonNode alone = Ask.call(tools, "check-config", rule);
 			assertTrue(alone.get("ok").asBoolean());

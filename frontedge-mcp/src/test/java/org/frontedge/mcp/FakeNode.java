@@ -37,6 +37,9 @@ public final class FakeNode implements AutoCloseable {
 	public static final String STATS = "{\"action\":\"get-node-stats\",\"responseStatus\":\"OK\",\"version\":\"2.17.0\","
 			+ "\"aFieldOfANewerNode\":1,\"plugins\":[{\"id\":\"alerts\",\"state\":\"started\"}]}";
 
+	/** As the answer to an action: the node takes the call and the connection ends without one. */
+	public static final String SILENCE = "";
+
 	private final HttpServer server;
 	private final List<Map<String, String>> requests = new CopyOnWriteArrayList<>();
 
@@ -59,6 +62,10 @@ public final class FakeNode implements AutoCloseable {
 				exchange.getResponseHeaders().add(FCHeaders.X_FRONTCACHE_KEYS_COUNT, String.valueOf(page.size()));
 				exchange.getResponseHeaders().add(FCHeaders.X_FRONTCACHE_KEYS_MORE, String.valueOf(page.size() < rest.size()));
 				text = String.join("\n", page) + "\n";
+			}
+			if (SILENCE.equals(text)) {
+				exchange.close();
+				return;
 			}
 			byte[] body = text.getBytes(StandardCharsets.UTF_8);
 			exchange.sendResponseHeaders(200, body.length);

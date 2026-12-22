@@ -79,7 +79,7 @@ public class CachedEntriesTest {
 	public void aKeyIsAskedForAsItWasListed() throws IOException {
 		try (FakeNode node = FakeNode.withKey("read", Map.of("get-from-cache", stored(BODY, "text/html")))
 				.holding(List.of("/a?sid=1", "/b?sid=1", "/b?sid=2"))) {
-			ReadTools tools = Ask.tools(Ask.edge("e", node), Ask.edge("other", node));
+			Tools tools = Ask.tools(Ask.edge("e", node), Ask.edge("other", node));
 			assertEquals("not listed yet", "not-allowed", entry(tools, "e", "/a?sid=…").get("outcome").asText());
 			Ask.call(tools, "get-cached-keys", Map.of("edge", "e"));
 			assertEquals("ok", entry(tools, "e", "/a?sid=…").get("outcome").asText());
@@ -100,7 +100,7 @@ public class CachedEntriesTest {
 		}
 	}
 
-	private static JsonNode entry(ReadTools tools, String edge, String key) {
+	private static JsonNode entry(Tools tools, String edge, String key) {
 		return Ask.call(tools, "get-from-cache", Map.of("edge", edge, "key", key)).at("/edges/0");
 	}
 
@@ -110,7 +110,7 @@ public class CachedEntriesTest {
 		}
 	}
 
-	private static ReadTools contentAllowed(FakeNode node) {
+	private static Tools contentAllowed(FakeNode node) {
 		return Ask.tools(new Settings(List.of(Ask.edge("e", node)), Set.of(Switches.CONTENT), false));
 	}
 

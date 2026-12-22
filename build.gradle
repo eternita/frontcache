@@ -491,7 +491,13 @@ project(':frontcache-agent') {
 project(':frontedge-mcp') {
 	apply plugin: 'application'
 
+	// McpProcess - the installed launcher driven as a client drives it - is a test fixture: frontcache-tests runs it
+	// against the two e2e nodes.
+	apply plugin: 'java-test-fixtures'
+
 	dependencies {
+		testFixturesImplementation 'junit:junit:4.13.2'
+		testFixturesImplementation 'com.fasterxml.jackson.core:jackson-databind:2.22.1'
 		implementation project(':frontcache-core')
 		// FrontCacheClient reaches FCUtils, whose signatures name HttpServletResponse. A node's container brings it
 		// (the core has it as 'provided'); here nobody does, and the client fails to load without it.
