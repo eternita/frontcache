@@ -77,6 +77,15 @@ public class PluginContractTest {
 	}
 
 	@Test
+	public void aConfigWhoseSecretsAreNotNamedFails() {
+		String test = "aConfigSaysWhichOfItsSettingsAreSecrets";
+		assertTrue("its manifest says nothing", failures(BrokenPlugins.LaxConfigContract.class).contains(test));
+		assertTrue(failures(BrokenPlugins.MisspeltSecretContract.class).contains(test));
+		assertTrue(failures(BrokenPlugins.UndeclaredSecretContract.class).contains(test));
+		assertTrue(!failures(BrokenPlugins.DeclaredSecretContract.class).contains(test));
+	}
+
+	@Test
 	public void aKindItDoesNotDeclareFailsEveryTest() {
 		Result result = new JUnitCore().run(BrokenPlugins.UndeclaredEndpointContract.class);
 		assertEquals(result.getRunCount(), result.getFailureCount());

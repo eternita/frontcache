@@ -396,6 +396,42 @@ public class PluginConfigTest {
 		assertEquals(0, Alerts.configures.get());
 	}
 
+	// ---- secrets -------------------------------------------------------------------------------------------------
+
+	private File withSecrets(String dir, String id, String secrets) throws IOException {
+		File root = plugin(dir, id, Lenient.class, id + ".conf");
+		Files.writeString(new File(root, PluginManifest.RESOURCE).toPath(), secrets, java.nio.file.StandardOpenOption.APPEND);
+		return root;
+	}
+
+	@Test
+	public void whatAManifestSaysOfItsSecretsIsReported() throws IOException {
+		install(withSecrets("a", "declares", "secrets = declares.key\n"), withSecrets("b", "has-none", "secrets =\n"),
+				withSecrets("c", "says-nothing", ""), plugin("d", "no-config", Lenient.class, null));
+
+		assertEquals("declared", stats("declares").getSecrets());
+		assertEquals("none", stats("has-none").getSecrets());
+		assertEquals("unknown", stats("says-nothing").getSecrets());
+		assertNull(stats("no-config").getSecrets());
+	}
+
+	/** {@code get-node-stats} is a read: what a file that does not parse is refused with must quote nothing of it. */
+	@Test
+	public void theParsersMessageQuotesNoValue() throws IOException {
+		for (String line : List.of("key = s3cr3t]x", "key = \"s3cr3t\" { x = 1 }", "key = \"s3cr3t\" \"x\" = 1", "key = 1 } s3cr3t",
+				"\"s3cr3t\" }", "key = https://hooks.example/s3cr3t"))
+		{
+			conf.put("lenient.conf", "# lenient\nlenient {\n " + line + "\n}\n");
+			install(plugin("l" + Math.abs(line.hashCode()), "lenient", Lenient.class, "lenient.conf"));
+			FrontcachePlugins.start(null, List::of);
+			PluginStats stats = stats("lenient");
+			assertEquals(line, "refused", stats.getConfigStatus());
+			assertFalse(stats.getConfigErrors() + stats.getReason(), (stats.getConfigErrors() + stats.getReason()).contains("s3cr3t"));
+			assertTrue("still says where", stats.getConfigErrors().get(0).startsWith("conf/lenient.conf: "));
+			FrontcachePlugins.stop(true);
+		}
+	}
+
 	// ---- validation and set-config ------------------------------------------------------------------------------
 
 	@Test
@@ -439,6 +475,12 @@ public class PluginConfigTest {
 			assertTrue(written.isApplied());
 			assertEquals("alerts.threshold = 25\n", Files.readString(new File(confDir, "alerts.conf").toPath()));
 			assertEquals("applied: the plugin runs on it", Integer.valueOf(25), Alerts.threshold);
+
+			SetConfigActionResponse masked = ConfigWriteAction.perform("plugin:alerts",
+					"alerts.threshold = 7\n# url = <fc-redacted>\n", null, true, true);
+			assertEquals("a view is not the file", "ERROR", masked.getResponseStatus());
+			assertTrue(masked.getValidationErrors().get(0), masked.getValidationErrors().get(0).startsWith("line 2 holds a redaction marker"));
+			assertEquals("alerts.threshold = 25\n", Files.readString(new File(confDir, "alerts.conf").toPath()));
 
 			assertEquals("ERROR", ConfigWriteAction.perform("plugin:alerts", "alerts.threshold = 1", null, true, false)
 					.getResponseStatus());

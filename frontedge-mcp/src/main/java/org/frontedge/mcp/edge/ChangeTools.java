@@ -83,7 +83,7 @@ final class ChangeTools {
 		List<Edge> edge = fleet.named(text(arguments, "edge"), false);
 		String file = text(arguments, "file");
 		if (RuleFiles.isPlugins(file))
-			return fleet.notSent(tool, edge, ReadTools.PLUGINS_FILE + ", and what cannot be read is not replaced");
+			return fleet.notSent(tool, edge, ReadTools.PLUGINS_FILE);
 		ConfigFile configFile = RuleFiles.named(file);
 		String content = RuleFiles.content(arguments);
 		String baseHash = text(arguments, "baseHash");

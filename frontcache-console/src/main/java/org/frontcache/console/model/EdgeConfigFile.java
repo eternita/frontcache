@@ -15,6 +15,8 @@
  */
 package org.frontcache.console.model;
 
+import java.util.List;
+
 /**
  * One edge's copy of one config file, for a Configs screen.
  *
@@ -60,11 +62,36 @@ public class EdgeConfigFile {
 	 */
 	private final boolean available;
 
+	/**
+	 * The settings {@link #content} is shown without, as paths; null when it is the file itself (2.17.0). A masked view
+	 * is never edited: saved, it would replace every secret with the marker, and the node refuses it.
+	 */
+	private final List<String> masked;
+
+	/** Why the edge would not show the file, which it has; null otherwise. */
+	private final String refusal;
+
 	public EdgeConfigFile(String name, String url, String content, boolean available) {
+		this(name, url, content, available, null, null);
+	}
+
+	private EdgeConfigFile(String name, String url, String content, boolean available, List<String> masked, String refusal) {
 		this.name = name;
 		this.url = url;
 		this.content = content;
 		this.available = available;
+		this.masked = masked;
+		this.refusal = refusal;
+	}
+
+	/** The file with its secrets masked. */
+	public static EdgeConfigFile masked(String name, String url, String content, List<String> masked) {
+		return new EdgeConfigFile(name, url, content, true, (null == masked) ? List.of() : List.copyOf(masked), null);
+	}
+
+	/** An edge that has the file and does not show it. */
+	public static EdgeConfigFile refused(String name, String url, String refusal) {
+		return new EdgeConfigFile(name, url, null, true, null, refusal);
 	}
 
 	/** A tab for an edge that did not answer, so it is visible as unreachable rather than absent. */
@@ -86,6 +113,19 @@ public class EdgeConfigFile {
 
 	public boolean isAvailable() {
 		return available;
+	}
+
+	public boolean isRedacted() {
+		return null != masked;
+	}
+
+	/** What was masked outside comments; empty when nothing was, or the content is the file itself. */
+	public List<String> getMasked() {
+		return (null == masked) ? List.of() : masked;
+	}
+
+	public String getRefusal() {
+		return refusal;
 	}
 
 }

@@ -169,6 +169,22 @@ public class ConfigWriteActionTest {
 			assertNotNull(ConfigFile.byId(accepted.getId()));
 	}
 
+	/** A masked view written back would replace every credential with the marker - for every file, in any place of it. */
+	@Test
+	public void aMaskedViewIsNeverWritten() throws Exception
+	{
+		for (ConfigFile file : ConfigFile.values())
+			for (String line : new String[] { "# was <fc-redacted>", "x | header:X-Auth~<fc-redacted> | bot", "a=<fc-redacted>" })
+			{
+				SetConfigActionResponse response = write(file.getId(), "# ours\n" + line + "\n");
+				assertEquals(ActionResponse.RESPONSE_STATUS_ERROR, response.getResponseStatus());
+				assertEquals(1, response.getValidationErrors().size());
+				assertTrue(response.getValidationErrors().get(0).startsWith("line 2 holds a redaction marker"));
+				assertFalse(new File(confDir, file.getFileName()).exists());
+			}
+		assertTrue(applied.isEmpty());
+	}
+
 	@Test
 	public void missingContentIsRefused()
 	{

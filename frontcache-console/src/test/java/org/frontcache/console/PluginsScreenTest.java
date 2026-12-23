@@ -152,7 +152,7 @@ public class PluginsScreenTest {
 			 {"id":"geoip","name":"GeoIP","version":"1.2.0","vendor":"Geo Inc","license":"MIT","pluginApi":1,
 			  "kinds":["decide"],"requestPath":true,"state":"started","source":"dropped-in","directory":"plugins/geoip",
 			  "jars":["geoip-1.2.0.jar 0123abcd"],"pinned":true,"predicates":["country"],
-			  "config":"geoip.conf","configStatus":"ok",
+			  "config":"geoip.conf","configStatus":"ok","secrets":"unknown",
 			  "decideState":"over-budget","decideReason":"p99 2400 us over the 1000 us budget",
 			  "decideBudgetMicros":1000,"decideP99Micros":2400.5,"decideCalls":98765,"decideErrors":4,
 			  "decideSwitchedOff":2,"decideRetryAt":1763100060000},
@@ -169,6 +169,15 @@ public class PluginsScreenTest {
 
 		current = new Node(Map.of(
 				"get-node-stats", NODE_STATS,
+				"get-plugin-config:alerts", """
+						{"action":"get-plugin-config","responseStatus":"OK","file":"alerts.conf","redacted":false,
+						 "pluginConfig":"alerts.key = the-file-itself"}""",
+				"get-plugin-config:geoip", """
+						{"action":"get-plugin-config","responseStatus":"OK","file":"geoip.conf","redacted":true,
+						 "masked":["geoip.key","geoip.<b>"],"pluginConfig":"geoip.key = \\"<fc-redacted>\\""}""",
+				"get-plugin-config:broken", """
+						{"action":"get-plugin-config","responseStatus":"ERROR","file":"broken.conf",
+						 "errorDescription":"this file cannot be shown masked: <i>why</i>"}""",
 				"reload-plugin-config:alerts", """
 						{"action":"reload-plugin-config","responseStatus":"OK","plugin":"alerts","file":"alerts.conf",
 						 "applied":true,"state":"started"}""",
@@ -294,6 +303,7 @@ public class PluginsScreenTest {
 		// one that failed on its config
 		assertTrue(page.contains("rules[0]: unknown key &#039;treshold&#039;"));
 		assertTrue(page.contains("fc-config-status\">refused"));
+		assertEquals("only of the one that says nothing of its secrets", 1, count(page, "fc-config-secrets"));
 		// the config's last read
 		assertTrue(page.contains("accepted 2025-11-14 06:00:00 UTC"));
 	}
@@ -325,6 +335,32 @@ public class PluginsScreenTest {
 		assertTrue(page.contains("name=\"plugin\" value=\"broken\""));
 		assertEquals("the Plugins tab is in the main menu, highlighted", 1,
 				count(page, "href=\"plugins\" class=\"active-top\""));
+	}
+
+	// ---- a plugin's file (2.17.0) ----------------------------------------------------------------------------
+
+	@Test
+	public void theFileIsEditedAndAMaskedViewOfItIsNot() throws Exception {
+		String file = get("/plugin-configs?plugin=alerts").body();
+		assertTrue(file.contains("alerts.key = the-file-itself"));
+		assertEquals(1, count(file, "class=\"btn btn-success btn-sm fc-config-save\""));
+		assertFalse(file.contains("data-fc-masked"));
+
+		HttpResponse<String> response = get("/plugin-configs?plugin=geoip");
+		assertEquals(response.body(), 200, response.statusCode());
+		String view = response.body();
+		assertTrue(view.contains("Secrets are masked"));
+		assertTrue(view.contains("<code>geoip.key</code>, <code>geoip.&lt;b&gt;</code>"));
+		assertTrue(view.contains("geoip.key = &#034;&lt;fc-redacted&gt;&#034;"));
+		assertTrue("Edit never unlocks it", view.contains("data-fc-masked=\"true\""));
+		assertEquals("nothing saves it", 0, count(view, "btn-success btn-sm fc-config-save"));
+	}
+
+	@Test
+	public void aFileTheNodeDoesNotShowSaysWhy() throws Exception {
+		String page = get("/plugin-configs?plugin=broken").body();
+		assertTrue(page.contains("this file cannot be shown masked: &lt;i&gt;why&lt;/i&gt;"));
+		assertEquals(0, count(page, "<textarea"));
 	}
 
 	// ---- the reload -----------------------------------------------------------------------------------------

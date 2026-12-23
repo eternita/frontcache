@@ -123,6 +123,47 @@ public class PluginManifestTest {
 	}
 
 	@Test
+	public void silenceAboutSecretsIsNotNone() throws IOException {
+		String config = VALID + "config = alerts.conf\n";
+		assertEquals(PluginManifest.Secrets.UNKNOWN, PluginManifest.parse(props(config), "test").secrets());
+
+		for (String none : new String[] { "secrets =\n", "secrets\n", "secrets =   \n" })
+		{
+			PluginManifest m = PluginManifest.parse(props(config + none), "test");
+			assertEquals(PluginManifest.Secrets.NONE, m.secrets());
+			assertTrue(m.secretPaths().isEmpty());
+			assertTrue("a known key", m.warnings().isEmpty());
+		}
+
+		PluginManifest m = PluginManifest.parse(props(config + "secrets = alerts.sinks.*.url, alerts.key\n"), "test");
+		assertEquals(PluginManifest.Secrets.DECLARED, m.secrets());
+		assertEquals("[alerts.sinks.*.url, alerts.key]", m.secretPaths().toString());
+		assertTrue(m.secretPaths().get(0).matches(java.util.List.of("alerts", "sinks", "ops.slack", "url")));
+		assertFalse("one segment, not any number", m.secretPaths().get(0).matches(java.util.List.of("alerts", "sinks", "a", "b", "url")));
+		assertFalse(m.secretPaths().get(0).matches(java.util.List.of("alerts", "sinks", "url")));
+	}
+
+	@Test
+	public void aSecretThatIsNoPathIsRefusedWithTheManifest() throws IOException {
+		for (String bad : new String[] { "alerts.**.url", "alerts..url", ".url", "url.", "alerts.sinks.[a-z]+", "a b", ",",
+				"alerts.sin*.url" })
+		{
+			try {
+				PluginManifest.parse(props(VALID + "config = alerts.conf\nsecrets = " + bad + "\n"), "test");
+				fail(bad + " refused");
+			} catch (IllegalArgumentException e) {
+				assertTrue(e.getMessage(), e.getMessage().contains("'secrets'"));
+			}
+		}
+		try {
+			PluginManifest.parse(props(VALID + "secrets = alerts.key\n"), "test");
+			fail("refused");
+		} catch (IllegalArgumentException e) {
+			assertTrue(e.getMessage(), e.getMessage().contains("'secrets' needs 'config'"));
+		}
+	}
+
+	@Test
 	public void requestPathKindsAreBadged() throws IOException {
 		assertTrue(PluginManifest.parse(props(VALID.replace("observe, manage", "decide")), "test").isRequestPath());
 		assertTrue(PluginKind.DECIDE.isRequestPath());

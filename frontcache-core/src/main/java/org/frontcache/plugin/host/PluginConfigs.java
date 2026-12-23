@@ -21,9 +21,12 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.frontcache.FCConfig;
 import org.frontcache.io.ConfigFile;
+import org.frontcache.io.ConfigRedaction;
 import org.frontcache.plugin.PluginConfigException;
 
 import com.typesafe.config.Config;
@@ -68,9 +71,11 @@ final class PluginConfigs {
 	/**
 	 * Reads, parses and resolves {@code conf/<fileName>}; an absent file is an empty config.
 	 *
+	 * @param mayHoldSecrets the reason for a refusal must quote nothing of the file: {@code get-node-stats} and
+	 *                       {@code ConfigReloaded} carry it to whoever may only read. The parser's own does quote
 	 * @throws PluginConfigException when it does not parse or a required substitution is unset
 	 */
-	static Read read(String fileName) throws PluginConfigException {
+	static Read read(String fileName, boolean mayHoldSecrets) throws PluginConfigException {
 		String content;
 		try {
 			content = source.apply(fileName);
@@ -79,7 +84,11 @@ final class PluginConfigs {
 		}
 		if (null == content)
 			return new Read(ConfigFactory.empty("conf/" + fileName + " (absent)"), true);
-		return new Read(parse(fileName, content), false);
+		try {
+			return new Read(resolved(fileName, content), false);
+		} catch (ConfigException e) {
+			throw new PluginConfigException(List.of(mayHoldSecrets ? withoutValues(e, content) : e.getMessage()));
+		}
 	}
 
 	/**
@@ -89,16 +98,38 @@ final class PluginConfigs {
 	 */
 	static Config parse(String fileName, String content) throws PluginConfigException {
 		try {
-			return ConfigFactory.parseString(content, ConfigParseOptions.defaults()
-							.setSyntax(ConfigSyntax.CONF)
-							.setOriginDescription("conf/" + fileName)
-							.setAllowMissing(false))
-					.resolve(ConfigResolveOptions.defaults());
+			return resolved(fileName, content);
 		} catch (ConfigException e) {
 			List<String> reasons = new ArrayList<>();
 			reasons.add(e.getMessage());
 			throw new PluginConfigException(reasons);
 		}
+	}
+
+	private static Config resolved(String fileName, String content) {
+		return ConfigFactory.parseString(content, ConfigParseOptions.defaults()
+						.setSyntax(ConfigSyntax.CONF)
+						.setOriginDescription("conf/" + fileName)
+						.setAllowMissing(false))
+				.resolve(ConfigResolveOptions.defaults());
+	}
+
+	/** A word of a parser's message, as long as a credential's piece may be told from punctuation. */
+	private static final Pattern WORD = Pattern.compile("[^\\s'\"(){}\\[\\],]{4,}");
+
+	/**
+	 * The parser's message without what it quotes of the file: every word of it that is on the line it is about. The
+	 * name of an unset {@code ${VARIABLE}} stays - it is what the operator has to set, and no value.
+	 */
+	static String withoutValues(ConfigException e, String content) {
+		String message = String.valueOf(e.getMessage());
+		if (e instanceof ConfigException.UnresolvedSubstitution)
+			return message;
+		String[] lines = content.split("\n", -1);
+		int line = (null == e.origin()) ? -1 : e.origin().lineNumber();
+		String about = (0 < line && line <= lines.length) ? lines[line - 1] : content;
+		return WORD.matcher(message).replaceAll(word -> Matcher.quoteReplacement(
+				about.contains(word.group()) ? ConfigRedaction.MARKER : word.group()));
 	}
 
 	private static String fromFCConfig(String fileName) {

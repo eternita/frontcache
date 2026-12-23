@@ -76,7 +76,8 @@ var FcConfigEditor = (function () {
 			var textarea = textareaOf(panel);
 			var buttons = buttonsOf(panel);
 
-			if (textarea) {
+			// a view without the file's secrets is not the file: it is never unlocked, and the node refuses it
+			if (textarea && !textarea.hasAttribute("data-fc-masked")) {
 				// Every tab becomes editable, not only the active one: the panels all live in the DOM,
 				// so switching tabs mid-edit must not silently drop what was typed in the one left
 				// behind. Each panel's own form posts only its own textarea, to its own edge.
@@ -95,7 +96,7 @@ var FcConfigEditor = (function () {
 
 		if (on) {
 			var textarea = textareaOf(activePanel());
-			if (textarea) {
+			if (textarea && !textarea.hasAttribute("data-fc-masked")) {
 				textarea.focus();
 			}
 		}

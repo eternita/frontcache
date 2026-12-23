@@ -54,7 +54,9 @@ public final class FakeNode implements AutoCloseable {
 		server.createContext("/frontcache-io", exchange -> {
 			Map<String, String> params = params(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
 			requests.add(params);
-			String text = answers.getOrDefault(params.get("action"), PING);
+			// a node that knows the masked view has an answer of its own for it, "<action> redacted"
+			String text = answers.getOrDefault(params.get("action") + ("true".equals(params.get("redacted")) ? " redacted" : ""),
+					answers.getOrDefault(params.get("action"), PING));
 			if (null != keys && "get-cached-keys".equals(params.get("action"))) {
 				List<String> rest = keys.stream().filter(key -> null == params.get("after")
 						|| 0 < key.compareTo(params.get("after"))).toList();

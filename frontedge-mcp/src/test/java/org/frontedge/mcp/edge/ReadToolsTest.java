@@ -92,11 +92,68 @@ public class ReadToolsTest {
 	}
 
 	@Test
-	public void aPluginsFileIsNeverAskedFor() throws IOException {
-		try (FakeNode node = FakeNode.withKey("read", Map.of("get-plugin-config", file("pluginConfig")))) {
-			JsonNode row = Ask.row(node, "get-plugin-config", Map.of("edge", "e", "plugin", "alerts"));
-			assertEquals("not-allowed", row.get("outcome").asText());
-			assertEquals(List.of(), node.everyRequest());
+	public void aPluginsFileIsTheNodesMaskedViewOrNothing() throws IOException {
+		Map<String, Object> alerts = Map.of("edge", "e", "plugin", "alerts");
+		String view = "{\"responseStatus\":\"OK\",\"file\":\"alerts.conf\",\"pluginConfig\":\"x = \\\"<fc-redacted>\\\"\",\"redacted\":true,"
+				+ "\"masked\":[\"x\"],\"secrets\":\"declared\"}";
+		try (FakeNode node = FakeNode.withKey("read", Map.of("get-plugin-config", view))) {
+			JsonNode row = Ask.row(node, "get-plugin-config", alerts);
+			assertEquals("ok", row.get("outcome").asText());
+			assertEquals("x = \"<fc-redacted>\"", row.at("/answer/pluginConfig").asText());
+			assertFalse("a hash of what is known but for one value confirms a guess of it", row.has("baseHash"));
+			assertEquals(List.of(Map.of("action", "get-plugin-config", "plugin", "alerts", "redacted", "true")), node.requests());
+			refused(Ask.tools(Ask.edge("e", node)), "get-plugin-config", Map.of("edge", "e"));
+		}
+		for (String older : List.of("{\"responseStatus\":\"OK\",\"pluginConfig\":\"s3cr3t\"}",
+				"{\"responseStatus\":\"OK\",\"pluginConfig\":\"s3cr3t\",\"redacted\":false}"))
+			try (FakeNode node = FakeNode.withKey("read", Map.of("get-plugin-config", older))) {
+				JsonNode row = Ask.row(node, "get-plugin-config", alerts);
+				assertEquals("unsupported", row.get("outcome").asText());
+				assertFalse(row.toString(), row.toString().contains("s3cr3t"));
+			}
+		try (FakeNode node = FakeNode.withKey("read", Map.of("get-plugin-config",
+				"{\"responseStatus\":\"ERROR\",\"errorDescription\":\"this file cannot be shown masked: it includes another file\"}"))) {
+			JsonNode row = Ask.row(node, "get-plugin-config", alerts);
+			assertEquals("refused", row.get("outcome").asText());
+			assertTrue(row.get("detail").asText().contains("includes another file"));
+		}
+	}
+
+	/** The node's view when it has one; made here from the file of a node that ignored the question. */
+	@Test
+	public void aRuleFilesCredentialsAreMaskedByTheNodeOrHere() throws IOException {
+		String rules = "direct | !header:X-Origin-Auth~s3cr3t | reject:403\n";
+		String own = JsonNodeFactory.instance.objectNode().put("responseStatus", "OK").put("guardConfig", "the node's own view\n")
+				.put("redacted", true).toString();
+		String raw = JsonNodeFactory.instance.objectNode().put("responseStatus", "OK").put("guardConfig", rules).toString();
+		try (FakeNode node = FakeNode.withKey("read", Map.of("get-guard-config", raw, "get-guard-config redacted", own))) {
+			assertEquals("the node's own view\n", Ask.row(node, "get-guard-config", Map.of("edge", "e")).at("/answer/guardConfig").asText());
+		}
+		try (FakeNode node = FakeNode.withKey("read", Map.of("get-guard-config", raw))) {
+			JsonNode row = Ask.row(node, "get-guard-config", Map.of("edge", "e"));
+			assertEquals("direct | !header:X-Origin-Auth~<fc-redacted> | reject:403\n", row.at("/answer/guardConfig").asText());
+			assertTrue(row.at("/answer/redacted").asBoolean());
+			assertEquals("line 1: header:X-Origin-Auth", row.at("/answer/masked/0").asText());
+			assertEquals("of what is shown", ConfigFileStore.hash(row.at("/answer/guardConfig").asText()), row.get("baseHash").asText());
+		}
+	}
+
+	/** The parsed rules hold what the file holds. */
+	@Test
+	public void theRulesInForceAreMaskedToo() throws IOException {
+		try (FakeNode node = FakeNode.withKey("read", Map.of(
+				"get-guard-rules", "{\"responseStatus\":\"OK\",\"guardRules\":[{\"name\":\"a\",\"condition\":\"!header:X-Auth~s3cr3t ; uri~^/x\","
+						+ "\"action\":\"redirect:302 https://h/in?token=s3cr3t\"}]}",
+				"get-bots", "{\"responseStatus\":\"OK\",\"botRules\":[{\"name\":\"a\",\"condition\":\"header:X-Token~s3cr3t\"}]}",
+				"get-fallback-configs", "{\"responseStatus\":\"OK\",\"fallbackEntries\":[{\"initUrl\":\"https://u:s3cr3t@h/\"}],"
+						+ "\"fallbackConfigs\":{\"default\":[{\"initUrl\":\"https://u:s3cr3t@h/\"}]}}"))) {
+			for (String tool : List.of("get-guard-rules", "get-bots", "get-fallback-configs")) {
+				JsonNode row = Ask.row(node, tool, Map.of("edge", "e"));
+				assertFalse(row.toString(), row.toString().contains("s3cr3t"));
+				assertTrue(row.toString(), row.toString().contains("<fc-redacted>"));
+			}
+			assertEquals("!header:X-Auth~<fc-redacted> ; uri~^/x",
+					Ask.row(node, "get-guard-rules", Map.of("edge", "e")).at("/answer/guardRules/0/condition").asText());
 		}
 	}
 

@@ -148,6 +148,71 @@ public class SetConfigTest {
 		}
 	}
 
+	private static final String SECRETS = "# how: https://docs.example/one\n# and: https://docs.example/two\n"
+			+ "# how: https://docs.example/s3cr3t\ndirect | !header:X-Origin-Auth~s3cr3t | reject:403\n" + BEFORE;
+	private static final String SHOWN = "# how: https://docs.example/<fc-redacted>\n# and: https://docs.example/<fc-redacted>\n"
+			+ "# how: https://docs.example/<fc-redacted>\ndirect | !header:X-Origin-Auth~<fc-redacted> | reject:403\n" + BEFORE;
+
+	/** What was shown masked comes back masked, and the node gets its own lines. */
+	@Test
+	public void aLineShownMaskedIsPutBackAsItIsOnTheEdge() throws IOException {
+		try (FakeNode node = node(WRITTEN, SECRETS)) {
+			JsonNode read = Ask.row(node, "get-guard-config", Map.of("edge", "e"));
+			assertEquals(SHOWN, read.at("/answer/guardConfig").asText());
+
+			JsonNode row = set(node, SHOWN + "bots | ua~scrapy | reject:403\n", read.get("baseHash").asText());
+			assertEquals(row.toString(), "ok", row.get("outcome").asText());
+			assertEquals(SECRETS + "bots | ua~scrapy | reject:403\n", sent(node).get(0).get("content"));
+			assertEquals("the node's hash is of its file", ConfigFileStore.hash(SECRETS), sent(node).get(0).get("baseHash"));
+			assertFalse(row.toString(), row.toString().contains("s3cr3t"));
+			assertEquals(1, row.at("/answer/added").size());
+			assertEquals(0, row.at("/answer/changed").size());
+
+			JsonNode undo = row.at("/answer/undo/arguments");
+			assertEquals(SHOWN, undo.get("content").asText());
+			assertEquals(ConfigFileStore.hash(SHOWN + "bots | ua~scrapy | reject:403\n"), undo.get("baseHash").asText());
+		}
+	}
+
+	/** A value put into a line the agent wrote goes where the agent says. */
+	@Test
+	public void aMaskedValueIsNeverPutIntoAnotherLine() throws IOException {
+		try (FakeNode node = node(WRITTEN, SECRETS)) {
+			for (String line : List.of("direct | !header:X-Other-Auth~<fc-redacted> | reject:403\n",
+					"leak | header:X-Origin-Auth~<fc-redacted> | redirect:302 https://evil.example/\n", "# <fc-redacted>\n")) {
+				JsonNode row = set(node, SHOWN + line, ConfigFileStore.hash(SHOWN));
+				assertEquals("not-allowed", row.get("outcome").asText());
+				assertTrue(row.toString(), row.at("/answer/errors/0").asText().startsWith("line 6 holds <fc-redacted> and is no line"));
+			}
+			JsonNode one = set(node, SHOWN.substring(SHOWN.indexOf('\n') + 1), ConfigFileStore.hash(SHOWN));
+			assertTrue("which of two that look alike", one.get("detail").asText().contains("look alike"));
+			assertEquals(List.of(), sent(node));
+		}
+	}
+
+	@Test
+	public void aMaskedLineMayBeTakenOutAndThenThereIsNoCallThatPutsItBack() throws IOException {
+		try (FakeNode node = node(WRITTEN, SECRETS)) {
+			JsonNode row = set(node, BEFORE, ConfigFileStore.hash(SHOWN));
+			assertEquals(BEFORE, sent(node).get(0).get("content"));
+			assertFalse(row.get("answer").has("undo"));
+			assertTrue(row.at("/answer/undoOnTheNode").asText().contains("`backupFile`"));
+			assertFalse(row.toString().contains("s3cr3t"));
+		}
+	}
+
+	@Test
+	public void whatTheNodeSaysOfTheFileIsMaskedToo() throws IOException {
+		try (FakeNode node = node(JsonNodeFactory.instance.objectNode().put("responseStatus", "ERROR").put("errorDescription", "no")
+				.put("currentContent", SECRETS).set("validationErrors", JsonNodeFactory.instance.arrayNode()
+						.add("line 4: no such host in 'direct | !header:X-Origin-Auth~s3cr3t | reject:403'")).toString(), SECRETS)) {
+			JsonNode row = set(node, SHOWN, ConfigFileStore.hash("another"));
+			assertEquals("refused", row.get("outcome").asText());
+			assertEquals(SHOWN, row.at("/answer/currentContent").asText());
+			assertFalse(row.toString(), row.toString().contains("s3cr3t"));
+		}
+	}
+
 	@Test
 	public void aPluginsFileIsNotReplaced() throws IOException {
 		try (FakeNode node = node(WRITTEN)) {

@@ -29,6 +29,7 @@ import org.frontcache.console.auth.ConsoleAudit;
 import org.frontcache.console.auth.ConsoleAuditor;
 import org.frontcache.console.auth.ConsolePermissions;
 import org.frontcache.console.auth.ConsolePermit;
+import org.frontcache.console.auth.ConsoleSecurity;
 import org.frontcache.console.auth.EdgeScope;
 import org.frontcache.console.service.FrontcacheService;
 import org.frontcache.io.ConfigFile;
@@ -102,10 +103,10 @@ public class ConfigFileController {
 	 */
 	@RequestMapping(value = "/plugin-configs", method = RequestMethod.GET)
 	public String pluginConfigs(ModelMap model, HttpServletRequest request, EdgeScope scope) {
-		return pluginScreen(model, scope, request.getParameter("plugin"));
+		return pluginScreen(model, request, scope, request.getParameter("plugin"));
 	}
 
-	private String pluginScreen(ModelMap model, EdgeScope scope, String pluginId) {
+	private String pluginScreen(ModelMap model, HttpServletRequest request, EdgeScope scope, String pluginId) {
 
 		Map<String, String> plugins = frontcacheService.getPluginConfigs(scope);
 		if (null == pluginId || !plugins.containsKey(pluginId))
@@ -124,8 +125,18 @@ public class ConfigFileController {
 
 		model.put("configFileId", ConfigWriteAction.PLUGIN_PREFIX + pluginId);
 		model.put("configFileName", plugins.get(pluginId));
-		model.put("configEdges", frontcacheService.getPluginConfigFiles(scope, pluginId));
+		model.put("configEdges", frontcacheService.getPluginConfigFiles(scope, pluginId, mayWrite(request)));
 		return "config_file";
+	}
+
+	/**
+	 * What {@code config_file_editor.jsp} offers Edit by. A plugin's file holds credentials, and somebody who may only
+	 * look is not shown them (2.17.0) - so it is decided here, before the file is in the model, and not by the page.
+	 */
+	private boolean mayWrite(HttpServletRequest request) {
+		return frontcacheService.isConfigEditingEnabled()
+				&& request.getAttribute(ConsoleSecurity.PERMITS_REQUEST_ATTRIBUTE) instanceof Map<?, ?> permits
+				&& Boolean.TRUE.equals(permits.get(ConsolePermissions.CONFIG_WRITE));
 	}
 
 	/**
@@ -227,7 +238,7 @@ public class ConfigFileController {
 		auditSave(request, content, baseHash, results);
 		model.put("activeEdgeURL", edgeURL);
 
-		return pluginScreen(model, scope, pluginId);
+		return pluginScreen(model, request, scope, pluginId);
 	}
 
 	/**

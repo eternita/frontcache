@@ -1042,7 +1042,8 @@ public class FrontCacheClient {
 	}
 
 	/**
-	 * A plugin's raw config on the edge.
+	 * A plugin's config on the edge: raw when this client's key may write it, and masked otherwise -
+	 * {@code redacted} says which (2.17.0; absent from an older node, whose answer is raw).
 	 *
 	 * @return the answer - status ERROR when the edge has no such plugin, {@code pluginConfig} null when its file is
 	 *         absent - or null when the edge could not be reached. A node that predates the action (a ping) is
@@ -1050,8 +1051,13 @@ public class FrontCacheClient {
 	 */
 	public GetPluginConfigActionResponse getPluginConfig(String pluginId)
 	{
-		GetPluginConfigActionResponse response = call(Map.of("action", FrontcacheAction.GET_PLUGIN_CONFIG,
-				"plugin", (null == pluginId) ? "" : pluginId), GetPluginConfigActionResponse.class);
+		return getPluginConfig(Map.of("action", FrontcacheAction.GET_PLUGIN_CONFIG,
+				"plugin", (null == pluginId) ? "" : pluginId), pluginId);
+	}
+
+	private GetPluginConfigActionResponse getPluginConfig(Map<String, String> params, String pluginId)
+	{
+		GetPluginConfigActionResponse response = call(params, GetPluginConfigActionResponse.class);
 		if (null == response || !isPing(response))
 			return response;
 
@@ -1060,6 +1066,28 @@ public class FrontCacheClient {
 		none.setResponseStatus(ActionResponse.RESPONSE_STATUS_ERROR);
 		none.setErrorDescription("this node predates plugin configs");
 		return none;
+	}
+
+	/**
+	 * A plugin's config on the edge with its credentials masked (2.17.0) - for whoever is not going to write it.
+	 *
+	 * @return as {@link #getPluginConfig}, and {@code pluginConfig} is the masked view or null: a node that predates the
+	 *         view answers the raw file to this very call, and that answer is dropped for an ERROR
+	 */
+	public GetPluginConfigActionResponse getPluginConfigRedacted(String pluginId)
+	{
+		GetPluginConfigActionResponse response = getPluginConfig(Map.of("action", FrontcacheAction.GET_PLUGIN_CONFIG,
+				"plugin", (null == pluginId) ? "" : pluginId, "redacted", "true"), pluginId);
+		if (null == response || !ActionResponse.RESPONSE_STATUS_OK.equals(response.getResponseStatus())
+				|| Boolean.TRUE.equals(response.getRedacted()))
+			return response;
+
+		GetPluginConfigActionResponse unsupported = new GetPluginConfigActionResponse();
+		unsupported.setPlugin(pluginId);
+		unsupported.setFile(response.getFile());
+		unsupported.setResponseStatus(ActionResponse.RESPONSE_STATUS_ERROR);
+		unsupported.setErrorDescription("this node predates 2.17.0 and cannot mask the secrets in the file");
+		return unsupported;
 	}
 
 	/**

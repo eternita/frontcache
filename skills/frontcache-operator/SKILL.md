@@ -62,7 +62,8 @@ rules below stay the same.
 - Each edge's answer has an `outcome`, which is the table above done for you: `ok`, `unreachable`, `denied`,
   `scope-denied`, `unsupported` (a ping), `refused`, `not-allowed`. With `complete` false, say which edges did not answer.
 - To change a rule file: `check-config` until it is ok, `propose-config`, show the person its result, and `set-config`
-  with its `baseHash` after their yes. Its answer holds `undo`, the call that puts the previous file back.
+  with its `baseHash` after their yes. Its answer holds `undo`, the call that puts the previous file back. A line shown
+  with `<fc-redacted>` goes back whole and unchanged, or not at all: the server puts the node's own line there.
 - **A tool that is not there was not allowed.** Tell the person which switch it needs; do not go around the server with
   `curl` and the key.
 - The logs are not behind a tool. Where a playbook reads one, you still need a shell on the node or a copy of the file.

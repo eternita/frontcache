@@ -23,7 +23,7 @@ package org.frontcache.io;
  * file as it sits on disk, comments and all. An operator reads the parsed view to see what is
  * deciding, and this one to see what they wrote, including the lines that were skipped.
  */
-public class GetBotsConfigActionResponse extends ActionResponse {
+public class GetBotsConfigActionResponse extends ConfigViewActionResponse {
 
 	// raw content of ./conf/bots.conf (comments and empty lines preserved)
 	private String botsConfig;

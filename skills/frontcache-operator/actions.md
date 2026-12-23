@@ -64,6 +64,10 @@ Used by: [why-refused.md](playbooks/why-refused.md), [size-a-rate-limit.md](play
 `conf/guard-rules.conf` as written, comments included (`guardConfig`); `ERROR` *guard-rules.conf not found* when the
 node has none. What you diff and send back with `set-config`.
 
+`redacted=true` (this and the four other files; as of 2.17.0) shows `<fc-redacted>` for a credential in a rule and for
+what looks like one in a comment, with `redacted` true, `masked` (the lines) and `commentsMasked`. Use it to read; a
+view cannot be sent back. An older node ignores the parameter and answers the file, without `redacted`.
+
 ### `guard-lookup`
 
 What this node did to a request id or an address, from its journal of recent guard answers, and what holds the
@@ -126,8 +130,19 @@ The fallbacks the node serves when the origin fails and the cache has nothing (`
 
 ### `get-plugin-config`
 
-A plugin's configuration file as written: `plugin=<id>` (an id from `get-node-stats`' `plugins`). Answer: `file` (the
-name its manifest gives), `pluginConfig`. `ERROR` when this node runs no such plugin with a config.
+A plugin's configuration file: `plugin=<id>` (an id from `get-node-stats`' `plugins`). **It may hold webhook URLs and
+passwords: always send `redacted=true`, and use the content only when the answer's `redacted` is true** - a node before
+2.17.0 ignores the parameter and answers the file as it is. Answer: `file` (the name its manifest gives), `pluginConfig`,
+and as of 2.17.0
+- `redacted` - whether `pluginConfig` is the masked view. A key without `config` gets nothing else, whatever it sends;
+- `masked` - the settings shown as `"<fc-redacted>"`, as paths: they are set, and you are not told to what.
+  `${?NAME}` is shown: the value comes from that environment variable;
+- `commentsMasked` - how many places in comments were masked, best effort. `comments=drop` leaves the comments out;
+- `secrets` - `declared`, `none`, or `unknown`: the plugin does not say, and its file is refused to a key without
+  `config`. The same field is on each plugin of `get-node-stats`.
+
+`ERROR` when this node runs no such plugin with a config, or - with `file` set - when the file cannot be shown masked:
+`errorDescription` says why.
 
 ### `get-key-info`
 
@@ -163,7 +178,8 @@ Writes one config file and applies it - **the one way to change a rule file remo
 `content` (the whole file), `baseHash` (lowercase hex SHA-256 of the content you read - with it, a file changed on the
 node since is never overwritten) and `apply` (default `true`; `false` writes without applying).
 Answer: `written`, `applied`, `file`, `backupFile` (the previous file, kept beside it in `conf/`), `validationErrors`
-(non-empty: **nothing was written** - one line each the node's parser refuses), `warnings`, `currentContent` (only
+(non-empty: **nothing was written** - one line each the node's parser refuses, or a line holding `<fc-redacted>`: that is
+a masked view, not the file), `warnings`, `currentContent` (only
 when `baseHash` no longer matches: nothing was written). Refused on a node without an API key and on one with
 `front-cache.management.config-write=false`. The steps are in [SKILL.md](SKILL.md#changing-a-rule-file). Applying
 `guard-rules` or `bots` restarts their hit counters; rate-limit counts survive unless a bucket's limit or window changed.

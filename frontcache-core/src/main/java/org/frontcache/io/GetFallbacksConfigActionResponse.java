@@ -27,7 +27,7 @@ package org.frontcache.io;
  * Same split as guard's, bots' and dynamic-urls': the parsed shape says what is in effect, the raw
  * file says what the operator wrote, including the comments and any line the parser skipped.
  */
-public class GetFallbacksConfigActionResponse extends ActionResponse {
+public class GetFallbacksConfigActionResponse extends ConfigViewActionResponse {
 
 	// raw content of ./conf/fallbacks.conf (comments and empty lines preserved)
 	private String fallbacksConfig;

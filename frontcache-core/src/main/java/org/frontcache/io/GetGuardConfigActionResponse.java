@@ -15,7 +15,7 @@
  */
 package org.frontcache.io;
 
-public class GetGuardConfigActionResponse extends ActionResponse {
+public class GetGuardConfigActionResponse extends ConfigViewActionResponse {
 
 	// raw content of ./conf/guard-rules.conf (comments and empty lines preserved)
 	private String guardConfig;

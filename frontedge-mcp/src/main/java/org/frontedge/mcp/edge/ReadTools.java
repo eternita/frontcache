@@ -20,6 +20,7 @@ import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 import org.frontcache.guard.GuardLogSearch;
@@ -31,10 +32,13 @@ import org.frontedge.mcp.catalog.ToolDefinition;
 /** What each tool of {@link ToolCatalog#READS} does with its arguments. */
 final class ReadTools {
 
-	static final String PLUGINS_FILE =
-			"a plugin's file may hold a webhook URL or a secret, and this node offers no redacted read of it";
+	static final String PLUGINS_FILE = "a plugin's file is shown here with its secrets masked, and is not written: a person"
+			+ " changes it, in the console or on the node";
 
 	private static final Pattern METRIC = Pattern.compile("[a-zA-Z_:][a-zA-Z0-9_:]*");
+
+	private static final Set<ToolDefinition> RULES = Set.of(ToolCatalog.GET_GUARD_RULES, ToolCatalog.GET_BOTS,
+			ToolCatalog.GET_FALLBACK_CONFIGS);
 
 	private final Fleet fleet;
 	private final CachedEntries cache;
@@ -52,7 +56,7 @@ final class ReadTools {
 		if (ToolCatalog.PROPOSE_CONFIG == tool)
 			return proposeConfig(tool, arguments);
 		if (ToolCatalog.GET_PLUGIN_CONFIG == tool)
-			return fleet.notSent(tool, oneEdge(arguments), PLUGINS_FILE);
+			return pluginConfig(tool, arguments);
 		if (ToolCatalog.GUARD_LOOKUP == tool)
 			return guardLookup(tool, arguments);
 		if (ToolCatalog.GET_METRICS == tool)
@@ -70,7 +74,21 @@ final class ReadTools {
 		// the one opens the index, the other's keys are one node's
 		boolean oneEdge = ToolCatalog.GET_CACHE_STATE == tool || ToolCatalog.GET_MANAGEMENT_KEYS == tool;
 		return fleet.ask(tool, oneEdge ? oneEdge(arguments) : oneOrAll(arguments),
-				(edge, facts) -> EdgeCall.send(edge, Map.of("action", tool.action())));
+				(edge, facts) -> EdgeCall.send(edge, Map.of("action", tool.action())).answering(answer -> RULES.contains(tool)
+						? Masked.rules(answer) : answer));
+	}
+
+	/** A node that predates the masked view ignores the parameter and answers the file: that answer goes no further. */
+	private Map<String, Object> pluginConfig(ToolDefinition tool, Map<String, Object> arguments) {
+		String plugin = text(arguments, "plugin");
+		if (null == plugin)
+			throw new IllegalArgumentException("plugin is a plugin's id, as list-edges gives it");
+		return fleet.ask(tool, oneEdge(arguments), (edge, facts) -> {
+			EdgeCall call = EdgeCall.send(edge, Map.of("action", tool.action(), "plugin", plugin, "redacted", "true"));
+			return null == call.answer() || call.answer().path("redacted").asBoolean() ? call
+					: EdgeCall.unsupported("this node predates 2.17.0 and cannot mask the secrets of a plugin's file: its answer was"
+							+ " left out");
+		});
 	}
 
 	private List<Edge> oneEdge(Map<String, Object> arguments) {

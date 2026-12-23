@@ -23,7 +23,7 @@ package org.frontcache.io;
  * one says what the operator wrote - including the comments explaining why a pattern is there, and
  * the ones that were commented out.
  */
-public class GetDynamicURLsConfigActionResponse extends ActionResponse {
+public class GetDynamicURLsConfigActionResponse extends ConfigViewActionResponse {
 
 	// raw content of ./conf/dynamic-urls.conf (comments and empty lines preserved)
 	private String dynamicURLsConfig;
