@@ -60,6 +60,7 @@ public class PluginStats {
 	private String configStatus;
 	private List<String> configErrors = new ArrayList<>();
 	private long configLoaded;
+	private String secrets;
 	private boolean serves;
 	private List<String> cookies = new ArrayList<>();
 	private List<String> challenges = new ArrayList<>();
@@ -244,6 +245,19 @@ public class PluginStats {
 
 	public void setConfigLoaded(long configLoaded) {
 		this.configLoaded = configLoaded;
+	}
+
+	/**
+	 * {@code declared}, {@code none} or {@code unknown} (2.17.0): whether its manifest says which settings of
+	 * {@link #getConfig()} are secrets - the file of an {@code unknown} one is shown only to a key that may write it. Null
+	 * when it has no config, and from a node that predates it.
+	 */
+	public String getSecrets() {
+		return secrets;
+	}
+
+	public void setSecrets(String secrets) {
+		this.secrets = secrets;
 	}
 
 	/** {@code serve}: whether its endpoint answers {@code /fc-x/<id>/} - false while it is not started. */

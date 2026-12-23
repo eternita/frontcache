@@ -45,6 +45,9 @@ public class NoSecretInASessionTest {
 	private static final String EDGE_KEY = "fck_9876543210-from-the-file";
 	private static final String TOKEN = "a-password-reset-token";
 
+	private static final String WEBHOOK = "hooks.example/services/T0/a-webhooks-path";
+	private static final String HEADER = "a-shared-header-value";
+
 	private static final String STORED = "{\"responseStatus\":\"OK\",\"key\":\"https://a/reset?token=" + TOKEN
 			+ "\",\"value\":{\"statusCode\":200,\"url\":\"https://a/reset?token=" + TOKEN + "\",\"headers\":{\"Location\":"
 			+ "[\"/next?token=" + TOKEN + "\"],\"Set-Cookie\":[\"sid=" + TOKEN + "; Path=/\"]},\"content\":\""
@@ -58,6 +61,11 @@ public class NoSecretInASessionTest {
 	public void theKeysAreNowhere() throws Exception {
 		String denied = new ObjectMapper().writeValueAsString(new AccessDeniedActionResponse());
 		try (FakeNode node = FakeNode.withKey("all", Map.of("get-from-cache", STORED,
+				"get-plugin-config", "{\"responseStatus\":\"OK\",\"pluginConfig\":\"alerts.sinks.s.url = https://" + WEBHOOK + "\"}",
+				"get-guard-config", "{\"responseStatus\":\"OK\",\"guardConfig\":\"a | header:X-Auth~" + HEADER + " | allow\"}",
+				"get-guard-rules", "{\"responseStatus\":\"OK\",\"guardRules\":[{\"condition\":\"header:X-Auth~" + HEADER + "\"}]}",
+				"set-config", "{\"responseStatus\":\"ERROR\",\"errorDescription\":\"changed\",\"currentContent\":\"a | header:X-Auth~"
+						+ HEADER + " | allow\"}",
 				"invalidate", "{\"responseStatus\":\"OK\",\"filter\":\"https://a/reset?token=" + TOKEN + "\"}")).holding(List.of("https://a/reset?token=" + TOKEN));
 				FakeNode refusing = new FakeNode(Map.of("get-key-info", denied))) {
 			Path config = folder.newFile("frontedge-mcp.conf").toPath();
@@ -81,7 +89,7 @@ public class NoSecretInASessionTest {
 				assertTrue("the keys page was read", everything.contains("https://a/reset?token=…"));
 				assertTrue("the entry was read", everything.contains("/next?token=…"));
 				String encoded = java.util.Base64.getEncoder().encodeToString(TOKEN.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-				for (String secret : List.of(SHARED_KEY, EDGE_KEY, TOKEN, encoded))
+				for (String secret : List.of(SHARED_KEY, EDGE_KEY, TOKEN, encoded, WEBHOOK, HEADER))
 					assertFalse(everything.contains(secret));
 			}
 		}

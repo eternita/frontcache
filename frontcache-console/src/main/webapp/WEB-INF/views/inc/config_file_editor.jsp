@@ -8,7 +8,8 @@
      Expects in the model:
        ${configFileId}          - the logical id sent to the node (bots, guard-rules, ...)
        ${configFileName}        - the file's name on disk, shown to the operator
-       ${configEdges}           - List<EdgeConfigFile>: name, url, content, available
+       ${configEdges}           - List<EdgeConfigFile>: name, url, content, available; redacted + masked when content is
+                                  a view without the file's secrets, refusal when the edge would not show it
        ${configEditingEnabled}  - false hides Edit entirely (no credentials, or config-editing=false);
                                   narrowed below to a principal holding config.write (fcPermits)
        ${saveResults}           - Map<edge url, SetConfigActionResponse> after a POST, else absent
@@ -110,15 +111,28 @@
             could not be read.
           </div>
         </c:when>
+        <%-- as of 2.17.0: a plugin's file, to somebody who may not save it or over a key that may not --%>
+        <c:when test="${not empty edge.refusal}">
+          <div class="alert alert-warning fc-config-refusal">
+            <code>conf/<c:out value="${configFileName}"/></code> is not shown: <c:out value="${edge.refusal}"/>.
+          </div>
+        </c:when>
+        <c:when test="${edge.redacted and not empty edge.content}">
+          <div class="alert alert-info fc-config-masked">
+            Secrets are masked<c:if test="${not empty edge.masked}">:
+            <c:forEach var="setting" items="${edge.masked}" varStatus="m"><c:if test="${not m.first}">, </c:if><code><c:out value="${setting}"/></code></c:forEach></c:if>.
+            This is a view, not the file, and cannot be saved.
+          </div>
+        </c:when>
         <c:when test="${empty edge.content}">
           <div class="alert alert-info">
             This node has no <code>conf/<c:out value="${configFileName}"/></code>.
-            <c:if test="${configEditingEnabled}">Editing and saving will create it.</c:if>
+            <c:if test="${configEditingEnabled and not edge.redacted}">Editing and saving will create it.</c:if>
           </div>
         </c:when>
       </c:choose>
 
-      <c:if test="${edge.available}">
+      <c:if test="${edge.available and empty edge.refusal}">
         <form method="POST" action="save-config" class="fc-config-form">
           <input type="hidden" name="file" value="<c:out value='${configFileId}'/>"/>
           <input type="hidden" name="edge" value="<c:out value='${edge.url}'/>"/>
@@ -126,6 +140,7 @@
           <input type="hidden" name="baseHash" value=""/>
 
           <textarea class="form-control fc-config-textarea" name="content" readonly="readonly" rows="30"
+                    <c:if test="${edge.redacted}">data-fc-masked="true"</c:if>
                     style="width: 100%; font-family: monospace; white-space: pre; overflow: auto;"><c:out value="${edge.content}"/></textarea>
 
           <%-- this console's key lacks config on this edge (2.17.0): no Save here, and the reason --%>
@@ -135,7 +150,7 @@
               Saving to this node is off - <c:out value="${edgeKey.reasonFor('config')}"/>.
             </div>
           </c:if>
-          <c:if test="${configEditingEnabled and (empty edgeKey or not edgeKey.lacks('config'))}">
+          <c:if test="${configEditingEnabled and not edge.redacted and (empty edgeKey or not edgeKey.lacks('config'))}">
             <div class="fc-config-buttons" style="display: none; margin-top: 10px;">
               <button type="submit" class="btn btn-success btn-sm fc-config-save">
                 Save to <c:out value="${edge.name}"/>

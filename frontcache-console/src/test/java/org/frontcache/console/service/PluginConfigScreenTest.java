@@ -137,7 +137,7 @@ public class PluginConfigScreenTest {
 	public void anEdgeWithoutThePluginHasNoTabAndAnUnreachableOneKeepsIt() {
 		FrontcacheService service = new FrontcacheService();
 		List<EdgeConfigFile> edges = service.getPluginConfigFiles(
-				scope(withoutPlugins.url(), withAlerts.url(), "http://127.0.0.1:1/"), "alerts");
+				scope(withoutPlugins.url(), withAlerts.url(), "http://127.0.0.1:1/"), "alerts", true);
 
 		assertEquals(2, edges.size());
 		assertEquals(withAlerts.url(), edges.get(0).getUrl());
@@ -150,6 +150,43 @@ public class PluginConfigScreenTest {
 		Map<String, String> call = withAlerts.calls.get(withAlerts.calls.size() - 1);
 		assertEquals("get-plugin-config", call.get("action"));
 		assertEquals("alerts", call.get("plugin"));
+		assertFalse("the editor's content is what Save sends", call.containsKey("redacted"));
+		assertFalse(edges.get(0).isRedacted());
+	}
+
+	private EdgeConfigFile viewer(String answer) throws IOException {
+		Node node = new Node("{}", answer);
+		try {
+			List<EdgeConfigFile> edges = new FrontcacheService().getPluginConfigFiles(scope(node.url()), "alerts", false);
+			assertEquals("true", node.calls.get(node.calls.size() - 1).get("redacted"));
+			return edges.isEmpty() ? null : edges.get(0);
+		} finally {
+			node.server.stop(0);
+		}
+	}
+
+	@Test
+	public void whoMayNotSaveIsShownTheMaskedView() throws IOException {
+		EdgeConfigFile view = viewer("{\"action\":\"get-plugin-config\",\"responseStatus\":\"OK\",\"file\":\"alerts.conf\","
+				+ "\"pluginConfig\":\"url = x\",\"redacted\":true,\"masked\":[\"alerts.sinks.s.url\"]}");
+		assertTrue(view.isRedacted());
+		assertEquals("url = x", view.getContent());
+		assertEquals(List.of("alerts.sinks.s.url"), view.getMasked());
+		assertNull(view.getRefusal());
+	}
+
+	@Test
+	public void anEdgeThatCannotMaskTheFileKeepsItsTabAndShowsNothingOfIt() throws IOException {
+		EdgeConfigFile older = viewer("{\"action\":\"get-plugin-config\",\"responseStatus\":\"OK\",\"file\":\"alerts.conf\","
+				+ "\"pluginConfig\":\"s3cr3t\"}");
+		assertNull(older.getContent());
+		assertTrue(older.getRefusal(), older.getRefusal().contains("predates 2.17.0"));
+		assertTrue(older.isAvailable());
+
+		assertEquals("says why", viewer("{\"action\":\"get-plugin-config\",\"responseStatus\":\"ERROR\",\"file\":\"alerts.conf\","
+				+ "\"errorDescription\":\"says why\"}").getRefusal());
+		assertNull("no such plugin there: no tab", viewer("{\"action\":\"get-plugin-config\",\"responseStatus\":\"ERROR\","
+				+ "\"errorDescription\":\"no plugin\"}"));
 	}
 
 	@Test

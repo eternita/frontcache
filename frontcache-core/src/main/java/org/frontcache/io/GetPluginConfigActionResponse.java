@@ -19,12 +19,16 @@ package org.frontcache.io;
  * {@code get-plugin-config}: a plugin's {@code conf/<config>} as it is on disk (or on the class path), comments
  * and blank lines kept - what the console's Plugin Configs screen shows and edits. Status ERROR when the node has no
  * such plugin, or the plugin has no config; {@code pluginConfig} null when the plugin has one and the file is absent.
+ *
+ * <p>To a caller whose key lacks {@code config} it is the masked view, whatever they ask for (2.17.0): {@code redacted}
+ * says which it is, and an ERROR naming a {@code file} is one that cannot be shown masked.
  */
-public class GetPluginConfigActionResponse extends ActionResponse {
+public class GetPluginConfigActionResponse extends ConfigViewActionResponse {
 
 	private String plugin;
 	private String file;
 	private String pluginConfig;
+	private String secrets;
 
 	public GetPluginConfigActionResponse() { // for JSON mapper
 		setAction(FrontcacheAction.GET_PLUGIN_CONFIG);
@@ -48,7 +52,16 @@ public class GetPluginConfigActionResponse extends ActionResponse {
 		this.file = file;
 	}
 
-	/** The raw content; null when the file is absent. */
+	/** {@code declared}, {@code none} or {@code unknown}: what the plugin's manifest says of the secrets in its config. */
+	public String getSecrets() {
+		return secrets;
+	}
+
+	public void setSecrets(String secrets) {
+		this.secrets = secrets;
+	}
+
+	/** The content - masked when {@code redacted}; null when the file is absent. */
 	public String getPluginConfig() {
 		return pluginConfig;
 	}

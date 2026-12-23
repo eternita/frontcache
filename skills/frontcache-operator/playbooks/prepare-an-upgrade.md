@@ -50,8 +50,9 @@ grep -oE '^[a-z0-9][a-z0-9.-]*' conf/frontcache.properties | sort       # the ke
 ls conf/ conf/lists/ 2>/dev/null                                          # the files it has
 ```
 
-and over the management API, `get-guard-config`, `get-bots-config` and each plugin's `get-plugin-config`. Match every
-key and file a note names.
+and over the management API, `get-guard-config`, `get-bots-config` and each plugin's `get-plugin-config` with
+`redacted=true` - used only when the answer says `redacted: true`; an older node answers the file with its secrets, so
+there ask the person to look. Match every key and file a note names.
 
 **3. Lines the node skips today.** A rule line an older node refused at load is in its `error.log` since its last start:
 

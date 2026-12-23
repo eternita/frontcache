@@ -42,6 +42,7 @@ import org.frontcache.plugin.FrontcachePlugin;
 import org.frontcache.plugin.ManagementAction;
 import org.frontcache.plugin.PluginConfigException;
 import org.frontcache.plugin.PluginManifest;
+import org.frontcache.plugin.SecretPath;
 import org.frontcache.plugin.decide.GuardPredicateProvider;
 import org.frontcache.plugin.decide.PluginPredicate;
 import org.frontcache.plugin.decide.RequestView;
@@ -50,6 +51,11 @@ import org.frontcache.plugin.event.FcEvent;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
+
+import com.typesafe.config.ConfigFactory;
+import com.typesafe.config.ConfigObject;
+import com.typesafe.config.ConfigUtil;
+import com.typesafe.config.ConfigValue;
 
 /**
  * The contract every plugin's test inherits - what a node relies on a plugin for, checked without a node:
@@ -75,7 +81,10 @@ import org.junit.Test;
  * <li>{@code serve}: the endpoint answers each of {@link #endpointRequests()} without throwing, with a status;</li>
  * <li>{@code manage}: every action has a name and a description;</li>
  * <li>each of {@link #acceptedConfigs()} is accepted by {@code validateConfig} and {@code configure}; each of
- * {@link #refusedConfigs()} is refused by both, with at least one reason.</li>
+ * {@link #refusedConfigs()} is refused by both, with at least one reason;</li>
+ * <li>a plugin with a config says which of its settings are secrets - {@code secrets =}, empty, for none - every path it
+ * names is a setting of one of {@link #acceptedConfigs()}, and every one of {@link #secretSettings()} is named. A node
+ * shows the file of a plugin that says nothing only to a key that may write it.</li>
  * </ul>
  *
  * Every hook has a default, so a minimal contract test names only the class.
@@ -148,6 +157,15 @@ public abstract class PluginContract {
 
 	/** Configs the plugin must refuse whole, with a reason. */
 	protected List<String> refusedConfigs() {
+		return List.of();
+	}
+
+	/**
+	 * The settings the plugin's code treats as secrets - the ones it never quotes in a reason or a log line - as
+	 * concrete paths, {@code alerts.sinks.ops.url}. Each must be one the manifest's {@code secrets} names, so that a
+	 * node masks it.
+	 */
+	protected List<String> secretSettings() {
 		return List.of();
 	}
 
@@ -400,7 +418,39 @@ public abstract class PluginContract {
 		}
 	}
 
+	@Test
+	public void aConfigSaysWhichOfItsSettingsAreSecrets() throws Exception {
+		PluginManifest manifest = harness.manifest();
+		if (null == manifest.config())
+			return;
+		assertFalse("the manifest names config = " + manifest.config() + " and does not say which of its settings are secrets:"
+				+ " a node then shows the file only to a key that may write it. Add 'secrets = <path>, <path>' - or"
+				+ " 'secrets =', empty, when none is", PluginManifest.Secrets.UNKNOWN == manifest.secrets());
+
+		for (String setting : secretSettings())
+			assertTrue("the plugin treats " + setting + " as a secret and the manifest's 'secrets' does not name it - a node"
+					+ " shows its value: " + manifest.secretPaths(),
+					manifest.secretPaths().stream().anyMatch(path -> path.matches(ConfigUtil.splitPath(setting))));
+
+		List<ConfigObject> configs = new ArrayList<>();
+		for (String config : acceptedConfigs())
+			configs.add(ConfigFactory.parseString(config).root());
+		for (SecretPath path : manifest.secretPaths())
+			assertTrue("the manifest's 'secrets' names " + path + ", which is a setting of none of acceptedConfigs() - a path"
+					+ " that matches nothing masks nothing", configs.stream().anyMatch(config -> isSetting(config, path, 0)));
+	}
+
 	// ---- inside --------------------------------------------------------------------------------------------
+
+	private static boolean isSetting(ConfigValue at, SecretPath path, int depth) {
+		if (depth == path.segments().size())
+			return true;
+		if (!(at instanceof ConfigObject block))
+			return false;
+		String segment = path.segments().get(depth);
+		return SecretPath.ANY.equals(segment) ? block.values().stream().anyMatch(each -> isSetting(each, path, depth + 1))
+				: block.containsKey(segment) && isSetting(block.get(segment), path, depth + 1);
+	}
 
 	private static void assertReasons(PluginConfigException e, String config) {
 		assertFalse("refused without a reason:\n" + config, e.reasons().isEmpty());

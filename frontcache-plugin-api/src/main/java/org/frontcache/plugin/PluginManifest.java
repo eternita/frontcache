@@ -50,6 +50,14 @@ import java.util.regex.Pattern;
  * challenges = pow, turnstile
  * </pre>
  *
+ * A plugin with a config says which of its settings are credentials (2.17.0), so that the node can show the file with
+ * them masked - {@code secrets =}, empty, when none is:
+ *
+ * <pre>
+ * config = alerts.conf
+ * secrets = alerts.sinks.*.url, alerts.sinks.*.password
+ * </pre>
+ *
  * A {@code .properties} file has no trailing comments: everything after {@code =} is the value.
  */
 public final class PluginManifest {
@@ -75,7 +83,28 @@ public final class PluginManifest {
 	private static final Pattern CONFIG_FILE = Pattern.compile("[A-Za-z0-9_][A-Za-z0-9._-]{0,58}\\.conf");
 
 	private static final Set<String> KEYS = Set.of("id", "class", "name", "version", "vendor", "license",
-			"plugin-api", "kinds", "config", "cookies", "challenges");
+			"plugin-api", "kinds", "config", "cookies", "challenges", "secrets");
+
+	/** What a manifest says of the credentials in its config (2.17.0): never two states - silence is not "none". */
+	public enum Secrets {
+		/** It names the settings that are credentials. */
+		DECLARED("declared"),
+		/** It says that no setting is one: {@code secrets =}, empty. */
+		NONE("none"),
+		/** It has no {@code secrets} key: written before there was one, or its author forgot. */
+		UNKNOWN("unknown");
+
+		private final String id;
+
+		Secrets(String id) {
+			this.id = id;
+		}
+
+		/** As every report spells it. */
+		public String id() {
+			return id;
+		}
+	}
 
 	private final String id;
 	private final String entryClass;
@@ -88,12 +117,14 @@ public final class PluginManifest {
 	private final String config;
 	private final Set<String> cookies;
 	private final Set<String> challenges;
+	private final Secrets secrets;
+	private final List<SecretPath> secretPaths;
 	private final String source;
 	private final List<String> warnings;
 
 	private PluginManifest(String id, String entryClass, String name, String version, String vendor,
 			String license, int pluginApi, Set<PluginKind> kinds, String config, Set<String> cookies,
-			Set<String> challenges, String source, List<String> warnings) {
+			Set<String> challenges, Secrets secrets, List<SecretPath> secretPaths, String source, List<String> warnings) {
 		this.id = id;
 		this.entryClass = entryClass;
 		this.name = name;
@@ -105,6 +136,8 @@ public final class PluginManifest {
 		this.config = config;
 		this.cookies = Collections.unmodifiableSet(cookies);
 		this.challenges = Collections.unmodifiableSet(challenges);
+		this.secrets = secrets;
+		this.secretPaths = List.copyOf(secretPaths);
 		this.source = source;
 		this.warnings = Collections.unmodifiableList(warnings);
 	}
@@ -182,6 +215,15 @@ public final class PluginManifest {
 				errors.add("'challenges' needs kind 'serve' - a challenge is a page the plugin serves");
 		}
 
+		List<SecretPath> secretPaths = new ArrayList<>();
+		for (String path : names(properties, "secrets", SecretPath.SYNTAX, errors))
+			secretPaths.add(SecretPath.parse(path));
+		Secrets secrets = secrets(properties, secretPaths);
+		if (null == config && !secretPaths.isEmpty())
+			errors.add("'secrets' needs 'config' - it names settings of the plugin's config file");
+		if (Secrets.NONE == secrets && null != value(properties, "secrets"))
+			errors.add("'secrets' names nothing: '" + value(properties, "secrets") + "' - leave it empty to say there are none");
+
 		Set<String> unknown = new TreeSet<>();
 		for (String key : properties.stringPropertyNames())
 			if (!KEYS.contains(key))
@@ -194,7 +236,15 @@ public final class PluginManifest {
 
 		String name = value(properties, "name");
 		return new PluginManifest(id, entryClass, (null == name) ? id : name, version, value(properties, "vendor"),
-				value(properties, "license"), pluginApi, kinds, config, cookies, challenges, source, warnings);
+				value(properties, "license"), pluginApi, kinds, config, cookies, challenges, secrets,
+				secretPaths, source, warnings);
+	}
+
+	/** The key's presence decides, not its value: absent is not empty. */
+	private static Secrets secrets(Properties properties, List<SecretPath> paths) {
+		if (null == properties.getProperty("secrets"))
+			return Secrets.UNKNOWN;
+		return paths.isEmpty() ? Secrets.NONE : Secrets.DECLARED;
 	}
 
 	/** A comma-separated list of names, each checked against {@code pattern}; empty when the key is absent. */
@@ -219,7 +269,8 @@ public final class PluginManifest {
 	/** The manifest a pre-plugin {@code FrontcacheModule} is given: id, class and {@code manage}, nothing else. */
 	public static PluginManifest forLegacyModule(String id, String entryClass, String version, String source) {
 		return new PluginManifest(id, entryClass, id, version, null, null, PLUGIN_API,
-				EnumSet.of(PluginKind.MANAGE), null, Set.of(), Set.of(), source, List.of());
+				EnumSet.of(PluginKind.MANAGE), null, Set.of(), Set.of(), Secrets.UNKNOWN, List.of(),
+				source, List.of());
 	}
 
 	private static String value(Properties properties, String key) {
@@ -303,6 +354,19 @@ public final class PluginManifest {
 	 */
 	public Set<String> challenges() {
 		return challenges;
+	}
+
+	/**
+	 * What the manifest says of the credentials in its {@link #config()} (2.17.0). {@link Secrets#UNKNOWN} - it says
+	 * nothing - is never read as "none": the node shows such a file only to a key that may write it.
+	 */
+	public Secrets secrets() {
+		return secrets;
+	}
+
+	/** The settings of {@link #config()} that are credentials; empty unless {@link Secrets#DECLARED}. */
+	public List<SecretPath> secretPaths() {
+		return secretPaths;
 	}
 
 	/** Where the manifest was read. */

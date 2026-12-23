@@ -181,10 +181,11 @@ public final class ToolCatalog {
 			oneEdge());
 
 	public static final ToolDefinition GET_PLUGIN_CONFIG = read(FrontcacheAction.GET_PLUGIN_CONFIG,
-			"A plugin's config file (withheld)",
+			"A plugin's config file, its secrets masked",
 			"""
-			Always `not-allowed`: a plugin's file may hold a webhook URL or a secret, and no node offers a redacted read \
-			yet. Ask the person to look at the file on the node.""",
+			conf/ file of a plugin (`pluginConfig`, `file`) with every secret as `<fc-redacted>`; `masked` names those \
+			settings. `${?NAME}` is shown: an environment variable. `refused`: the node cannot mask it, and `detail` says \
+			why. `unsupported`: before 2.17.0. It cannot be written here.""",
 			input(properties(
 					"edge", describe("string", ONE_EDGE),
 					"plugin", describe("string", "the plugin's id, from list-edges")),
@@ -288,7 +289,8 @@ public final class ToolCatalog {
 			answers. `baseHash` is the one it gave: a file changed since is `refused`, never overwritten, and comes back as \
 			`currentContent`. Nothing is sent when a line would be refused. Answer: `enforcing` and `loosening` first, then \
 			`written`, `applied`, `warnings`, `diff`, `backupFile`, and `undo` - the call that puts the previous file back. \
-			A new rule that refuses starts as a dry run (`| dry-run`).""" + NO_ANSWER,
+			A new rule that refuses starts as a dry run (`| dry-run`). Leave a line holding `<fc-redacted>` whole and \
+			unchanged: the node's own line is put back.""" + NO_ANSWER,
 			input(properties(
 					"edge", describe("string", ONE_EDGE),
 					"file", describe("string", RULE_FILE),
@@ -445,7 +447,8 @@ public final class ToolCatalog {
 
 	private static ToolDefinition file(String action, String fileName, String field) {
 		return read(action, fileName + " as written",
-				"conf/" + fileName + " as on disk, comments included (`" + field + "`), and its SHA-256 (`baseHash`).",
+				"conf/" + fileName + " as on disk, comments included (`" + field + "`), credentials and long tokens as"
+						+ " `<fc-redacted>`, and the SHA-256 of that (`baseHash`).",
 				oneEdge());
 	}
 

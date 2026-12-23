@@ -148,6 +148,35 @@ public class McpTests extends TestsBase {
 		assertArrayEquals("byte for byte", guardRulesBefore, Files.readAllBytes(guardRules));
 	}
 
+	/** An agent that is never shown a value changes the file around it, and the value stays where it was. */
+	@Test
+	public void aFileShownMaskedIsChangedWithoutLosingWhatWasMasked() throws Exception {
+		String secret = "e2e-shared-s3cr3t";
+		String raw = before() + "\n# how: https://docs.example/" + secret + "\n"
+				+ "mcp-direct | uri~^/common/mcp-e2e/ ; !header:X-Origin-Auth~" + secret + " | reject:403 No | dry-run\n";
+		Files.writeString(guardRules, raw);
+		try (McpProcess server = launch(STANDALONE, CONFIG, "--allow", "config")) {
+			row(server, "reload-guard-rules", Map.of("edge", STANDALONE_LABEL));
+			JsonNode read = row(server, "get-guard-config", Map.of("edge", STANDALONE_LABEL));
+			String shown = read.at("/answer/guardConfig").asText();
+			assertTrue(shown, shown.contains("!header:X-Origin-Auth~<fc-redacted> |"));
+
+			JsonNode written = setGuardRules(server, shown + RULE + "\n", read.get("baseHash").asText());
+			assertEquals(written.toString(), "ok", written.get("outcome").asText());
+			assertEquals(raw + RULE + "\n", Files.readString(guardRules));
+			assertTrue(rules(server).containsAll(List.of("mcp-direct", "mcp-e2e")));
+
+			Map<String, Object> undo = new com.fasterxml.jackson.databind.ObjectMapper().convertValue(
+					written.at("/answer/undo/arguments"), new com.fasterxml.jackson.core.type.TypeReference<>() { });
+			assertEquals("ok", row(server, "set-config", undo).get("outcome").asText());
+			assertEquals("byte for byte", raw, Files.readString(guardRules));
+
+			assertEquals("refused", row(server, "get-plugin-config", Map.of("edge", STANDALONE_LABEL, "plugin", "none")).get("outcome").asText());
+			assertEquals(0, server.endOfInput());
+			assertFalse("the value is in no answer and in no log line", (server.output() + server.log()).contains(secret));
+		}
+	}
+
 	@Test
 	public void aTaggedPageIsInvalidatedAndNothingElse() throws Exception {
 		webClient.getPage(STANDALONE + "common/invalidation-tags/a.jsp");

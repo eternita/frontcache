@@ -87,6 +87,26 @@ the file holds a plain SHA-256, and the hash of a guessable value is guessable.
   [MCP server](mcp.md) or with a shell. Whoever can run commands can read the key it was given, so what holds an agent
   back is the node refusing the key, not the program between them. Add `invalidate` or `config` when you want it to
   change something; never `cache`, `all` or the api key.
+- **A key without `config` is never shown a plugin's secret** (2.17.0). A plugin's config file holds webhook URLs,
+  passwords and signing keys, and `get-plugin-config` answers by the key, not by what the caller asks:
+
+  | the caller | asks nothing | `redacted=true` | `redacted=false` |
+  | --- | --- | --- | --- |
+  | the api key, or a key with `config` | the file | masked | the file |
+  | a key without `config` | **masked** | masked | **masked** |
+  | anyone, on a node with no key | **masked** | masked | **masked** |
+
+  Masked is `"<fc-redacted>"` in place of each setting the plugin's manifest declares secret; a value that is only
+  `${?VARIABLE}` stays, as the variable's name is no secret. A plugin whose manifest does not say, and a file that cannot
+  be masked with certainty, is refused rather than shown. **In comments the masking is best effort** - do not keep an old
+  webhook in one, or read the file with `comments=drop`. A setting whose *name* is misspelt is not a declared one, and is
+  shown.
+- **The rule files are masked on request**: `redacted=true` on `get-guard-config` and the other four hides the value of a
+  `header:<name>~<regex>` whose header is a credential (`Authorization`, `Cookie`, a name with `auth`, `token`, `secret`,
+  `key`, `password` or `signature`), the password and credential parameters of a redirect or fallback URL, and what
+  looks like a secret in a comment. Without the parameter a `read` key reads them as they are. For a secret between two
+  Frontcaches use `edge-token`, which is in no rule file.
+- **A masked view is never written**: `set-config` refuses any content holding `<fc-redacted>`.
 - **A scope refusal** is `responseStatus=ERROR` with `denied=scope`, `keyName` and `requiredScope`
   (HTTP 200) on `/frontcache-io`, and a **403** on `/fc-metrics` and the stream. A wrong or expired
   key is a wrong key - the answer above, unchanged; the node's log names an expired key.

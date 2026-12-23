@@ -955,12 +955,17 @@ public class FrontcacheService {
 	/**
 	 * One plugin's config from every edge of the scope that runs the plugin - the Plugin Configs screen's tabs, in the
 	 * console config's edge order. An edge without the plugin has no tab (it has no such file to show, and a save
-	 * there would be refused); one that did not answer keeps its tab, marked unreachable.
+	 * there would be refused); one that did not answer keeps its tab, marked unreachable, and so does one that runs it
+	 * and cannot show its file masked, saying why.
+	 *
+	 * @param mayWrite whether whoever looks may save the file: only they are shown its secrets (2.17.0). An edge whose key
+	 *                 lacks {@code config} answers the masked view either way
 	 */
-	public List<EdgeConfigFile> getPluginConfigFiles(EdgeScope scope, String pluginId) {
+	public List<EdgeConfigFile> getPluginConfigFiles(EdgeScope scope, String pluginId, boolean mayWrite) {
 
 		List<FrontCacheClient> fcClients = scope.clients();
-		List<GetPluginConfigActionResponse> answers = fanOut(fcClients, fcClient -> fcClient.getPluginConfig(pluginId));
+		List<GetPluginConfigActionResponse> answers = fanOut(fcClients, fcClient -> mayWrite
+				? fcClient.getPluginConfig(pluginId) : fcClient.getPluginConfigRedacted(pluginId));
 
 		List<EdgeConfigFile> result = new ArrayList<EdgeConfigFile>();
 		for (int i = 0; i < fcClients.size(); i++)
@@ -970,7 +975,11 @@ public class FrontcacheService {
 			if (null == answer)
 				result.add(EdgeConfigFile.unreachable(fcClient.getName(), fcClient.getFrontCacheURL()));
 			else if (ActionResponse.RESPONSE_STATUS_OK.equals(answer.getResponseStatus()))
-				result.add(new EdgeConfigFile(fcClient.getName(), fcClient.getFrontCacheURL(), answer.getPluginConfig(), true));
+				result.add(Boolean.TRUE.equals(answer.getRedacted())
+						? EdgeConfigFile.masked(fcClient.getName(), fcClient.getFrontCacheURL(), answer.getPluginConfig(), answer.getMasked())
+						: new EdgeConfigFile(fcClient.getName(), fcClient.getFrontCacheURL(), answer.getPluginConfig(), true));
+			else if (null != answer.getFile())
+				result.add(EdgeConfigFile.refused(fcClient.getName(), fcClient.getFrontCacheURL(), answer.getErrorDescription()));
 		}
 		return result;
 	}
@@ -994,7 +1003,7 @@ public class FrontcacheService {
 			String fileName, String content, String baseHash, String baseHashEdgeURL) {
 
 		Map<String, SetConfigActionResponse> results = new LinkedHashMap<String, SetConfigActionResponse>();
-		for (EdgeConfigFile edge : getPluginConfigFiles(scope, pluginId))
+		for (EdgeConfigFile edge : getPluginConfigFiles(scope, pluginId, true))
 		{
 			String edgeURL = edge.getUrl();
 			String hashForEdge = edgeURL.equals(baseHashEdgeURL) ? baseHash : null;

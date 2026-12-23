@@ -132,8 +132,9 @@ public abstract class FrontcacheAction {
 	public static final String RELOAD_DYNAMIC_URLS = "reload-dynamic-urls";
 
 	/**
-	 * A plugin's {@code conf/<config>}, raw - {@code plugin=<id>}. Its file name comes from the plugin's manifest,
-	 * never from the caller.
+	 * A plugin's {@code conf/<config>} - {@code plugin=<id>}. Its file name comes from the plugin's manifest,
+	 * never from the caller. Raw to a key that holds {@code config} and does not ask {@code redacted=true}; masked to
+	 * everybody else (2.17.0).
 	 */
 	public static final String GET_PLUGIN_CONFIG = "get-plugin-config";
 
@@ -195,7 +196,7 @@ public abstract class FrontcacheAction {
 		actionsDescriptionMap.put(FrontcacheAction.SET_CONFIG, "write one config file and apply it; accepts 'file' (resilience|guard-rules|bots|dynamic-urls|fallbacks, or plugin:<id> for a plugin's config), 'content', optional 'baseHash' (sha-256 of the content being replaced) and optional 'apply' (default true). Requires a configured API key");
 		actionsDescriptionMap.put(FrontcacheAction.RELOAD_RESILIENCE, "reload ./conf/resilience.properties (resets circuit-breaker state; a changed threadpool maxQueueSize still needs a restart)");
 		actionsDescriptionMap.put(FrontcacheAction.RELOAD_DYNAMIC_URLS, "reload dynamic URL patterns from ./conf/dynamic-urls.conf");
-		actionsDescriptionMap.put(FrontcacheAction.GET_PLUGIN_CONFIG, "get a plugin's raw configuration, the ./conf file its manifest names; accepts 'plugin' (its id)");
+		actionsDescriptionMap.put(FrontcacheAction.GET_PLUGIN_CONFIG, "get a plugin's configuration, the ./conf file its manifest names; accepts 'plugin' (its id), 'redacted' (true: the secrets masked - always so without the scope config) and 'comments' (drop: without them)");
 		actionsDescriptionMap.put(FrontcacheAction.RELOAD_PLUGIN_CONFIG, "reload a plugin's configuration from the ./conf file its manifest names - a running plugin keeps its old config when it refuses the new one, a plugin that failed on its config is started; accepts 'plugin' (its id)");
 		actionsDescriptionMap.put(FrontcacheAction.PURGE, "purge expired entries from the cache (keeps non-expired and cache-forever entries)");
 		actionsDescriptionMap.put(FrontcacheAction.BACKUP_INDEX, "backup the L2 (Lucene) index to a zip archive at the edge (l2-lucene-index.backup-{yyyyMMdd_HHmmss}.zip)");

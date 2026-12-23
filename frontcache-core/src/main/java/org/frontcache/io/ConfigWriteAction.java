@@ -137,6 +137,16 @@ public class ConfigWriteAction {
 			return aResponse;
 		}
 
+		// before the validator: it may accept a marker where it checks little, and the write would then replace a credential
+		List<String> markers = ConfigRedaction.markerErrors(normalized);
+		if (!markers.isEmpty())
+		{
+			aResponse.setValidationErrors(markers);
+			aResponse.refuse(fileName + " was NOT written - it is a masked view of the file, and holds "
+					+ ConfigRedaction.MARKER + " where the file holds a value");
+			return aResponse;
+		}
+
 		List<String> validationErrors = target.validator().apply(normalized);
 		if (!validationErrors.isEmpty())
 		{

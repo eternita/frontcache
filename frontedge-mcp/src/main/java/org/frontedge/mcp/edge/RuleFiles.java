@@ -25,6 +25,7 @@ import java.util.Map;
 import org.frontcache.bots.VisitorTypes;
 import org.frontcache.io.ConfigFile;
 import org.frontcache.io.ConfigFileStore;
+import org.frontcache.io.ConfigRedaction;
 import org.frontcache.io.ConfigWriteAction;
 import org.frontcache.io.FrontcacheAction;
 import org.frontcache.license.BuildInfo;
@@ -33,6 +34,7 @@ import org.frontedge.mcp.config.ConfigCheck;
 import org.frontedge.mcp.config.UnifiedDiff;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 /** The five config files an edge's API writes: read, checked, compared with a new version, and replaced by it. */
@@ -65,12 +67,15 @@ final class RuleFiles {
 	/** What a node's container takes of a form, by default: a longer one is refused by no rule of the node's. */
 	private static final int MAX_FORM = 200_000;
 
+	private static final String TOO_LONG =
+			"the file is longer than a node takes in one call: it has to be edited on the node";
+
 	private static final ObjectMapper JSON = new ObjectMapper();
 
 	private RuleFiles() {
 	}
 
-	/** The file as the edge has it, with the hash a write of it needs. */
+	/** The file as an agent is shown it, its credentials masked, with the hash a write of it needs: that of what it shows. */
 	static EdgeCall read(Edge edge, String action) {
 		for (Read read : Read.values())
 			if (read.action.equals(action))
@@ -86,10 +91,18 @@ final class RuleFiles {
 	}
 
 	private static EdgeCall read(Edge edge, Read read) {
-		EdgeCall call = EdgeCall.send(edge, Map.of("action", read.action));
+		EdgeCall call = EdgeCall.send(edge, Map.of("action", read.action, "redacted", "true"));
 		if (Read.RESILIENCE == read && Outcome.UNSUPPORTED == call.outcome())
 			call = beforeTheRename(edge, call);
+		call = call.answering(answer -> Masked.file(answer, read.field, read.file));
+		// of the view, never of the file: the hash of a file known but for one value confirms a guess of it
 		return null == call.answer() ? call : call.withBaseHash(ConfigFileStore.hash(call.answer().path(read.field).asText()));
+	}
+
+	/** The file with its credentials, for this process alone: what a write puts back into the lines it was shown without. */
+	private static EdgeCall unmasked(Edge edge, Read read) {
+		EdgeCall call = EdgeCall.send(edge, Map.of("action", read.action));
+		return Read.RESILIENCE == read && Outcome.UNSUPPORTED == call.outcome() ? beforeTheRename(edge, call) : call;
 	}
 
 	/** A node older than 2.7 has the file under its former name. */
@@ -99,7 +112,7 @@ final class RuleFiles {
 		return Outcome.UNSUPPORTED == call.outcome() ? unsupported : call;
 	}
 
-	/** Whether {@code file} names a plugin's config, which this server neither shows nor compares. */
+	/** Whether {@code file} names a plugin's config, which this server shows masked and neither compares nor writes. */
 	static boolean isPlugins(String file) {
 		return null != file && file.startsWith(ConfigWriteAction.PLUGIN_PREFIX);
 	}
@@ -133,6 +146,8 @@ final class RuleFiles {
 		result.put("ok", check.errors().isEmpty());
 		result.put("errors", messages(check.errors()));
 		List<String> notChecked = new ArrayList<>(check.notChecked());
+		if (ConfigRedaction.holdsMarker(content))
+			notChecked.add("lines holding " + ConfigRedaction.MARKER + ": propose-config tells whether they are the edge's own");
 		result.put("checkedBy", "server");
 		result.put("parserRelease", BuildInfo.current().getVersion());
 		if (null != edge) {
@@ -156,8 +171,8 @@ final class RuleFiles {
 	 */
 	static EdgeCall write(Edge edge, EdgeFacts facts, ConfigFile file, String content, String baseHash) {
 		String after = ConfigFileStore.normalize(content);
-		if (MAX_FORM - 1000 < URLEncoder.encode(after, StandardCharsets.UTF_8).length())
-			return EdgeCall.notSent("the file is longer than a node takes in one call: it has to be edited on the node");
+		if (isTooLong(after))
+			return EdgeCall.notSent(TOO_LONG);
 
 		Proposal proposal = compare(edge, facts, file, after);
 		if (null == proposal.change())
@@ -165,11 +180,36 @@ final class RuleFiles {
 		if (!proposal.change().path("ok").asBoolean())
 			return EdgeCall.notSent("nothing was sent: a node would refuse the lines in `errors`", proposal.change());
 
+		boolean asShown = baseHash.equalsIgnoreCase(ConfigFileStore.hash(proposal.before()));
+		String sent = after;
+		String sentHash = baseHash;
+		Map<String, String> hidden = Map.of();
+		if (ConfigRedaction.holdsMarker(proposal.before())) {
+			Read read = Read.valueOf(file.name());
+			EdgeCall unmasked = unmasked(edge, read);
+			if (null == unmasked.answer())
+				return unmasked;
+			String raw = ConfigFileStore.normalize(unmasked.answer().path(read.field).asText());
+			Masked.Lines lines = Masked.Lines.of(proposal.before(), raw);
+			if (null == lines)
+				return EdgeCall.notSent("the file changed on the edge a moment ago: nothing was sent, call propose-config again");
+			sent = lines.putBack(after);
+			if (null == sent)
+				return EdgeCall.notSent("the file has masked lines that look alike and not all of them are in the new one: which"
+						+ " are meant cannot be told, so it has to be edited on the node");
+			if (isTooLong(sent))
+				return EdgeCall.notSent(TOO_LONG);
+			// with another hash than the view's the node refuses, and says what is there
+			sentHash = asShown ? ConfigFileStore.hash(raw) : baseHash;
+			hidden = lines.toHide();
+		}
+
+		Map<String, String> hide = hidden;
+		String now = ConfigRedaction.of(file, sent).text();
 		EdgeCall written = EdgeCall.change(edge, Map.of("action", FrontcacheAction.SET_CONFIG, "file", file.getId(),
-				"content", after, "baseHash", baseHash, "apply", "true"));
+				"content", sent, "baseHash", sentHash, "apply", "true")).answering(answer -> withoutSecrets(answer, file, hide));
 		// against another file than the one the agent read, the comparison above is of no change it asked for
-		if (Outcome.OK != written.outcome() || null == written.answer()
-				|| !baseHash.equalsIgnoreCase(ConfigFileStore.hash(proposal.before())))
+		if (Outcome.OK != written.outcome() || null == written.answer() || !asShown)
 			return written;
 
 		boolean replaced = written.answer().path("written").asBoolean();
@@ -177,8 +217,10 @@ final class RuleFiles {
 			written = written.withDetail("the file is written and NOT in force: the node still runs the one before");
 		return written.answering(node -> {
 			ObjectNode answer = proposal.change().deepCopy().setAll(node);
-			if (replaced && !proposal.newFile())
-				answer.set("undo", JSON.valueToTree(undo(edge, file, proposal.before(), after)));
+			if (replaced && !proposal.newFile() && Masked.strayMarkers(proposal.before(), now).isEmpty())
+				answer.set("undo", JSON.valueToTree(undo(edge, file, proposal.before(), now)));
+			else if (replaced && !proposal.newFile())
+				answer.put("undoOnTheNode", "the file before held a masked value that this one does not: it is conf/`backupFile`");
 			else if (replaced)
 				answer.put("undoOnTheNode", "there was no such file: delete conf/" + file.getFileName() + " and reload");
 			if (Fleet.size(answer) <= Fleet.MAX_ANSWERS)
@@ -186,6 +228,20 @@ final class RuleFiles {
 			// what became of the write is never what is left out
 			return node.put("changeLeftOut", "too long to show; the file before is on the node, as `backupFile`");
 		});
+	}
+
+	private static boolean isTooLong(String content) {
+		return MAX_FORM - 1000 < URLEncoder.encode(content, StandardCharsets.UTF_8).length();
+	}
+
+	/** What the node says of a write, without the values this server put back or the node's file holds. */
+	private static ObjectNode withoutSecrets(ObjectNode answer, ConfigFile file, Map<String, String> hide) {
+		if (answer.path("currentContent").isTextual())
+			answer.put("currentContent", ConfigRedaction.of(file, answer.get("currentContent").asText()).text());
+		for (String field : List.of("validationErrors", "warnings"))
+			if (answer.path(field) instanceof ArrayNode texts)
+				Masked.replaceIn(texts, hide);
+		return answer;
 	}
 
 	private static Map<String, Object> undo(Edge edge, ConfigFile file, String before, String after) {
@@ -231,10 +287,14 @@ final class RuleFiles {
 
 		VisitorTypes types = ConfigFile.GUARD_RULES == file ? types(read(edge, Read.BOTS)) : null;
 		ConfigCheck check = ConfigCheck.of(file, after, types);
+		List<String> errors = new ArrayList<>(Masked.strayMarkers(after, before));
+		errors.addAll(check.errors());
+		// like with like: a line the agent wrote out where it was shown a masked one is not a change of its rule
+		String shown = ConfigRedaction.of(file, after).text();
 
 		ObjectNode answer = JSON.createObjectNode();
 		if (ConfigFile.GUARD_RULES == file || ConfigFile.BOTS == file) {
-			ConfigChange change = ConfigChange.between(ConfigCheck.of(file, before, types), check);
+			ConfigChange change = ConfigChange.between(ConfigCheck.of(file, before, types), ConfigCheck.of(file, shown, types));
 			// first, so that whoever is shown the start of a result is shown these
 			if (ConfigFile.GUARD_RULES == file) {
 				answer.set("enforcing", JSON.valueToTree(change.enforcing()));
@@ -245,8 +305,8 @@ final class RuleFiles {
 			answer.set("changed", JSON.valueToTree(change.changed()));
 			answer.put("reordered", change.reordered());
 		}
-		answer.put("ok", check.errors().isEmpty());
-		answer.set("errors", JSON.valueToTree(messages(check.errors())));
+		answer.put("ok", errors.isEmpty());
+		answer.set("errors", JSON.valueToTree(messages(errors)));
 		List<String> notChecked = new ArrayList<>(check.notChecked());
 		String newer = newer(facts.release());
 		if (null != newer)
@@ -255,7 +315,7 @@ final class RuleFiles {
 		answer.put("parserRelease", BuildInfo.current().getVersion());
 		answer.put("newFile", newFile);
 
-		String diff = UnifiedDiff.of(file.getFileName(), before, after);
+		String diff = UnifiedDiff.of(file.getFileName(), before, shown);
 		answer.put("unchanged", diff.isEmpty());
 		if (diff.length() <= MAX_DIFF)
 			answer.put("diff", diff);

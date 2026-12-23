@@ -271,4 +271,50 @@ public final class BrokenPlugins {
 			return harness(new Leaky(), "manage");
 		}
 	}
+
+	// ---- secrets the manifest does not name, or misspells ------------------------------------------------------
+
+	/** Its reader hides {@code key.value}; its manifest names {@code kye.value}. */
+	public static class MisspeltSecretContract extends PluginContract {
+		@Override
+		protected Class<? extends FrontcachePlugin> pluginClass() {
+			return LaxConfig.class;
+		}
+
+		@Override
+		protected PluginHarness newHarness() {
+			return PluginHarness.of(new LaxConfig(), PluginHarness.manifest("id = broken\nclass = " + LaxConfig.class.getName()
+					+ "\nversion = 1\nplugin-api = 1\nkinds = manage\nconfig = broken.conf\nsecrets = " + secrets() + "\n"));
+		}
+
+		protected String secrets() {
+			return "kye.value";
+		}
+
+		@Override
+		protected List<String> acceptedConfigs() {
+			return List.of("key.value = x");
+		}
+	}
+
+	/** Its manifest says there is none, and its reader hides one. */
+	public static class UndeclaredSecretContract extends MisspeltSecretContract {
+		@Override
+		protected String secrets() {
+			return "";
+		}
+
+		@Override
+		protected List<String> secretSettings() {
+			return List.of("key.value");
+		}
+	}
+
+	/** Both agree. */
+	public static class DeclaredSecretContract extends UndeclaredSecretContract {
+		@Override
+		protected String secrets() {
+			return "key.*";
+		}
+	}
 }

@@ -30,6 +30,7 @@ import org.apache.hc.client5.http.impl.classic.HttpClients;
 import org.apache.hc.core5.http.ClassicHttpResponse;
 import org.frontcache.client.FrontCacheClient;
 import org.frontcache.io.ActionResponse;
+import org.frontcache.io.GetGuardConfigActionResponse;
 import org.frontcache.io.GetKeyInfoActionResponse;
 import org.frontcache.io.GetManagementKeysActionResponse;
 import org.frontcache.io.PutToCacheActionResponse;
@@ -59,6 +60,8 @@ public abstract class ManagementKeyTests extends TestsBase {
 	static final String CMS_NEXT = "fck_e2e_cms_next_0123456789abcdef0123456789abcdef0123456789ab";
 	static final String METRICS = "fck_e2e_metrics_0123456789abcdef0123456789abcdef0123456789abc";
 
+	static final String VIEWER = "fck_e2e_viewer_0123456789abcdef0123456789abcdef0123456789abcd";
+
 	/** The node's {@code ManagementKeys.RECHECK_MILLIS}, and some. */
 	private static final long RECHECK_WAIT_MILLIS = 5_000L + 1_500L;
 
@@ -83,7 +86,8 @@ public abstract class ManagementKeyTests extends TestsBase {
 				+ "/conf/management-keys.conf");
 		master = new FrontCacheClient(getFrontCacheBaseURLLocalhost(), ApiKeys.TEST_API_KEY_LOCALHOST);
 		writeKeys("cms     | invalidate | " + hash(CMS) + "\n"
-				+ "metrics | metrics    | " + hash(METRICS) + "\n");
+				+ "metrics | metrics    | " + hash(METRICS) + "\n"
+				+ "viewer  | read       | " + hash(VIEWER) + "\n");
 	}
 
 	@After
@@ -134,6 +138,31 @@ public abstract class ManagementKeyTests extends TestsBase {
 		Assert.assertEquals(java.util.List.of("invalidate"), info.getScopes());
 
 		Assert.assertEquals("the master key is unaffected", "OK", master.getCacheStateActionResponse().getResponseStatus());
+	}
+
+	/** A rule file is masked for whoever asks (2.17.0), and a masked view is never written - by the master key either. */
+	@Test
+	public void aRuleFileIsMaskedWhenAskedAndTheViewIsNotWritten() throws Exception {
+		FrontCacheClient viewer = new FrontCacheClient(getFrontCacheBaseURLLocalhost(), VIEWER);
+		for (String action : java.util.List.of("get-guard-config", "get-bots-config", "get-dynamic-urls-config",
+				"get-fallbacks-config", "get-resilience-configs"))
+		{
+			// the fields a view adds are the same on each: read as one of the five
+			GetGuardConfigActionResponse view = viewer.call(Map.of("action", action, "redacted", "true"),
+					GetGuardConfigActionResponse.class);
+			Assert.assertEquals(action, "OK", view.getResponseStatus());
+			Assert.assertEquals(action, Boolean.TRUE, view.getRedacted());
+			Assert.assertNotNull(action, view.getMasked());
+			Assert.assertNotNull(action, view.getCommentsMasked());
+			Assert.assertNull(action, viewer.call(Map.of("action", action), GetGuardConfigActionResponse.class).getRedacted());
+		}
+
+		String before = master.getGuardConfig();
+		SetConfigActionResponse refused = master.call(Map.of("action", "set-config", "file", "guard-rules", "content",
+				before + "\ne2e-view | header:X-Auth~<fc-redacted> | allow\n"), SetConfigActionResponse.class);
+		Assert.assertEquals("ERROR", refused.getResponseStatus());
+		Assert.assertTrue(refused.getValidationErrors().toString(), refused.getValidationErrors().get(0).contains("redaction marker"));
+		Assert.assertEquals(before, master.getGuardConfig());
 	}
 
 	@Test

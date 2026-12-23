@@ -673,7 +673,7 @@ public final class FrontcachePlugins {
 		String file = slot.manifest.config();
 		PluginConfigs.Read read;
 		try {
-			read = PluginConfigs.read(file);
+			read = PluginConfigs.read(file, PluginManifest.Secrets.NONE != slot.manifest.secrets());
 		} catch (PluginConfigException e) {
 			configRefused(slot, e.reasons());
 			return false;
@@ -801,6 +801,37 @@ public final class FrontcachePlugins {
 	public static String configFile(String id) {
 		Slot slot = configurable(id);
 		return (null == slot) ? null : slot.manifest.config();
+	}
+
+	/**
+	 * A plugin's config file with its credentials masked (2.17.0).
+	 *
+	 * @param text           null when the file cannot be shown masked
+	 * @param masked         the settings that were masked, as paths
+	 * @param commentsMasked how many places in comments were masked
+	 * @param refusal        why it cannot; null when it can
+	 */
+	public record MaskedConfig(String text, List<String> masked, int commentsMasked, String refusal) {
+	}
+
+	/**
+	 * The content of a loaded plugin's config as somebody who may not write it is shown it - masked by the manifest's
+	 * {@code secrets}, so that a plugin that failed or refused its config is shown as safely as a running one.
+	 *
+	 * @param dropComments every comment is cut to its {@code #}
+	 */
+	public static MaskedConfig maskedConfig(String id, String content, boolean dropComments) {
+		Slot slot = configurable(id);
+		if (null == slot)
+			return new MaskedConfig(null, List.of(), 0, noConfigReason(id));
+		PluginConfigView.View view = PluginConfigView.of(content, slot.manifest, dropComments);
+		return new MaskedConfig(view.text(), view.masked(), view.commentsMasked(), view.refusal());
+	}
+
+	/** What a loaded plugin's manifest says of the secrets in its config; null when it has none. */
+	public static PluginManifest.Secrets configSecrets(String id) {
+		Slot slot = configurable(id);
+		return (null == slot) ? null : slot.manifest.secrets();
 	}
 
 	private static Slot configurable(String id) {
@@ -1060,6 +1091,7 @@ public final class FrontcachePlugins {
 			stats.setConfigStatus(slot.configStatus);
 			stats.setConfigErrors(slot.configErrors);
 			stats.setConfigLoaded(slot.configLoaded);
+			stats.setSecrets(manifest.secrets().id());
 		}
 		return stats;
 	}

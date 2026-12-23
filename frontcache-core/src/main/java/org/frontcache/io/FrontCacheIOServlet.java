@@ -287,7 +287,7 @@ public class FrontCacheIOServlet extends HttpServlet {
 			break;
 
 		case FrontcacheAction.GET_PLUGIN_CONFIG:
-			aResponse = getPluginConfig(request);
+			aResponse = getPluginConfig(request, decision);
 			break;
 
 		case FrontcacheAction.RELOAD_PLUGIN_CONFIG:
@@ -796,7 +796,7 @@ public class FrontCacheIOServlet extends HttpServlet {
 			aResponse.setResponseStatus(ActionResponse.RESPONSE_STATUS_ERROR);
 			aResponse.setErrorDescription(BOTS_CONFIG_FILE + " not found");
 		} else {
-			aResponse.setBotsConfig(raw);
+			aResponse.setBotsConfig(view(req, ConfigFile.BOTS, raw, aResponse));
 		}
 
 		return aResponse;
@@ -990,7 +990,7 @@ public class FrontCacheIOServlet extends HttpServlet {
 			aResponse.setResponseStatus(ActionResponse.RESPONSE_STATUS_ERROR);
 			aResponse.setErrorDescription(FALLBACKS_CONFIG_FILE + " not found");
 		} else {
-			aResponse.setFallbacksConfig(raw);
+			aResponse.setFallbacksConfig(view(req, ConfigFile.FALLBACKS, raw, aResponse));
 		}
 
 		return aResponse;
@@ -1018,7 +1018,7 @@ public class FrontCacheIOServlet extends HttpServlet {
 			aResponse.setResponseStatus(ActionResponse.RESPONSE_STATUS_ERROR);
 			aResponse.setErrorDescription(DYNAMIC_URLS_CONFIG_FILE + " not found");
 		} else {
-			aResponse.setDynamicURLsConfig(raw);
+			aResponse.setDynamicURLsConfig(view(req, ConfigFile.DYNAMIC_URLS, raw, aResponse));
 		}
 
 		return aResponse;
@@ -1051,7 +1051,7 @@ public class FrontCacheIOServlet extends HttpServlet {
 			aResponse.setResponseStatus(ActionResponse.RESPONSE_STATUS_ERROR);
 			aResponse.setErrorDescription(RESILIENCE_CONFIG_FILE + " not found");
 		} else {
-			aResponse.setResilienceConfig(raw);
+			aResponse.setResilienceConfig(view(req, ConfigFile.RESILIENCE, raw, aResponse));
 		}
 
 		return aResponse;
@@ -1085,8 +1085,14 @@ public class FrontCacheIOServlet extends HttpServlet {
 		return aResponse;
 	}
 
-	/** The raw file a plugin's manifest names - never a name the caller sent. */
-	private ActionResponse getPluginConfig(HttpServletRequest req)
+	/**
+	 * The file a plugin's manifest names - never a name the caller sent.
+	 *
+	 * <p>Raw only to a key that may write it, which could replace it anyway. Everybody else gets the masked view
+	 * <b>whatever they ask for</b> (2.17.0): a parameter would leave a credential one forgotten flag away from a
+	 * monitoring key - and an un-keyed node handed the file to anyone.
+	 */
+	private ActionResponse getPluginConfig(HttpServletRequest req, Decision decision)
 	{
 		GetPluginConfigActionResponse aResponse = new GetPluginConfigActionResponse();
 		String plugin = req.getParameter("plugin");
@@ -1101,8 +1107,46 @@ public class FrontCacheIOServlet extends HttpServlet {
 			return aResponse;
 		}
 		aResponse.setFile(fileName);
-		aResponse.setPluginConfig(readConfigFile(fileName));
+		aResponse.setSecrets(FrontcachePlugins.configSecrets(plugin).id());
+		String raw = readConfigFile(fileName);
+		if (decision.has(ManagementScope.CONFIG) && !isRedactedAsked(req))
+		{
+			aResponse.setRedacted(Boolean.FALSE);
+			aResponse.setPluginConfig(raw);
+			return aResponse;
+		}
+
+		FrontcachePlugins.MaskedConfig view = FrontcachePlugins.maskedConfig(plugin, (null == raw) ? "" : raw,
+				"drop".equals(req.getParameter("comments")));
+		if (null != view.refusal())
+		{
+			aResponse.setResponseStatus(ActionResponse.RESPONSE_STATUS_ERROR);
+			aResponse.setErrorDescription(view.refusal());
+			return aResponse;
+		}
+		aResponse.masked(view.masked(), view.commentsMasked());
+		aResponse.setPluginConfig((null == raw) ? null : view.text());
 		return aResponse;
+	}
+
+	/** {@code redacted}: anything but {@code false} asks for the masked view. */
+	private static boolean isRedactedAsked(HttpServletRequest req)
+	{
+		String redacted = req.getParameter("redacted");
+		return null != redacted && !"false".equalsIgnoreCase(redacted.trim());
+	}
+
+	/**
+	 * One of the five core files, masked when the caller asks (2.17.0). By parameter and not by scope, unlike a
+	 * plugin's: these files are what a {@code read} key exists to read, and a credential in a rule is the exception.
+	 */
+	private static String view(HttpServletRequest req, ConfigFile file, String raw, ConfigViewActionResponse aResponse)
+	{
+		if (!isRedactedAsked(req))
+			return raw;
+		ConfigRedaction.View view = ConfigRedaction.of(file, raw);
+		aResponse.masked(view.masked(), view.commentsMasked());
+		return view.text();
 	}
 
 	/**
@@ -1179,7 +1223,7 @@ public class FrontCacheIOServlet extends HttpServlet {
 			aResponse.setResponseStatus(ActionResponse.RESPONSE_STATUS_ERROR);
 			aResponse.setErrorDescription(GUARD_RULES_CONFIG_FILE + " not found");
 		} else {
-			aResponse.setGuardConfig(raw);
+			aResponse.setGuardConfig(view(req, ConfigFile.GUARD_RULES, raw, aResponse));
 		}
 
 		return aResponse;

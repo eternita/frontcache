@@ -27,7 +27,7 @@ package org.frontcache.io;
  *
  * The legacy field is also accepted on the way IN, so this class can parse a 2.6 node's response.
  */
-public class GetResilienceConfigActionResponse extends ActionResponse {
+public class GetResilienceConfigActionResponse extends ConfigViewActionResponse {
 
 	private String resilienceConfig;
 

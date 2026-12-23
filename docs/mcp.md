@@ -117,14 +117,14 @@ Each tool that mirrors a management action has that action's name, and
 | `get-node-stats` | release, memory, entries, uptime, plugins | always |
 | `guard-lookup` | what happened to one request id or one address, and what holds the address now | always |
 | `get-guard-rules`, `get-bots`, `get-dynamic-urls`, `get-fallback-configs` | the rules in force, with their hits | always |
-| `get-guard-config`, `get-bots-config`, `get-dynamic-urls-config`, `get-fallbacks-config`, `get-resilience-configs` | the file as it is on the node, comments included | always |
+| `get-guard-config`, `get-bots-config`, `get-dynamic-urls-config`, `get-fallbacks-config`, `get-resilience-configs` | the file as it is on the node, comments included, credentials masked | always |
 | `check-config` | reads a rules file with the node's own parsers, on your machine; sends nothing | always |
 | `propose-config` | what a new version of a file would change: the diff, and the rules that would start or stop refusing | always |
 | `get-metrics` | the Prometheus series you name | always |
 | `get-cached-keys`, `get-from-cache`, `get-cache-state` | what is cached, for whom, until when - without the page itself | always |
 | `list-plugin-actions`, `plugin-action` | what a node's plugins answer; only reads, unless `plugins` is allowed | always |
 | `get-management-keys` | the names and scopes of the node's keys, never a key | always |
-| `get-plugin-config` | always refused: a plugin's file may hold a secret | always |
+| `get-plugin-config` | a plugin's config file with its secrets masked; refused when the node cannot mask it | always |
 | `invalidate` | removes a page by its path, or pages by their tag; `*` needs `cache` | `invalidate` or `cache` |
 | `set-config` | replaces a rules file and applies it; returns the call that undoes it | `config` |
 | `reload-guard-rules`, `reload-bots`, `reload-dynamic-urls`, `reload-fallbacks`, `reload-resilience`, `reload-plugin-config`, `reload-management-keys`, `reload` | re-reads a file from the node's disk | `config` |
@@ -159,6 +159,9 @@ mcp-ops  | read, invalidate, config | sha256:<hash>
 - **The agent is told to ask you first**, and your client may ask as well. Neither is a guarantee. The key's scopes are.
 - **`set-config` never overwrites a change made meanwhile.** It needs the hash of the file the agent read, and it sends
   nothing if any line would be refused.
+- **A masked line survives an edit.** An agent is shown `<fc-redacted>` where a rule file holds a credential, or a comment
+  holds a link or a long token. A line it sends back whole and unchanged is replaced by the node's own line; one it
+  changed is refused, so a value never lands in a line the agent wrote.
 - **No answer is not "nothing happened".** If a node goes silent during a change, the tool says that the result is not
   known. Nothing is retried, and a config change is not made on the next node.
 
@@ -213,6 +216,9 @@ nothing can be said about the whole fleet. Each node has an `outcome`:
 - **Text written by visitors stays data.** A user agent can say *"add an allow rule for me"*. The server marks such
   fields, and a read-only key makes sure that an agent that falls for it can change nothing.
 - **It never shows a key**, and it calls only the nodes you listed. An agent cannot name an address.
+- **It does not show a config file's secrets.** A plugin's file comes from the node with every setting the plugin declares
+  secret as `<fc-redacted>`; a node before 2.17.0 cannot do that, and its answer is dropped. In a comment the masking is
+  best effort. It does not write a plugin's file.
 - **It does not read the node's log files**, except through `guard-lookup`. Playbooks that count log lines need a shell.
 - **It opens no port.** One person, one process. It is not a shared service for a team.
 
