@@ -13,8 +13,8 @@
 | **See the payoff** | [Value proposition](value.md) — measured A/B: 6.1x throughput, 98.7% less origin load |
 | **Measure it yourself** | [Benchmark harness](../benchmark) — replay your own request log against your own node |
 | **Install it** | [Install guide](install-guide.md) — library, archive, installer script, or container                                    |
-| **Download it** | [Downloads](downloads.md) — direct links to every artifact for 2.16.0 and 2.15.0, and their checksums |
-| **See what changed** | [Release notes](release-notes/) — 2.7.0, 2.8.0, 2.9.0, 2.10.0, 2.11.0, 2.12.0, 2.13.0, 2.14.0, 2.15.0 and 2.16.0: what breaks, what to do, what kept its old name |
+| **Download it** | [Downloads](downloads.md) — direct links to every artifact for 2.17.0 and 2.16.0, and their checksums |
+| **See what changed** | [Release notes](release-notes/) — 2.7.0, 2.8.0, 2.9.0, 2.10.0, 2.11.0, 2.12.0, 2.13.0, 2.14.0, 2.15.0, 2.16.0 and 2.17.0: what breaks, what to do, what kept its old name |
 | **Run it in containers** | [Docker options](docker.md) — server, console, nginx front door, or the ELK stack                            |
 | **Choose a topology** | [Deployment use cases](deployment-usecases.md) — filter, standalone proxy, or multi-region                              |
 | **See it work** | [Edge Supply](https://github.com/eternita/edge-examples/tree/main/shop) — a demo store and a tutorial for caching and the guard: one `docker compose up`, the origin in Node, Python, Go, Rust, PHP or Java |

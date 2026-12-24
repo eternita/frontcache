@@ -50,7 +50,8 @@ public class PluginActionsTest {
 		assertEquals("ok", outcome(Map.of()));
 		assertEquals("ok", outcome(Map.of("get-key-info", FakeNode.key("ops", "read,config"), "get-node-stats", own)));
 		// on a node of another release the name could be an action of the node's own, which that key may make
-		assertEquals("not-allowed", outcome(Map.of("get-key-info", FakeNode.key("ops", "read,config"))));
+		String other = "{\"action\":\"get-node-stats\",\"responseStatus\":\"OK\",\"version\":\"99.0.0\"}";
+		assertEquals("not-allowed", outcome(Map.of("get-key-info", FakeNode.key("ops", "read,config"), "get-node-stats", other)));
 		for (String keyInfo : List.of(FakeNode.key("ops", "read,plugins"), FakeNode.key("ops", "all"),
 				FakeNode.key("master", "all"), FakeNode.PING,
 				"{\"action\":\"get-key-info\",\"responseStatus\":\"OK\",\"keyed\":false,\"scopes\":[]}"))
